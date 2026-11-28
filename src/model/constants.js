@@ -1,0 +1,64 @@
+// Listas cerradas del modelo de estilo (ver "Modelo de estilo (v0)" en CLAUDE.md).
+
+// [id, nombre, rol, pila CSS, tamaño cómodo en px]
+export const FONTS = [
+  ['inter', 'Inter', 'Neutra', "'Inter',system-ui,sans-serif", 18],
+  ['fraunces', 'Fraunces', 'Editorial', "'Fraunces',Georgia,serif", 20],
+  ['dmserif', 'DM Serif Display', 'Elegante', "'DM Serif Display',Georgia,serif", 21],
+  ['spacemono', 'Space Mono', 'Código', "'Space Mono',ui-monospace,monospace", 16],
+  ['vt323', 'VT323', 'Terminal', "'VT323',ui-monospace,monospace", 24],
+  ['elite', 'Special Elite', 'Máquina', "'Special Elite',Courier,monospace", 18],
+  ['caveat', 'Caveat', 'A mano', "'Caveat',cursive", 27],
+  ['pacifico', 'Pacifico', 'Retro', "'Pacifico',cursive", 20],
+  ['archivo', 'Archivo Black', 'Pesada', "'Archivo Black',Impact,sans-serif", 21],
+  ['bungee', 'Bungee', 'Cartel', "'Bungee',Impact,sans-serif", 20],
+  ['pixel', 'Press Start 2P', 'Pixel', "'Press Start 2P',ui-monospace,monospace", 13],
+  ['comic', 'Comic Neue', 'Cómic', "'Comic Neue',sans-serif", 19],
+  ['unbounded', 'Unbounded', 'Redonda', "'Unbounded',sans-serif", 18],
+];
+export const FMAP = Object.fromEntries(FONTS.map((f) => [f[0], f]));
+export const fontStack = (id) => (FMAP[id] || FMAP.inter)[3];
+
+export const TEX = [
+  ['dots', 'Puntos'], ['grid', 'Cuadrícula'], ['stripes', 'Rayas'], ['checker', 'Cuadros'],
+  ['lines', 'Renglones'], ['scan', 'Escaneo'], ['grain', 'Grano'],
+];
+export const TEXK = TEX.map((t) => t[0]);
+
+export const FX = [
+  ['none', 'Ninguno'], ['soft', 'Sombra'], ['hard', 'Dura'], ['glow', 'Brillo'], ['outline', 'Contorno'], ['3d', '3D'],
+];
+
+export const SWATCHES = [
+  '#ffffff', '#f3ead9', '#fff9c4', '#ffe1d6', '#ffb3e6', '#ece6ff', '#dff7ec', '#c6ebfc', '#ffe600', '#ff9f1c', '#ff5a36',
+  '#ff38d1', '#6b47ff', '#3a55e8', '#12a46f', '#3dff8f', '#2ef2ff', '#1f3328', '#1d1a52', '#5a1a0f', '#1b1d1c', '#000000',
+];
+
+export const MAX_LEN = 600; // caracteres del texto del post
+export const MAX_FIELD = 200; // caracteres de un campo de texto
+export const STYLE_VERSION = 1;
+
+// Ubicaciones de los elementos, en orden de pintado.
+export const SPACES = ['feed', 'around', 'post'];
+export const KINDS = ['color', 'tex', 'text', 'image'];
+
+export const ENUM = {
+  font: FONTS.map((f) => f[0]),
+  align: ['left', 'center', 'right'],
+  textFx: FX.map((f) => f[0]),
+  borderStyle: ['solid', 'dashed', 'dotted', 'double'],
+  borderLayer: ['under', 'over', 'top'],
+  shadow: ['none', 'soft', 'hard', 'glow'],
+};
+export const RANGE = {
+  size: [12, 40], tracking: [-0.05, 0.3], leading: [1, 2.2], border: [0, 8], radius: [0, 40], pad: [12, 48], tilt: [-4, 4],
+};
+
+export const HEX = /^#[0-9a-f]{6}$/i;
+export const TS_ID = /^t\d{1,6}$/;
+export const RUN_STYLE = /^(base|t\d{1,6})$/;
+export const ASSET_ID = /^a\d{1,6}$/;
+export const IMGURL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+export const MAX_IMG = 4e6;
+
+export const clamp = (v, a, b, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);

@@ -1,0 +1,192 @@
+// Todo estilo pasa por clean() antes de guardarse y antes de renderizarse:
+// solo claves conocidas, enums válidos, números acotados, colores hex y valores por defecto para lo que falta.
+import {
+  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, MAX_LEN, MAX_FIELD, STYLE_VERSION, clamp,
+} from './constants.js';
+
+// Estilo de texto extra: hereda de Base lo que vale 'base' / 'text'; el tamaño es un multiplicador del de Base.
+export const TSDEF = { id: 't1', name: 'Estilo', font: 'base', scale: 1, color: 'text', bold: false, italic: false, upper: false, tracking: 0, fx: 'base' };
+
+export const DEF_POST = [{ shape: 'rect', color: '#ffffff', x: 0.5, y: 0.5, w: 1, h: 1, soft: 0 }];
+export const DEF_FEED = [
+  { shape: 'rect', color: '#eef1ff', x: 0.5, y: 0.5, w: 1, h: 1, soft: 0 },
+  { shape: 'circle', color: '#c9d3ff', x: 0.85, y: 0.15, w: 0.7, h: 0.7, soft: 0.35 },
+];
+
+// `text` es el color del texto Base.
+export const DEF = {
+  version: STYLE_VERSION,
+  font: 'inter', size: 18, bold: false, italic: false, upper: false, tracking: 0, leading: 1.5, align: 'left',
+  text: '#1b1d1c', accent: '#3a55e8', textFx: 'none',
+  layers: null,
+  border: 0, borderStyle: 'solid', borderColor: '#1b1d1c', borderLayer: 'over', radius: 18, pad: 24, shadow: 'soft', tilt: 0,
+  textStyles: [
+    { id: 't1', name: 'Título', font: 'base', scale: 1.45, color: 'text', bold: true, italic: false, upper: false, tracking: -0.01, fx: 'base' },
+    { id: 't2', name: 'Susurro', font: 'base', scale: 0.9, color: 'accent', bold: false, italic: true, upper: false, tracking: 0, fx: 'base' },
+  ],
+};
+
+const CTRL = /[\u0000-\u001f\u007f]/g; // todos los caracteres de control
+const CTRL_KEEP_NL = /[\u0000-\u0009\u000b-\u001f\u007f​]/g; // menos el salto de línea (y el espacio de ancho cero)
+
+const hexOr = (v, d) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : d);
+const objs = (v) => (Array.isArray(v) ? v.filter((l) => l && typeof l === 'object' && !Array.isArray(l)) : []);
+
+export function cleanTS(a) {
+  if (!Array.isArray(a)) return DEF.textStyles.map((t) => ({ ...t }));
+  const out = [];
+  const seen = new Set();
+  for (const o of a) {
+    if (!o || typeof o !== 'object' || typeof o.id !== 'string' || !TS_ID.test(o.id) || seen.has(o.id)) continue;
+    seen.add(o.id);
+    const name = typeof o.name === 'string' ? o.name.replace(CTRL, '').trim().slice(0, 18) : '';
+    out.push({
+      id: o.id,
+      name: name || 'Estilo',
+      font: o.font === 'base' || ENUM.font.includes(o.font) ? o.font : 'base',
+      scale: clamp(o.scale, 0.6, 2.5, 1),
+      color: o.color === 'text' || o.color === 'accent' ? o.color : hexOr(o.color, 'text'),
+      bold: o.bold === true,
+      italic: o.italic === true,
+      upper: o.upper === true,
+      tracking: clamp(o.tracking, -0.05, 0.3, 0),
+      fx: o.fx === 'base' || ENUM.textFx.includes(o.fx) ? o.fx : 'base',
+    });
+  }
+  return out;
+}
+
+// Un elemento. Su ubicación (space):
+//  feed   = Fondo de la pantalla (fracciones de la pantalla visible, 0–1)
+//  around = Alrededor del post (fracciones del post, −1–2 para poder salir); front=true va delante
+//  post   = dentro del post (fracciones del post, 0–1)
+// `forceSpace` se usa al migrar estilos viejos, donde la ubicación la da la clave de origen.
+export function cleanLayer(o, forceSpace) {
+  const sp = forceSpace || (SPACES.includes(o.space) ? o.space : 'post');
+  const lo = sp === 'around' ? -1 : 0;
+  const hi = sp === 'around' ? 2 : 1;
+  const geo = {
+    space: sp,
+    ...(sp === 'around' && o.front === true ? { front: true } : {}),
+    shape: o.shape === 'circle' ? 'circle' : 'rect',
+    x: clamp(o.x, lo, hi, 0.5),
+    y: clamp(o.y, lo, hi, 0.5),
+    w: clamp(o.w, 0.02, 3, 1),
+    h: clamp(o.h, 0.02, 3, 1),
+    soft: clamp(o.soft, 0, 1, 0),
+  };
+  if (o.kind === 'text') {
+    return {
+      kind: 'text', ...geo, shape: 'rect', soft: 0,
+      text: typeof o.text === 'string' ? o.text.replace(/\r\n?/g, '\n').replace(CTRL_KEEP_NL, '').slice(0, MAX_FIELD) : '',
+      ts: typeof o.ts === 'string' && RUN_STYLE.test(o.ts) ? o.ts : 'base',
+      align: ENUM.align.includes(o.align) ? o.align : 'center',
+    };
+  }
+  if (o.kind === 'image') {
+    return {
+      kind: 'image', ...geo,
+      src: typeof o.src === 'string' && ASSET_ID.test(o.src) ? o.src : '',
+      fit: o.fit === 'contain' ? 'contain' : 'cover',
+    };
+  }
+  if (o.kind === 'tex') {
+    return {
+      kind: 'tex', ...geo,
+      tex: TEXK.includes(o.tex) ? o.tex : 'dots',
+      color: hexOr(o.color, '#000000'),
+      alpha: clamp(o.alpha, 0.02, 0.8, 0.15),
+      scale: clamp(o.scale, 6, 60, 18),
+    };
+  }
+  return { kind: 'color', ...geo, color: hexOr(o.color, '#ffffff') };
+}
+
+// Modelos anteriores: bg (Post), feedBg (Fondo), bg1/bg2/degradado y textura global.
+function legacyBg(v, o, def, space) {
+  let out = typeof v === 'string' && HEX.test(v)
+    ? [cleanLayer({ color: v }, space)]
+    : objs(v).map((l) => cleanLayer(l, space));
+  if (!out.length && o && typeof o.bg1 === 'string' && HEX.test(o.bg1)) {
+    out = [cleanLayer({ color: o.bg1 }, space)];
+    if (o.bgType === 'gradient' && typeof o.bg2 === 'string' && HEX.test(o.bg2)) {
+      const a = ((typeof o.angle === 'number' && Number.isFinite(o.angle) ? o.angle : 135) * Math.PI) / 180;
+      out.push(cleanLayer({ shape: 'circle', color: o.bg2, x: 0.5 + Math.sin(a) / 2, y: 0.5 - Math.cos(a) / 2, w: 1.2, h: 1.2, soft: 0.7 }, space));
+    }
+  }
+  if (!out.length) out = def.map((l) => cleanLayer(l, space));
+  // la textura global vieja pasa a ser un rectángulo que cubre todo
+  if (o && TEXK.includes(o.tex)) {
+    out.push(cleanLayer({ kind: 'tex', tex: o.tex, color: o.texColor, alpha: o.texAlpha, scale: o.texScale }, space));
+  }
+  return out;
+}
+
+export function cleanLayers(o) {
+  let out = Array.isArray(o.layers)
+    ? objs(o.layers).map((l) => cleanLayer(l))
+    : [
+      ...legacyBg(o.feedBg, null, DEF_FEED, 'feed'),
+      ...objs(o.around).map((l) => cleanLayer(l, 'around')),
+      ...legacyBg(o.bg, o, DEF_POST, 'post'),
+    ];
+  if (!out.length) out = [cleanLayer({ kind: 'color' })];
+  // orden de pintado: Fondo, Alrededor, Post (dentro de cada grupo se respeta el orden)
+  return SPACES.flatMap((sp) => out.filter((l) => l.space === sp));
+}
+
+export function clean(o) {
+  const s = { ...DEF };
+  if (!o || typeof o !== 'object' || Array.isArray(o)) {
+    return { ...s, textStyles: cleanTS(), layers: cleanLayers({}) };
+  }
+  for (const k in DEF) {
+    const v = o[k];
+    const d = DEF[k];
+    if (k === 'version') s[k] = STYLE_VERSION;
+    else if (k === 'textStyles') s[k] = cleanTS(v);
+    else if (k === 'layers') s[k] = cleanLayers(o);
+    else if (ENUM[k]) { if (ENUM[k].includes(v)) s[k] = v; }
+    else if (RANGE[k]) s[k] = clamp(v, RANGE[k][0], RANGE[k][1], d);
+    else if (typeof d === 'boolean') { if (typeof v === 'boolean') s[k] = v; }
+    else s[k] = hexOr(v, d);
+  }
+  return s;
+}
+
+// El texto: fragmentos { t, s }, s = 'base' o id de un estilo de texto. Nunca HTML.
+export function cleanRuns(a) {
+  if (!Array.isArray(a)) return null;
+  const out = [];
+  let n = 0;
+  for (const r of a) {
+    if (!r || typeof r !== 'object' || typeof r.t !== 'string' || n >= MAX_LEN) continue;
+    const t = r.t.replace(/\r\n?/g, '\n').replace(CTRL_KEEP_NL, '').slice(0, MAX_LEN - n);
+    const s = typeof r.s === 'string' && RUN_STYLE.test(r.s) ? r.s : 'base';
+    if (!t) continue;
+    n += t.length;
+    const l = out[out.length - 1];
+    if (l && l.s === s) l.t += t;
+    else out.push({ t, s });
+  }
+  return out;
+}
+
+// Imágenes subidas (aparte del estilo): solo data URLs de imagen en base64 y de menos de 4 MB.
+export function cleanAssets(a) {
+  const out = {};
+  if (a && typeof a === 'object' && !Array.isArray(a)) {
+    for (const k of Object.keys(a)) {
+      const v = a[k];
+      if (ASSET_ID.test(k) && typeof v === 'string' && v.length < MAX_IMG && IMGURL.test(v)) out[k] = v;
+    }
+  }
+  return out;
+}
+
+// Solo se guardan las imágenes que algún elemento usa.
+export function usedAssets(s, assets) {
+  const out = {};
+  for (const l of s.layers) if (l.kind === 'image' && assets[l.src]) out[l.src] = assets[l.src];
+  return out;
+}
