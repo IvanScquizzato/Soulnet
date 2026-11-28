@@ -183,3 +183,51 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 
 @media(min-width:391px){.app{box-shadow:0 0 0 1px rgba(255,255,255,.08)}}
 @media(prefers-reduced-motion:reduce){.post,.ctl{transition:none}}
+
+/* enfoque en la feed: los posts que se alejan del centro se desvanecen (la feed pone --focus) */
+.slot{opacity:var(--focus,1)}
+
+/* contorno de la forma elegida (también triángulos, estrellas, etc.) */
+.fhov .ol,.hov .ol{border:0;box-shadow:none}
+.ol svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.ol path{fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.ol .o1{stroke:rgba(0,0,0,.45);stroke-width:3.5}
+.ol .o2{stroke:rgba(255,255,255,.95);stroke-width:1.5;stroke-dasharray:5 4}
+.dot.kid u{border-style:dashed}
+
+/* fila de elementos: forma, contenedores, sangría y cantidad de lo de adentro */
+.tsc i.shp{width:12px;height:12px;border-radius:0;box-shadow:none}
+.tsc b.dep{flex:none;font:600 13px/1 var(--ui);color:var(--mute);margin-right:-3px}
+.tsc i.pst{border-radius:3px;background:var(--bg);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.tsc:disabled{opacity:.35;cursor:default}
+.tsc b.cnt{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--line);color:var(--ink);font:700 11px/18px var(--ui);text-align:center}
+.tsc b.cnt.open{background:var(--ink);color:var(--bg)}
+.tsc i.gp,.pop button i.gp,.inh i.gp{border-radius:3px;background:none;border:1.5px dashed var(--ink);box-shadow:none;width:12px;height:12px}
+.inrow{margin-top:12px}.inrow .row{padding-top:6px}
+.shtile{width:64px;height:64px;border-radius:12px;border:1px solid var(--line);background:var(--soft);display:grid;place-items:center}
+.shtile i{width:38px;height:38px;display:block}
+.tile[aria-pressed=true]>.shtile{outline:2.5px solid var(--ink);outline-offset:3px}
+
+/* "Del grupo" */
+.inhrow{display:flex;align-items:center;gap:10px;margin-bottom:6px}.inhrow .hint{flex:1}
+.inh{height:44px}
+
+/* "Mostrar solo": todo lo demás casi transparente */
+.sub.solo{display:inline-flex;align-items:center;gap:6px;border-style:dashed}
+.sub.solo .ey{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2}
+.sub.solo[aria-pressed=true]{border-style:solid}
+.solo .sdim{opacity:.12!important;transition:opacity .2s}
+.solo .slot:not(.mine),.solo .note,.solo .mine-lbl,.solo #mine>.ph,.solo #mine>.pb,.solo #mine>.pf,.solo #mine>.bdr{opacity:.12;transition:opacity .2s}
+.solo #mine{box-shadow:none!important}.solo .mine::before{opacity:.3}
+
+/* Sorpréndeme y animaciones */
+.big{width:100%;height:56px;display:flex;align-items:center;justify-content:center;gap:10px;border:0;border-radius:14px;background:var(--ink);color:var(--bg);font-weight:600;font-size:16px}
+.big svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9}
+.sub .lk{width:14px;height:14px;margin:0 5px -2px 0;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.sub.addan{border-style:dashed}.sub:disabled{opacity:.35;cursor:default}
+.fxrow{align-items:center}
+.arow{display:flex;gap:12px}.arow>.half{flex:1 1 0}
+.arow .lbl{display:block}.arow .lbl output{display:block;font-size:13px}
+.adel{display:flex;align-items:center;gap:10px}.adel .hint{flex:1}
+.p-anim .danger{height:44px}
+.tab span{white-space:nowrap;font-size:11.5px}

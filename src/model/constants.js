@@ -36,11 +36,46 @@ export const SWATCHES = [
 
 export const MAX_LEN = 600; // caracteres del texto del post
 export const MAX_FIELD = 200; // caracteres de un campo de texto
-export const STYLE_VERSION = 1;
+export const STYLE_VERSION = 2;
 
 // Ubicaciones de los elementos, en orden de pintado.
 export const SPACES = ['feed', 'around', 'post'];
-export const KINDS = ['color', 'tex', 'text', 'image'];
+export const KINDS = ['fig', 'tex', 'text', 'image', 'group'];
+
+// Formas: todas llenan la caja de ancho × alto del elemento (se estiran con ella).
+export const SHAPES = [
+  ['rect', 'Rectángulo'], ['circle', 'Círculo'], ['tri', 'Triángulo'], ['diamond', 'Rombo'],
+  ['pent', 'Pentágono'], ['hex', 'Hexágono'], ['star', 'Estrella'], ['heart', 'Corazón'],
+];
+export const SHAPEK = SHAPES.map((s) => s[0]);
+
+// Elementos dentro de otros: hasta 3 niveles.
+export const MAX_DEPTH = 3;
+export const ELEM_ID = /^e\d{1,6}$/;
+
+// Herencia de grupo: qué propiedades puede tomar cada tipo del grupo más cercano que lo contiene.
+export const INHP = ['color', 'shape', 'soft', 'ts'];
+export const INHK = {
+  fig: ['color', 'shape', 'soft'], tex: ['color', 'shape', 'soft'], image: ['shape', 'soft'], text: ['ts'], group: ['color', 'shape', 'soft', 'ts'],
+};
+
+// Animaciones: qué cambia (efecto sobre una propiedad) y en función de qué (tiempo, scroll o los dos).
+// [id, nombre, propiedad]
+export const AFX = [
+  ['float', 'Flotar', 'pos'], ['sway', 'Vaivén', 'pos'], ['orbit', 'Órbita', 'pos'],
+  ['pulse', 'Latir', 'size'], ['stretch', 'Estirar', 'size'],
+  ['rock', 'Balanceo', 'rot'], ['spin', 'Girar', 'rot'],
+  ['blink', 'Parpadear', 'op'],
+  ['rainbow', 'Arcoíris', 'color'],
+];
+export const AFXK = AFX.map((a) => a[0]);
+export const AFXN = Object.fromEntries(AFX.map((a) => [a[0], a[1]]));
+export const APROP = [['pos', 'Posición'], ['size', 'Tamaño'], ['rot', 'Giro'], ['op', 'Opacidad'], ['color', 'Color']];
+export const ABY = [['time', 'Tiempo'], ['scroll', 'Scroll'], ['both', 'Tiempo y scroll']];
+export const ABYK = ABY.map((b) => b[0]);
+export const NOAMT = new Set(['spin', 'rainbow']); // sin intensidad
+export const MAX_ANIMS = 4;
+export const ANIMDEF = { fx: 'float', by: 'time', amt: 0.5, per: 3, cyc: 0.5 };
 
 export const ENUM = {
   font: FONTS.map((f) => f[0]),

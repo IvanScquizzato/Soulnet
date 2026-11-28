@@ -1,7 +1,8 @@
 // Todo estilo pasa por clean() antes de guardarse y antes de renderizarse:
 // solo claves conocidas, enums válidos, números acotados, colores hex y valores por defecto para lo que falta.
 import {
-  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, MAX_LEN, MAX_FIELD, STYLE_VERSION, clamp,
+  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
+  AFXK, ABYK, MAX_ANIMS, MAX_LEN, MAX_FIELD, STYLE_VERSION, clamp,
 } from './constants.js';
 
 // Estilo de texto extra: hereda de Base lo que vale 'base' / 'text'; el tamaño es un multiplicador del de Base.
@@ -56,50 +57,75 @@ export function cleanTS(a) {
   return out;
 }
 
+// Animaciones de un elemento: hasta 4, con efecto y "en función de qué" de listas cerradas y números acotados.
+export function cleanAnims(a) {
+  return objs(a).slice(0, MAX_ANIMS).map((o) => ({
+    fx: AFXK.includes(o.fx) ? o.fx : 'float',
+    by: ABYK.includes(o.by) ? o.by : 'time',
+    amt: clamp(o.amt, 0, 1, 0.5),
+    per: clamp(o.per, 0.5, 20, 3),
+    cyc: clamp(o.cyc, 0.1, 4, 0.5),
+  }));
+}
+
 // Un elemento. Su ubicación (space):
 //  feed   = Fondo de la pantalla (fracciones de la pantalla visible, 0–1)
 //  around = Alrededor del post (fracciones del post, −1–2 para poder salir); front=true va delante
 //  post   = dentro del post (fracciones del post, 0–1)
+// Si está dentro de otro elemento (`in`), su posición y tamaño son fracciones de la caja del contenedor;
+// cleanLayers() le iguala la ubicación a la del contenedor y acota la posición según el contenedor.
 // `forceSpace` se usa al migrar estilos viejos, donde la ubicación la da la clave de origen.
 export function cleanLayer(o, forceSpace) {
   const sp = forceSpace || (SPACES.includes(o.space) ? o.space : 'post');
-  const lo = sp === 'around' ? -1 : 0;
-  const hi = sp === 'around' ? 2 : 1;
+  const kind = KINDS.includes(o.kind) ? o.kind : 'fig'; // 'color' (o sin kind) pasa a figura
+  const hasIn = typeof o.in === 'string' && ELEM_ID.test(o.in);
+  const lo = sp === 'around' || hasIn ? -1 : 0;
+  const hi = sp === 'around' || hasIn ? 2 : 1;
+  const an = cleanAnims(o.anims);
+  const ok = INHK[kind];
+  const ih = Array.isArray(o.inh) ? INHP.filter((k) => o.inh.includes(k) && ok.includes(k)) : [];
   const geo = {
+    ...(typeof o.id === 'string' && ELEM_ID.test(o.id) ? { id: o.id } : {}),
+    ...(hasIn ? { in: o.in } : {}),
     space: sp,
     ...(sp === 'around' && o.front === true ? { front: true } : {}),
-    shape: o.shape === 'circle' ? 'circle' : 'rect',
+    shape: SHAPEK.includes(o.shape) ? o.shape : 'rect',
     x: clamp(o.x, lo, hi, 0.5),
     y: clamp(o.y, lo, hi, 0.5),
     w: clamp(o.w, 0.02, 3, 1),
     h: clamp(o.h, 0.02, 3, 1),
     soft: clamp(o.soft, 0, 1, 0),
+    ...(an.length ? { anims: an } : {}),
+    ...(ih.length ? { inh: ih } : {}),
   };
-  if (o.kind === 'text') {
+  const ts = typeof o.ts === 'string' && RUN_STYLE.test(o.ts) ? o.ts : 'base';
+  if (kind === 'text') {
     return {
-      kind: 'text', ...geo, shape: 'rect', soft: 0,
+      kind, ...geo, shape: 'rect', soft: 0,
       text: typeof o.text === 'string' ? o.text.replace(/\r\n?/g, '\n').replace(CTRL_KEEP_NL, '').slice(0, MAX_FIELD) : '',
-      ts: typeof o.ts === 'string' && RUN_STYLE.test(o.ts) ? o.ts : 'base',
+      ts,
       align: ENUM.align.includes(o.align) ? o.align : 'center',
     };
   }
-  if (o.kind === 'image') {
+  // grupo: no se ve; sus propiedades son para que las tomen los de adentro
+  if (kind === 'group') return { kind, ...geo, color: hexOr(o.color, '#3a55e8'), ts };
+  if (kind === 'image') {
     return {
-      kind: 'image', ...geo,
+      kind, ...geo,
       src: typeof o.src === 'string' && ASSET_ID.test(o.src) ? o.src : '',
       fit: o.fit === 'contain' ? 'contain' : 'cover',
     };
   }
-  if (o.kind === 'tex') {
+  if (kind === 'tex') {
     return {
-      kind: 'tex', ...geo,
+      kind, ...geo,
       tex: TEXK.includes(o.tex) ? o.tex : 'dots',
       color: hexOr(o.color, '#000000'),
       alpha: clamp(o.alpha, 0.02, 0.8, 0.15),
       scale: clamp(o.scale, 6, 60, 18),
     };
   }
-  return { kind: 'color', ...geo, color: hexOr(o.color, '#ffffff') };
+  return { kind: 'fig', ...geo, color: hexOr(o.color, '#ffffff') };
 }
 
 // Modelos anteriores: bg (Post), feedBg (Fondo), bg1/bg2/degradado y textura global.
@@ -130,9 +156,69 @@ export function cleanLayers(o) {
       ...objs(o.around).map((l) => cleanLayer(l, 'around')),
       ...legacyBg(o.bg, o, DEF_POST, 'post'),
     ];
-  if (!out.length) out = [cleanLayer({ kind: 'color' })];
-  // orden de pintado: Fondo, Alrededor, Post (dentro de cada grupo se respeta el orden)
-  return SPACES.flatMap((sp) => out.filter((l) => l.space === sp));
+  if (!out.length) out = [cleanLayer({ kind: 'fig' })];
+
+  // ids únicos: los que faltan o se repiten reciben uno nuevo
+  const used = new Set();
+  let mx = Math.max(0, ...out.map((l) => (l.id ? +l.id.slice(1) : 0)));
+  for (const l of out) {
+    if (!l.id || used.has(l.id)) l.id = 'e' + ++mx;
+    used.add(l.id);
+  }
+
+  // `in` solo puede apuntar a un elemento que exista, sin ciclos y con hasta 3 niveles
+  const by = new Map(out.map((l) => [l.id, l]));
+  for (const l of out) {
+    if (l.in) {
+      const p = by.get(l.in);
+      if (!p || p === l) delete l.in;
+    }
+  }
+  for (let changed = true, guard = 0; changed && guard < 50; guard++) {
+    changed = false;
+    for (const l of out) {
+      let d = 0;
+      let p = l;
+      const seen = new Set([l]);
+      while (p.in) {
+        p = by.get(p.in);
+        if (!p || seen.has(p)) { delete l.in; changed = true; break; }
+        seen.add(p);
+        d++;
+      }
+      if (l.in && d > MAX_DEPTH) { delete l.in; changed = true; }
+    }
+  }
+
+  // Orden de pintado: Fondo, Alrededor, Post; cada elemento seguido de lo que tiene dentro (de atrás hacia adelante).
+  // Lo de adentro hereda la ubicación del contenedor de primer nivel y pierde `front`; su posición va de 0 a 1
+  // (de −1 a 2 dentro de un grupo, que no recorta). Lo heredado de un grupo se copia del grupo más cercano,
+  // que ya está resuelto porque se recorre de afuera hacia adentro.
+  const kids = new Map();
+  for (const l of out) {
+    if (l.in) {
+      if (!kids.has(l.in)) kids.set(l.in, []);
+      kids.get(l.in).push(l);
+    }
+  }
+  const res = [];
+  const walk = (l, root, par, grp) => {
+    res.push(l);
+    if (par) {
+      l.space = root.space;
+      delete l.front;
+      const [lo, hi] = par.kind === 'group' ? [-1, 2] : [0, 1];
+      l.x = clamp(l.x, lo, hi, 0.5);
+      l.y = clamp(l.y, lo, hi, 0.5);
+    }
+    if (l.inh) {
+      if (!grp) delete l.inh;
+      else for (const k of l.inh) l[k] = grp[k];
+    }
+    for (const k of kids.get(l.id) || []) walk(k, root, l, l.kind === 'group' ? l : grp);
+  };
+  for (const sp of SPACES) for (const l of out) if (!l.in && l.space === sp) walk(l, l, null, null);
+  return res;
 }
 
 export function clean(o) {

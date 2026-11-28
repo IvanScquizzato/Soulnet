@@ -1,7 +1,8 @@
 // Renderer: funciones puras estilo (datos) -> presentación (objetos de estilo de React).
 // El mismo estilo se ve igual en cualquier plataforma: nada de acá lee el DOM.
 import { fontStack } from '../model/constants.js';
-import { rgb, rgba, tsColor, ratio, bgHex, mixHex } from '../model/color.js';
+import { rgb, rgba, tsColor, ratio, bgHex } from '../model/color.js';
+import { POLY, isPoly, polyCSS, clipOf } from '../model/shapes.js';
 
 export function textShadow(fx, a, size) {
   if (fx === 'soft') return '0 2px 6px rgba(0,0,0,.35)';
@@ -98,27 +99,58 @@ export const bodyCss = (s) => ({
 });
 
 // ---------- elementos de Post y Alrededor ----------
-// Todo en % del post, centrado en (x, y).
+// Todo en % de la referencia (el post, o la caja del elemento que lo contiene), centrado en (x, y).
 // Rectángulo: caja de (w + 2·soft) × (h + 2·soft), con máscara que se desvanece en `soft` por lado.
 // Óvalo: f = 1 + soft / ((w + h) / 4), caja de (w·f) × (h·f) con degradado radial sólido hasta 1/f.
+// Las demás formas: caja de (w + 2·soft) × (h + 2·soft); sin transición se recortan con el polígono; con transición,
+// una máscara con el polígono engrosado y desenfocado.
+
+// máscara de un polígono con transición: el polígono se engrosa media transición y se desenfoca otra media,
+// así queda sólido dentro de la forma y se desvanece hacia afuera a lo largo de `soft`
+const maskCache = {};
+export function polyMask(sh, w, h, soft) {
+  const key = [sh, w, h, soft].map((v) => (typeof v === 'number' ? v.toFixed(3) : v)).join();
+  if (maskCache[key]) return maskCache[key];
+  const W = (w + 2 * soft) * 100;
+  const H = (h + 2 * soft) * 100;
+  const pts = POLY[sh].map(([u, v]) => `${((soft + u * w) * 100).toFixed(2)},${((soft + v * h) * 100).toFixed(2)}`).join(' ');
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${W.toFixed(2)} ${H.toFixed(2)}' preserveAspectRatio='none'><filter id='b' filterUnits='userSpaceOnUse' x='0' y='0' width='${W.toFixed(2)}' height='${H.toFixed(2)}'><feGaussianBlur stdDeviation='${((soft * 100) / 4).toFixed(2)}'/></filter><polygon points='${pts}' fill='#000' stroke='#000' stroke-width='${(soft * 100).toFixed(2)}' stroke-linejoin='round' filter='url(#b)'/></svg>`;
+  if (Object.keys(maskCache).length > 400) for (const k in maskCache) delete maskCache[k];
+  maskCache[key] = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  return maskCache[key];
+}
+
+const imageCss = (l, assets) => {
+  const src = assets && assets[l.src];
+  return {
+    backgroundImage: src ? `url("${src}")` : 'none',
+    backgroundColor: src ? 'transparent' : 'rgba(127,127,127,.35)', // si falta la imagen, un recuadro gris
+    backgroundSize: l.fit, backgroundPosition: 'center', backgroundRepeat: 'no-repeat',
+  };
+};
+const boxCss = (x, y, W, H) => ({ position: 'absolute', left: `${(x - W / 2) * 100}%`, top: `${(y - H / 2) * 100}%`, width: `${W * 100}%`, height: `${H * 100}%` });
+
 export function layerCss(l, assets) {
-  if (l.kind === 'text') {
-    return { position: 'absolute', left: `${(l.x - l.w / 2) * 100}%`, top: `${(l.y - l.h / 2) * 100}%`, width: `${l.w * 100}%`, height: `${l.h * 100}%` };
-  }
+  if (l.kind === 'text' || l.kind === 'group') return boxCss(l.x, l.y, l.w, l.h);
   const tx = l.kind === 'tex' || l.kind === 'image';
+  if (isPoly(l.shape)) {
+    // triángulo, rombo, pentágono, hexágono, estrella, corazón
+    const st = boxCss(l.x, l.y, l.w + 2 * l.soft, l.h + 2 * l.soft);
+    if (l.kind === 'image') Object.assign(st, imageCss(l, assets));
+    else if (l.kind === 'tex') Object.assign(st, texBackground(l.tex, l.color, l.alpha, l.scale));
+    else st.backgroundColor = l.color;
+    if (l.soft > 0) {
+      const m = polyMask(l.shape, l.w, l.h, l.soft);
+      Object.assign(st, { WebkitMaskImage: m, maskImage: m, WebkitMaskSize: '100% 100%', maskSize: '100% 100%', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat' });
+    } else st.clipPath = polyCSS(POLY[l.shape]);
+    return st;
+  }
   const ov = l.shape === 'circle';
   const f = ov ? 1 + l.soft / ((l.w + l.h) / 4) : 1;
   const W = ov ? l.w * f : l.w + 2 * l.soft;
   const H = ov ? l.h * f : l.h + 2 * l.soft;
-  const st = { position: 'absolute', left: `${(l.x - W / 2) * 100}%`, top: `${(l.y - H / 2) * 100}%`, width: `${W * 100}%`, height: `${H * 100}%` };
-  if (l.kind === 'image') {
-    const src = assets && assets[l.src];
-    st.backgroundImage = src ? `url("${src}")` : 'none';
-    st.backgroundColor = src ? 'transparent' : 'rgba(127,127,127,.35)'; // si falta la imagen, un recuadro gris
-    st.backgroundSize = l.fit;
-    st.backgroundPosition = 'center';
-    st.backgroundRepeat = 'no-repeat';
-  }
+  const st = boxCss(l.x, l.y, W, H);
+  if (l.kind === 'image') Object.assign(st, imageCss(l, assets));
   if (l.kind === 'tex') Object.assign(st, texBackground(l.tex, l.color, l.alpha, l.scale));
   let m = null;
   if (ov) {
@@ -148,6 +180,18 @@ export function layerCss(l, assets) {
   return st;
 }
 
+// Caja de lo que un elemento tiene dentro: su núcleo (w × h), recortado por su forma.
+// El grupo no recorta; en un campo de texto recortan las letras (máscara aparte, se mide en pantalla).
+export function containerCss(l) {
+  const st = boxCss(l.x, l.y, l.w, l.h);
+  if (l.kind !== 'group') st.overflow = 'hidden';
+  if (l.kind !== 'text' && l.kind !== 'group') st.clipPath = clipOf(l.shape);
+  return st;
+}
+
+// la caja del elemento (con lo de adentro) gira y escala alrededor de su centro
+export const groupCss = (l) => ({ position: 'absolute', inset: 0, pointerEvents: 'none', transformOrigin: `${l.x * 100}% ${l.y * 100}%` });
+
 // ---------- tarjeta ----------
 export function cardCss(s) {
   return {
@@ -167,65 +211,4 @@ export function borderCss(s) {
 export function avatarCss(s) {
   const bh = bgHex(s, 0.1, 0.1);
   return { background: s.accent, color: ratio(s.accent, bh) > ratio(s.accent, '#ffffff') ? bh : '#ffffff' };
-}
-
-// ---------- Fondo: elementos que se transforman al deslizar ----------
-const lerp = (a, b, t) => a + (b - a) * t;
-
-// elemento de Fondo -> forma intermedia (round 0 = rectángulo, 1 = óvalo)
-export function toFeedShape(l, s) {
-  const f = { kind: l.kind, tex: l.tex, color: l.color, alpha: l.alpha, scale: l.scale, x: l.x, y: l.y, w: l.w, h: l.h, soft: l.soft, round: l.shape === 'circle' ? 1 : 0, op: 1 };
-  if (l.kind === 'image') { f.src = l.src; f.fit = l.fit; }
-  if (l.kind === 'text') { f.text = l.text; f.align = l.align; f.look = resolveTS(s, l.ts); f.leading = s.leading; }
-  return f;
-}
-export const feedShapes = (s) => s.layers.filter((l) => l.space === 'feed').map((l) => toFeedShape(l, s));
-
-const compatible = (a, b) => a.kind === b.kind && (
-  a.kind === 'color'
-  || (a.kind === 'tex' && a.tex === b.tex)
-  || (a.kind === 'image' && a.src === b.src)
-  || (a.kind === 'text' && a.text === b.text && a.look.font === b.look.font));
-
-// Elemento por elemento: si son compatibles se interpolan; si no, uno se desvanece mientras aparece el otro.
-export function morph(A, B, t) {
-  const out = [];
-  const n = Math.max(A.length, B.length);
-  for (let i = 0; i < n; i++) {
-    const a = A[i];
-    const b = B[i];
-    if (a && b && compatible(a, b)) {
-      const o = { ...a, x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: lerp(a.w, b.w, t), h: lerp(a.h, b.h, t), soft: lerp(a.soft, b.soft, t), round: lerp(a.round, b.round, t), op: 1 };
-      if (a.color && b.color) o.color = mixHex(a.color, b.color, t);
-      if (a.kind === 'tex') { o.alpha = lerp(a.alpha, b.alpha, t); o.scale = lerp(a.scale, b.scale, t); }
-      if (a.kind === 'text') o.look = { ...a.look, size: lerp(a.look.size, b.look.size, t), color: mixHex(a.look.color, b.look.color, t) };
-      out.push(o);
-    } else {
-      if (a) out.push({ ...a, op: 1 - t });
-      if (b) out.push({ ...b, op: t });
-    }
-  }
-  return out;
-}
-
-// Render del Fondo: rectángulo de esquinas redondeadas de (w + soft) × (h + soft) centrado en (x, y).
-// La transición de los colores es un desenfoque de soft × (ancho + alto de la pantalla) / 8 px.
-export function feedShapeCss(l, screenW, screenH, assets) {
-  const pad = l.kind === 'text' ? 0 : l.soft;
-  const bw = l.w + pad;
-  const bh = l.h + pad;
-  const st = {
-    position: 'absolute', left: `${(l.x - bw / 2) * 100}%`, top: `${(l.y - bh / 2) * 100}%`, width: `${bw * 100}%`, height: `${bh * 100}%`,
-    borderRadius: `${(l.round * 50).toFixed(1)}%`, opacity: +l.op.toFixed(3),
-  };
-  if (l.kind === 'text') Object.assign(st, lookCss(l.look, l.align, l.leading));
-  else if (l.kind === 'image') {
-    const src = assets && assets[l.src];
-    Object.assign(st, { backgroundImage: src ? `url("${src}")` : 'none', backgroundColor: src ? 'transparent' : 'rgba(127,127,127,.35)', backgroundSize: l.fit, backgroundPosition: 'center', backgroundRepeat: 'no-repeat' });
-  } else if (l.kind === 'tex') Object.assign(st, texBackground(l.tex, l.color, l.alpha, Math.round(l.scale)));
-  else {
-    st.backgroundColor = l.color;
-    st.filter = l.soft > 0.001 ? `blur(${((l.soft * (screenW + screenH)) / 8).toFixed(1)}px)` : 'none';
-  }
-  return st;
 }

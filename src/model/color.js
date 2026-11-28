@@ -1,4 +1,6 @@
 // Color y contraste.
+import { isPoly, inside } from './shapes.js';
+import { kidsOf, roots } from './tree.js';
 
 export const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 export const rgba = (h, a) => {
@@ -31,6 +33,13 @@ export const tsColor = (t, s) => (t.color === 'text' ? s.text : t.color === 'acc
 // Cuánto cubre un elemento el punto (x, y), en fracciones de su referencia. Igual que el renderer.
 export function layerAlpha(l, x, y) {
   const sf = l.soft;
+  if (isPoly(l.shape)) {
+    // triángulo, estrella…: sólido dentro; afuera, la transición se aproxima por la distancia a la caja
+    if (inside(l, x, y)) return 1;
+    if (!sf) return 0;
+    const d = Math.max(Math.abs(x - l.x) - l.w / 2, Math.abs(y - l.y) - l.h / 2, 0);
+    return Math.max(0, 1 - d / sf) * 0.5;
+  }
   if (l.shape === 'circle') {
     // óvalo: la transición crece en proporción a cada radio
     const rx = l.w / 2;
@@ -43,18 +52,27 @@ export function layerAlpha(l, x, y) {
   return f(Math.abs(x - l.x) - l.w / 2) * f(Math.abs(y - l.y) - l.h / 2);
 }
 
-// Color del post en un punto, mezclando solo los elementos de color de Post.
+// Color del post en un punto, mezclando solo las figuras de Post. Lo que está dentro de otro elemento cuenta
+// solo dentro de su núcleo (en coordenadas de ese contenedor); lo que está dentro de un campo de texto no cuenta.
 const MAT = [47, 95, 79];
 export function bgAt(s, x, y) {
   let c = MAT;
-  for (const l of s.layers) {
-    if (l.space !== 'post' || l.kind !== 'color') continue;
-    const a = layerAlpha(l, x, y);
-    if (a > 0) {
-      const k = rgb(l.color);
-      c = c.map((v, i) => v * (1 - a) + k[i] * a);
+  const walk = (list, px, py) => {
+    for (const l of list) {
+      if (l.kind === 'fig') {
+        const a = layerAlpha(l, px, py);
+        if (a > 0) {
+          const k = rgb(l.color);
+          c = c.map((v, i) => v * (1 - a) + k[i] * a);
+        }
+      }
+      if (l.kind === 'group' || (l.kind !== 'text' && inside(l, px, py))) {
+        const ks = kidsOf(s, l);
+        if (ks.length) walk(ks, (px - l.x + l.w / 2) / l.w, (py - l.y + l.h / 2) / l.h);
+      }
     }
-  }
+  };
+  walk(roots(s, 'post'), x, y);
   return c;
 }
 export const bgHex = (s, x = 0.5, y = 0.5) => hexOf(bgAt(s, x, y));

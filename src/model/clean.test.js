@@ -64,15 +64,15 @@ describe('clean(): elementos (layers)', () => {
   it('layers vacía o inválida deja al menos un elemento', () => {
     expect(clean({ layers: [] }).layers).toHaveLength(1);
     expect(clean({ layers: [null, 3, 'x', []] }).layers).toHaveLength(1);
-    expect(clean({ layers: [] }).layers[0]).toMatchObject({ kind: 'color', space: 'post' });
+    expect(clean({ layers: [] }).layers[0]).toMatchObject({ kind: 'fig', space: 'post' });
   });
 
   it('space inválido va a Post', () => {
     expect(clean({ layers: [{ kind: 'color', space: 'cielo' }] }).layers[0].space).toBe('post');
   });
 
-  it('kind inválido pasa a ser color', () => {
-    expect(clean({ layers: [{ kind: 'video' }] }).layers[0].kind).toBe('color');
+  it('kind inválido pasa a ser figura', () => {
+    expect(clean({ layers: [{ kind: 'video' }] }).layers[0].kind).toBe('fig');
   });
 
   it('acota posiciones según la ubicación', () => {

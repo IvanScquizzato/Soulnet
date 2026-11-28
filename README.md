@@ -17,9 +17,9 @@ npm run build   # versión de producción en dist/
 ```
 
 Estructura:
-- `src/model/`: el modelo de datos. `clean.js` (`clean()`, `cleanRuns()`, `cleanAssets()`), listas cerradas, color y contraste, presets y paletas. Sin dependencias del navegador.
-- `src/render/look.js`: el renderer, funciones puras de estilo a presentación (post, alrededor, fondo y su transformación al deslizar).
-- `src/components/`: el post, el fondo de la feed y los puntos y asas para mover y redimensionar elementos.
+- `src/model/`: el modelo de datos. `clean.js` (`clean()`, `cleanRuns()`, `cleanAssets()`), listas cerradas, formas (`shapes.js`), el árbol de elementos dentro de otros (`tree.js`), color y contraste, presets, paletas y posts de ejemplo. Sin dependencias del navegador.
+- `src/render/`: el renderer. `look.js`: funciones puras de estilo a presentación (post y alrededor, con formas y recortes); `feed.js`: el fondo de la feed y su transformación al deslizar; `anim.js`: las animaciones (efecto en función del tiempo y del scroll); `letters.js`: la máscara de letras de los campos de texto que tienen elementos dentro.
+- `src/components/`: el post, los elementos (con lo que tienen dentro) y los puntos y asas para mover y redimensionar.
 - `src/editor/`: el panel (pestañas, subherramientas, controles), la edición de texto con estilos y el menú "+".
 - `src/App.jsx`: estado del post, historial (deshacer/rehacer), feed y gestos.
 
@@ -44,3 +44,12 @@ Por ahora el post se guarda en el navegador (`localStorage`), igual que en el pr
 - 2026-11-27 — La pestaña Fondo se llama Elementos. Tocar afuera deselecciona y oculta los controles sobre el post; el tamaño de un elemento se cambia arrastrando sus bordes.
 - 2026-11-27 — Los elementos se eligen tocándolos sobre el post. El texto del post solo se edita desde la pestaña Texto.
 - 2026-11-27 — Nuevos elementos: campo de texto e imagen, con ubicación, posición y tamaño como los demás. Las imágenes se guardan aparte y el estilo solo las nombra.
+- 2026-11-27 — Los elementos de alrededor pueden ir delante del post (tapando lo de debajo). El botón para agregar elementos es solo "+". En Marco, el borde pasa a ser una capa ("Capa") que puede ir debajo o encima de los elementos del post, o encima de todo.
+- 2026-11-28 — El elemento "Color" se llama Figura. Nuevas formas para figuras, texturas e imágenes: triángulo, rombo, pentágono, hexágono, estrella y corazón. En el fondo, cualquier forma se transforma en otra al deslizar.
+- 2026-11-28 — Ubicación Fondo / Alrededor / Dentro: un elemento puede ir dentro del post o dentro de otro elemento, que lo recorta con su forma (en un campo de texto, con sus letras). Lo de adentro hereda la ubicación y la capa del contenedor, tiene su propio orden y lo acompaña al moverse; hasta 3 niveles.
+- 2026-11-28 — Cualquier elemento puede contener otros: figuras, texturas, imágenes y campos de texto (en estos, lo de adentro rellena las letras).
+- 2026-11-28 — Se quita la pestaña Azar ("Sorpréndeme" pasa a Estilos) y se agrega la pestaña Animaciones: cada elemento puede tener hasta 4 animaciones predefinidas (qué cambia y en función del tiempo, del scroll o de los dos). Los elementos de fondo y de alrededor tienen una animación fija que no se puede quitar (transformarse / desvanecerse al pasar al siguiente post).
+- 2026-11-28 — Nuevo elemento Grupo: no se ve ni recorta; lo de adentro hereda su ubicación, capa, caja y animaciones, y puede tomar su color, forma, transición y estilo de texto ("Del grupo") o tener los suyos.
+- 2026-11-28 — La fila de elementos se pliega: lo que está dentro de un contenedor solo aparece al elegirlo. "Mostrar solo" (primera opción de las subherramientas) atenúa temporalmente todo menos ese contenedor y lo de adentro.
+- 2026-11-28 — Posts de ejemplo rediseñados con las herramientas nuevas y dos nuevos (Dreamcore y Frutiger Aero), que también se suman a Estilos completos. Al aplicar un estilo completo se agregan los estilos de texto que usan sus campos de texto.
+- 2026-11-28 — Enfoque en la feed: los posts que se alejan del centro se desvanecen. Más espacio al final de la feed para apreciar el último post.

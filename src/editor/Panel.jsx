@@ -2,20 +2,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fontStack } from '../model/constants.js';
 import { tsColor } from '../model/color.js';
-import { resolveTS } from '../render/look.js';
-import { TsChip } from './Controls.jsx';
-import { KNAME, SPACE_LABEL } from './tools.js';
+import { kidsOf, depthOf, elNames } from '../model/tree.js';
+import { TsChip, ElDot } from './Controls.jsx';
+import { GROUP_LABEL } from './tools.js';
 
-// Fila de arriba del panel (sin rótulo): en Texto elige el estilo que se edita; en Elementos, el elemento.
-// El botón "+" queda fijo a la derecha.
-export function ScopeRow({ mode, s, assets, editTS, bgi, noSel, popOpen, onPickTS, onPickLayer, onAdd }) {
+// Fila de arriba del panel (sin rótulo): en Texto elige el estilo que se edita; en Elementos y Animaciones, el elemento.
+// El botón "+" queda fijo a la derecha (en Animaciones no se agregan elementos).
+// Fila plegada: lo que está dentro de un contenedor solo aparece (a su derecha) si está elegido ese contenedor o algo de adentro.
+export function ScopeRow({ mode, s, assets, editTS, selId, expanded, visible, showAdd, popOpen, onPickTS, onPickLayer, onAdd }) {
   const sc = useRef(null);
-  const selKey = mode === 'ts' ? editTS : noSel ? -1 : bgi;
+  const selKey = mode === 'ts' ? editTS : selId || '-';
   useLayoutEffect(() => {
     const el = sc.current;
     if (!el) return;
     const on = el.querySelector('[aria-pressed=true]');
-    if (on && (on.offsetLeft < el.scrollLeft || on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth)) {
+    if (!on) return;
+    // si el elegido abre lo que tiene dentro, queda a la izquierda para que se vea lo que aparece a su derecha
+    if (on.querySelector('.cnt.open')) {
+      if (on.offsetLeft < el.scrollLeft || on.offsetLeft > el.scrollLeft + el.clientWidth * 0.35) el.scrollLeft = on.offsetLeft - 8;
+    } else if (on.offsetLeft < el.scrollLeft || on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth) {
       el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
     }
   }, [mode, selKey]);
@@ -26,35 +31,38 @@ export function ScopeRow({ mode, s, assets, editTS, bgi, noSel, popOpen, onPickT
       <TsChip key={t ? t.id : 'base'} t={t} s={s} pressed={(t ? t.id : 'base') === editTS} onClick={() => onPickTS(t ? t.id : 'base')} />
     ));
   } else {
-    // agrupados por ubicación, de atrás hacia adelante: Fondo, Alrededor, Post
-    const cnt = {};
+    // agrupados por ubicación, de atrás hacia adelante: Fondo, Alrededor, Post; lo de adentro va después de su contenedor
+    const names = elNames(s);
     let last = null;
     items = [];
-    s.layers.forEach((l, i) => {
+    for (const l of s.layers) {
+      if (!visible(l)) continue;
       if (l.space !== last) {
         last = l.space;
-        items.push(<span key={'g' + l.space} className="grpl">{SPACE_LABEL[l.space]}</span>);
+        items.push(<span key={'g' + l.space} className="grpl">{GROUP_LABEL[l.space]}</span>);
       }
-      const name = KNAME[l.kind] + ' ' + (cnt[l.kind] = (cnt[l.kind] || 0) + 1);
-      let dot;
-      if (l.kind === 'image') {
-        const src = assets[l.src];
-        dot = <i className="im" style={{ background: src ? `url("${src}") center / cover` : '#999' }} />;
-      } else if (l.kind === 'text') dot = <i className="tt" style={{ background: resolveTS(s, l.ts).color }}>T</i>;
-      else dot = <i className={l.kind === 'tex' ? 'tx' : undefined} style={{ background: l.color }} />;
+      const dep = depthOf(s, l);
+      const nk = kidsOf(s, l).length;
+      const name = names.get(l.id);
       items.push(
-        <button key={i} type="button" className="tsc" aria-pressed={!noSel && i === bgi ? 'true' : 'false'}
-          aria-label={`${name}, ${SPACE_LABEL[l.space]}`} onClick={() => onPickLayer(i)}>
-          {dot}<span>{name}</span>
+        <button key={l.id} type="button" className="tsc" aria-pressed={l.id === selId ? 'true' : 'false'}
+          aria-label={`${name}, ${l.in ? 'dentro de ' + names.get(l.in) : GROUP_LABEL[l.space]}${nk ? `, tiene ${nk} dentro` : ''}`}
+          onClick={() => onPickLayer(l.id)}>
+          {dep > 0 && <b className="dep" style={{ marginLeft: (dep - 1) * 6 }}>↳</b>}
+          <ElDot l={l} s={s} assets={assets} />
+          <span>{name}</span>
+          {nk > 0 && <b className={'cnt' + (expanded.has(l.id) ? ' open' : '')}>{nk}</b>}
         </button>,
       );
-    });
+    }
   }
   return (
     <div className="tsrow" aria-label={mode === 'ts' ? 'Estilo de texto que estás editando' : 'Elementos de tu post'}>
       <div className="tsscroll" ref={sc}>{items}</div>
-      <button type="button" className="tsc add" aria-haspopup="menu" aria-expanded={popOpen ? 'true' : 'false'}
-        aria-label={mode === 'ts' ? 'Nuevo estilo de texto' : 'Nuevo elemento'} onClick={(e) => onAdd(e.currentTarget, mode)}>+</button>
+      {showAdd && (
+        <button type="button" className="tsc add" aria-haspopup="menu" aria-expanded={popOpen ? 'true' : 'false'}
+          aria-label={mode === 'ts' ? 'Nuevo estilo de texto' : 'Nuevo elemento'} onClick={(e) => onAdd(e.currentTarget, mode)}>+</button>
+      )}
     </div>
   );
 }
@@ -92,10 +100,11 @@ export function NewMenu({ pop, s, onChoose, onClose }) {
       aria-label={pop.mode === 'bg' ? 'Nuevo elemento' : 'Nuevo estilo de texto'}>
       {pop.mode === 'bg' ? (
         <>
-          {Item({ dot: s.accent, label: "Color", from: "color" })}
-          {Item({ dot: s.text, dotCls: "tx", label: "Textura", from: "tex" })}
-          {Item({ dot: s.text, dotCls: "tt", dotText: "T", label: "Texto", from: "text" })}
-          {Item({ dotCls: "im", label: "Imagen", from: "image" })}
+          {Item({ dot: s.accent, label: 'Figura', from: 'fig' })}
+          {Item({ dot: s.text, dotCls: 'tx', label: 'Textura', from: 'tex' })}
+          {Item({ dot: s.text, dotCls: 'tt', dotText: 'T', label: 'Texto', from: 'text' })}
+          {Item({ dotCls: 'im', label: 'Imagen', from: 'image' })}
+          {Item({ dotCls: 'gp', label: 'Grupo', from: 'group' })}
         </>
       ) : (
         <>

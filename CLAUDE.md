@@ -17,10 +17,11 @@ Una red social donde cada usuario puede personalizar casi por completo el aspect
    - Formato: `x` e `y` son números en el rango 0–1, con origen en la esquina superior izquierda del post (`x = 0` borde izquierdo, `x = 1` borde derecho; `y = 0` borde superior, `y = 1` borde inferior).
    - Al renderizar: `posición real = fracción × dimensión actual del post` en ese dispositivo (se recalcula si el post cambia de tamaño).
    - `clean()` acota `x` e `y` a 0–1 (en elementos "Alrededor", a −1–2 para que puedan salir del post).
-   - Aplica a todo elemento posicionable que se agregue (stickers, decoraciones, botones interactivos, etc.). El modelo v0 todavía no tiene elementos posicionables, así que hoy no cambia nada del prototipo.
+   - Un elemento **dentro de otro elemento** usa como referencia la caja (ancho × alto) de su contenedor, no la del post: `x = 0` es el borde izquierdo de la caja del contenedor, `x = 1` el derecho, y su ancho y alto son fracciones de los del contenedor. Así, al mover o agrandar el contenedor, lo de adentro se mueve y escala con él.
+   - Aplica a todo elemento posicionable que se agregue (stickers, decoraciones, botones interactivos, etc.).
    - **Pendiente de decidir (no implementar hasta que esté definido acá):**
-     - Qué punto del elemento queda en `(x, y)`: su centro o su esquina superior izquierda. (Los elementos de color y textura ya usan el **centro**; falta confirmarlo para stickers y botones.)
-     - Si los **tamaños** de esos elementos también son proporcionales (por ejemplo, ancho del sticker como fracción del ancho del post) o se mantienen en px. (En los elementos de color y textura, tamaño y transición ya son proporcionales.)
+     - Qué punto del elemento queda en `(x, y)`: su centro o su esquina superior izquierda. (Los elementos ya usan el **centro**; falta confirmarlo para stickers y botones.)
+     - Si los **tamaños** de esos elementos también son proporcionales (por ejemplo, ancho del sticker como fracción del ancho del post) o se mantienen en px. (En los elementos, tamaño y transición ya son proporcionales.)
      - Si las medidas actuales en px del modelo v0 (`size`, `pad`, `border`, `radius` y la `scale` de las texturas) pasan a ser proporcionales. Por ahora siguen en px: son tamaños, no posiciones.
 
 7. **Mobile first.** Todo se diseña primero para la pantalla de un celular (referencia: 390 × 844) y después se adapta a pantallas más grandes, nunca al revés.
@@ -29,68 +30,169 @@ Una red social donde cada usuario puede personalizar casi por completo el aspect
    - Nada depende de pasar el mouse por encima (hover).
    - En pantallas grandes, por ahora, el editor se muestra como una columna centrada de 390 px (el ancho de referencia). Un diseño propio para escritorio queda para más adelante.
 
-### Marco: la capa del borde
-- En la pestaña Marco, la subherramienta del borde se llama **Capa** (y la de su color, **Color de la capa**). Tiene grosor, estilo de línea y dónde va: **Debajo** (los elementos del post la tapan), **Encima** (sobre los elementos del post; por defecto) o **Encima de todo** (también sobre lo de Alrededor que va delante).
-- El borde sigue ocupando su lugar en la tarjeta (el contenido se corre igual), pero se dibuja en su propia capa.
-
 ## Experiencia del editor (tres capas)
 1. **Presets y paletas:** un toque cambia todo.
-2. **Controles básicos por pestaña:** Texto, Elementos, Marco.
+2. **Controles básicos por pestaña:** Texto, Elementos, Marco, Animaciones.
 3. **Ajuste fino:** interlineado, espaciado, escala de textura, inclinación.
 
 ### Disposición en el celular
 - **Barra superior:** deshacer, rehacer y "ver el estilo como datos".
 - **Vista previa:** ocupa casi toda la pantalla. Es el feed real, con tu post entre otros, y se centra en tu post al abrir.
 - **Panel inferior** (de abajo hacia arriba):
-  1. Barra de pestañas: Estilos, Texto, Elementos, Marco y Azar ("Sorpréndeme").
+  1. Barra de pestañas: Estilos, Texto, Elementos, Marco y Animaciones. (La antigua pestaña Azar ya no existe: "Sorpréndeme" es una subherramienta de Estilos.)
   2. Un solo control a la vez: deslizador, fila de opciones o fila de colores.
   3. Fila de subherramientas (por ejemplo, en Texto: Tipografía, Tamaño, Color, Estilo, Efecto, Ajuste fino).
-- Las listas de opciones (estilos, tipografías, texturas, efectos, colores) son filas que se deslizan de costado, no grillas.
+- Las listas de opciones (estilos, tipografías, texturas, formas, efectos, colores) son filas que se deslizan de costado, no grillas.
 - **Minimizar el panel:** arriba del panel hay un asa. Arrastrar el panel hacia abajo (desde el asa, la fila de elección de arriba, las subherramientas o las pestañas) lo pliega y deja solo las pestañas; arrastrar hacia arriba lo despliega. Tocar el asa o la pestaña activa también lo pliega o despliega. Un arrastre nunca cuenta como toque sobre el botón donde empezó.
 - **Edición de texto:** solo en la pestaña Texto. Ahí, al tocar el texto del post se esconde el panel, aparece el teclado y un botón "Listo" en la barra superior. En las demás pestañas el texto no se puede editar y tocarlo no hace nada (en Elementos, el toque elige el elemento que está debajo). El rótulo sobre tu post dice "En la pestaña Texto, tocá el texto para escribir."
 - **Colores:** una fila de muestras curadas más un selector libre. Debajo se muestra el contraste.
 - **Contraste:** si baja de 3 a 1, aparece un aviso flotante sobre la vista previa.
 
-### Elementos: fondo, alrededor y post
-Todo lo que decora un post es una lista de **elementos**. Hay cuatro tipos: **colores**, **texturas**, **campos de texto** e **imágenes**. Todos tienen posición (su centro) y tamaño (ancho y alto); colores, texturas e imágenes tienen además forma (rectángulo o círculo) y transición. Cada elemento tiene además una **ubicación**, que se elige por elemento:
-- **Post:** dentro del post, recortado por sus bordes. Posición y tamaño en fracciones del post (posición 0–1).
-- **Alrededor:** sigue al post al deslizar y puede salir de sus bordes. Va **detrás** del post o, si se elige "Delante del post" (`front: true`), **delante**: tapa lo que tenga debajo, texto incluido. En los dos casos gira con el post si está inclinado. Solo se ven los del post que está al centro: al pasar de un post al siguiente, los elementos alrededor del primero se desvanecen y los del siguiente aparecen, con el mismo avance que la transición del fondo. Mientras se edita un elemento alrededor de tu post, se ve siempre. Posición y tamaño en fracciones del post, con posición de −1 a 2 para poder quedar afuera.
+### Elementos: fondo, alrededor y dentro
+Todo lo que decora un post es una lista de **elementos**. Hay cinco tipos: **figuras** (formas rellenas de un color; antes se llamaban "colores"), **texturas**, **campos de texto**, **imágenes** y **grupos** (ver "Grupos"). Todos tienen posición (su centro) y tamaño (ancho y alto); figuras, texturas e imágenes tienen además forma y transición.
+
+**Formas** (figuras, texturas e imágenes): **rectángulo, círculo, triángulo, rombo, pentágono, hexágono, estrella y corazón**. Toda forma llena la caja de ancho × alto del elemento y se estira con ella (un hexágono con ancho y alto distintos se ve estirado, igual que el círculo se vuelve óvalo). Las formas no giran: el triángulo apunta hacia arriba y la estrella tiene una punta arriba.
+
+Cada elemento tiene una **ubicación**, que se elige por elemento entre **Fondo**, **Alrededor** y **Dentro**:
 - **Fondo:** fijo en la pantalla de la feed, detrás de todo. Posición y tamaño en fracciones de la pantalla visible. Al deslizar, se transforma en el fondo del post siguiente (ver "Transición del fondo al deslizar").
+- **Alrededor:** sigue al post al deslizar y puede salir de sus bordes. Va **detrás** del post o, si se elige "Delante del post" (`front: true`), **delante**: tapa lo que tenga debajo, texto incluido. En los dos casos gira con el post si está inclinado. Solo se ven los del post que está al centro: al pasar de un post al siguiente, los elementos alrededor del primero se desvanecen y los del siguiente aparecen, con el mismo avance que la transición del fondo. Mientras se edita un elemento alrededor de tu post, se ve siempre. Posición y tamaño en fracciones del post, con posición de −1 a 2 para poder quedar afuera.
+- **Dentro:** al elegirla se elige además **dentro de qué**: **del post** (recortado por los bordes del post, como el antiguo "Post"; posición y tamaño en fracciones del post, posición 0–1) o **de otro elemento** (figura, textura, campo de texto o imagen) de cualquier ubicación (ver abajo).
+
+#### Dentro de otro elemento
+- Cualquier elemento puede ir dentro de cualquier otro elemento: el **contenedor**.
+- **Recorte:**
+  - Un **grupo** no recorta (ver "Grupos").
+  - En figuras, texturas e imágenes, los bordes del contenedor cortan lo que tiene dentro. Recorta el **núcleo** de la forma (sin su transición): un hexágono con elementos dentro los recorta con forma de hexágono.
+  - En un **campo de texto**, lo de adentro **solo se ve dentro de sus letras**: sirve para rellenar el texto con figuras, texturas o imágenes. Donde no hay nada dentro, las letras conservan su color y su efecto. Lo de adentro se pinta encima de las letras, recortado por ellas (los efectos de texto, como sombra o contorno, no recortan).
+- **Herencia:** lo de adentro hereda la **ubicación** del contenedor (Fondo, Alrededor detrás, Alrededor delante o Post) y su **capa**: se pinta inmediatamente encima del contenedor, en el mismo lugar del orden de pintado que él. Dentro del contenedor, los elementos tienen **su propio orden** (los de más adelante tapan a los de atrás).
+- **Posición y tamaño** en fracciones de la caja del contenedor (principio 6), con posición 0–1. Al mover, agrandar o transformar el contenedor, lo de adentro lo acompaña.
+- **Anidado:** un elemento que está dentro de otro también puede tener elementos dentro, hasta **3 niveles**. Un elemento no puede quedar dentro de sí mismo ni de algo que tiene dentro.
+- **Al meter un elemento en otro** (que no sea un grupo), queda centrado en él: una textura lo llena entera (100% × 100%); lo demás conserva su proporción y ocupa el 60% del contenedor en su lado más largo. Pasa al frente de lo que el contenedor ya tenía dentro.
+- **Al sacarlo** (eligiendo Fondo, Alrededor o "Dentro del post"), conserva su lugar y tamaño en pantalla dentro de la misma ubicación; si además cambia de ubicación, sus valores se reinterpretan en la nueva referencia, como cualquier cambio de ubicación.
+- **Al eliminar un contenedor**, lo que tenía dentro **no se borra**: pasa a donde estaba él (su ubicación, o el elemento que lo contenía) y conserva su lugar en pantalla.
+- **Al cambiar de ubicación un contenedor**, lo que tiene dentro se va con él.
+- **Render de las letras como recorte:** se mide dónde cae cada letra del campo de texto tal como se ve (en una copia sin girar, así sirve aunque el post esté inclinado), se dibujan las letras con la misma tipografía en una imagen y esa imagen se usa como máscara de lo de adentro. Se vuelve a medir cuando cambian el texto, el estilo de texto o el tamaño de la caja, y cuando terminan de cargar las tipografías.
+
+#### Grupos
+Un grupo sirve para organizar varios elementos: los junta, hace que se muevan juntos y les da propiedades que pueden heredar.
+- **No se ve.** Es una caja (centro, ancho y alto) que lleva lo que tiene dentro. **No recorta**: lo de adentro puede salir de su caja (posición de −1 a 2 en fracciones de la caja del grupo).
+- **Lo que hereda siempre** lo de adentro: la **ubicación** y la **capa** del grupo (como en cualquier contenedor), su **caja** (al mover o agrandar el grupo, lo de adentro se mueve y se escala con él) y sus **animaciones** (se suman a las propias; Arcoíris en un grupo tiñe todo lo de adentro).
+- **Propiedades que pueden heredar**, cada una elegible por elemento entre **"Del grupo"** o propia (igual que los estilos de texto heredan de Base):
+  | Propiedad del grupo | La pueden tomar |
+  |---|---|
+  | Color | figuras, texturas y grupos de adentro |
+  | Forma | figuras, texturas, imágenes y grupos de adentro |
+  | Transición | figuras, texturas, imágenes y grupos de adentro |
+  | Estilo de texto | campos de texto y grupos de adentro |
+- Hereda del **grupo más cercano** que lo contenga, aunque haya otros contenedores en el medio (por ejemplo, una textura dentro de una figura dentro de un grupo puede tomar el color del grupo). Un grupo dentro de otro también puede tomar sus propiedades y pasarlas hacia adentro.
+- Si un elemento deja de estar dentro de un grupo, lo heredado pasa a ser propio con el último valor que tenía.
+- **Valores de un grupo nuevo:** caja que ocupa toda su referencia (centro 0.5, ancho y alto 100%), color de acento, rectángulo, sin transición, estilo de texto Base.
+- **Al meter un elemento en un grupo**, conserva su lugar y su tamaño en pantalla (no se centra) y pasa al frente de lo que el grupo ya tenía. Sus propiedades siguen siendo propias: se pasan a "Del grupo" a mano.
+- **Lo nuevo dentro de un grupo** (con "+") toma del grupo el color (figuras y texturas) o el estilo de texto (campos de texto); lo demás es propio.
+- **Desagrupar:** eliminar un grupo no borra lo de adentro: queda donde estaba el grupo, en su mismo lugar en pantalla (regla general de los contenedores).
+- **Elegir tocando:** el grupo en sí no se elige tocando (no se ve); se tocan los elementos de adentro, que no están recortados. El grupo se elige desde la fila de elementos.
+- **Paletas:** pintan los grupos con el color secundario (nunca cuentan como "la primera figura").
+- **Sorpréndeme** no toca los grupos ni lo que tienen dentro.
+- **Fondo:** dos grupos son compatibles para la transformación entre posts (se interpolan su caja y lo de adentro).
 
 Detalles comunes:
-- **Orden de pintado:** primero todo lo de Fondo, después lo de Alrededor que va detrás, el Post (sus elementos, la capa del borde y el texto) y arriba lo de Alrededor que va delante. Dentro de cada ubicación, los de más adelante tapan a los de atrás. La lista siempre se guarda ordenada así (Fondo, Alrededor, Post).
-- **Proporcional** (principio 6): un círculo con el mismo ancho y alto se ve como óvalo si su referencia (post o pantalla) no es cuadrada.
-- **Transición:** el elemento es sólido dentro de su forma y se desvanece hacia afuera a lo largo de esa distancia. En un óvalo, la transición crece en proporción a cada radio (la distancia corresponde al radio promedio). Con dos círculos en esquinas opuestas, uno más grande que el otro y con transición, se arma un degradado diagonal.
-- **Texturas:** patrón (puntos, cuadrícula, rayas, cuadros, renglones, escaneo, grano), color, intensidad y escala; el patrón llena la forma. Una textura nueva arranca como un rectángulo que cubre todo su espacio.
-- **Campos de texto:** una caja rectangular con su propio texto plano (hasta 200 caracteres, con saltos de línea) que usa uno de los estilos de texto del post (Base o uno extra) y una alineación (izquierda, centro, derecha). El texto se centra verticalmente en la caja y se recorta si no entra. No tiene forma ni transición. Uno nuevo arranca como "Texto nuevo", estilo Base, centrado, de 70% × 22%. Sirven, por ejemplo, para un epígrafe Alrededor del post o un texto grande en el Fondo.
-- **Imágenes:** una imagen subida desde el dispositivo, con ajuste **Cubrir** (llena la forma y recorta) o **Contener** (entra entera), forma y transición. Al subirla se achica a 900 px de lado como máximo y arranca con su proporción original, al 60% de ancho. El elemento solo guarda el **id** de la imagen (`a1`, `a2`…); los datos van aparte (ver "Imágenes" en el modelo). Si falta la imagen, se ve un recuadro gris.
-- Al principio, un post tiene un rectángulo blanco en Post y su fondo de pantalla. Sin cantidad máxima de elementos; siempre queda al menos uno.
+- **Orden de pintado:** primero todo lo de Fondo, después lo de Alrededor que va detrás, el Post (sus elementos, la capa del borde y el texto) y arriba lo de Alrededor que va delante. Dentro de cada ubicación, los de más adelante tapan a los de atrás. Cada elemento se pinta y enseguida, encima y recortado por él, lo que tiene dentro. La lista siempre se guarda ordenada así: por ubicación (Fondo, Alrededor, Post) y cada elemento seguido de lo que tiene dentro.
+- **Proporcional** (principio 6): un círculo con el mismo ancho y alto se ve como óvalo si su referencia (post, pantalla o figura) no es cuadrada.
+- **Transición:** el elemento es sólido dentro de su forma y se desvanece hacia afuera a lo largo de esa distancia. En un óvalo, la transición crece en proporción a cada radio (la distancia corresponde al radio promedio). En las demás formas, el borde se desvanece a lo largo de esa distancia por cada eje (en fracciones del ancho y del alto de la referencia). Con dos círculos en esquinas opuestas, uno más grande que el otro y con transición, se arma un degradado diagonal.
+- **Texturas:** patrón (puntos, cuadrícula, rayas, cuadros, renglones, escaneo, grano), color, intensidad y escala; el patrón llena la forma. Una textura nueva arranca como un rectángulo que cubre todo su espacio (o todo su contenedor, si va dentro de otro elemento).
+- **Campos de texto:** una caja rectangular con su propio texto plano (hasta 200 caracteres, con saltos de línea) que usa uno de los estilos de texto del post (Base o uno extra) y una alineación (izquierda, centro, derecha). El texto se centra verticalmente en la caja y se recorta si no entra. No tiene forma ni transición. Uno nuevo arranca como "Texto nuevo", estilo Base, centrado, de 70% × 22%. Sirven, por ejemplo, para un epígrafe Alrededor del post, un texto grande en el Fondo o una palabra dentro de una estrella; si tiene elementos dentro, se ven solo dentro de sus letras.
+- **Imágenes:** una imagen subida desde el dispositivo, con ajuste **Cubrir** (llena la forma y recorta) o **Contener** (entra entera), forma y transición. Al subirla se achica a 900 px de lado como máximo y arranca con su proporción original, al 60% de ancho de su referencia. El elemento solo guarda el **id** de la imagen (`a1`, `a2`…); los datos van aparte (ver "Imágenes" en el modelo). Si falta la imagen, se ve un recuadro gris.
+- Al principio, un post tiene un rectángulo blanco dentro del post y su fondo de pantalla. Sin cantidad máxima de elementos; siempre queda al menos uno.
 
 **Editor (pestaña Elementos):**
 - La fila de arriba del panel (sin rótulo) lista los elementos agrupados por ubicación (rótulos "Fondo", "Alrededor", "Post"), de atrás hacia adelante. Al entrar queda elegido el primer elemento del post.
-- El botón "+" (solo el signo, sin la palabra "Nuevo") despliega un menú chico junto al botón con **Color** (círculo con el color de acento), **Textura** (puntos con el color del texto), **Texto** o **Imagen** (abre el selector de archivos del dispositivo). Lo nuevo va al frente de la misma ubicación que el elemento elegido, y queda elegido.
+- **Fila plegada:** para que la fila no se llene, lo que está dentro de otro elemento (de un grupo o de cualquier contenedor) **no aparece** salvo que esté elegido ese contenedor o algo de adentro. Entonces su contenido aparece **justo a su derecha**, con una flecha "↳" (con más sangría cuanto más adentro); se abren todos los contenedores del elegido, de afuera hacia adentro. Cada contenedor muestra en su ficha cuántos elementos tiene dentro (una pastilla con el número, oscura si está abierto). Al elegir un contenedor, la fila se desliza para dejarlo a la izquierda y que se vea lo que aparece a su derecha. Los puntos sobre el post siguen la misma regla: solo se ven los de los elementos que se ven en la fila.
+- **Mostrar solo:** si el elegido tiene algo dentro, aparece un botón con un ojo, **"Mostrar solo"**, como **primera opción de la fila de subherramientas** (antes de Ubicación, o de las animaciones en la pestaña Animaciones). Con línea punteada cuando está apagado; oscuro y relleno cuando está activo. Mientras está activo sigue ahí aunque se elija algo de adentro del contenedor, para poder apagarlo. Activado, todo lo demás se vuelve casi transparente (12% de opacidad): los demás elementos de las tres ubicaciones, el post (encabezado, texto, pie, capa del borde y sombra), los otros posts y los rótulos. Queda visible solo ese contenedor y lo que tiene dentro (en un grupo, que no se ve, solo lo de adentro; de los contenedores que lo rodean se atenúa su propio dibujo, pero no lo de adentro). Mientras está activo, el fondo de tu post queda fijo, la feed se centra en tu post, se oculta el aviso de contraste, el toque solo elige elementos aislados y solo se ven sus puntos. Es una vista temporal del editor (no se guarda) y se apaga al tocar de nuevo el botón, al elegir un elemento de afuera, al cambiar a una pestaña que no sea Elementos o Animaciones, o si el contenedor se queda sin nada dentro. Funciona igual en la pestaña Animaciones.
+- El botón "+" (solo el signo) despliega un menú chico junto al botón con **Figura** (círculo con el color de acento), **Textura** (puntos con el color del texto), **Texto**, **Imagen** (abre el selector de archivos del dispositivo) o **Grupo** (un cuadrado punteado). Lo nuevo va al frente de la misma ubicación que el elemento elegido; si el elegido está dentro de otro elemento, lo nuevo va dentro de ese mismo contenedor; si el elegido es un grupo, lo nuevo va dentro del grupo. Queda elegido.
 - Subherramientas del elemento elegido:
-  - **Color:** Ubicación, Color, Forma, Transición, Orden.
+  - **Figura:** Ubicación, Color, Forma, Transición, Orden.
   - **Textura:** Ubicación, Patrón, Color, Intensidad (intensidad y escala), Forma, Transición, Orden.
   - **Texto:** Ubicación, Texto (un cuadro para escribir), Estilo (el estilo de texto y la alineación), Caja (ancho y alto), Orden.
   - **Imagen:** Ubicación, Imagen ("Cambiar imagen" y Cubrir / Contener), Forma, Transición, Orden.
-  - En la fila de elementos se llaman "Color N", "Textura N", "Texto N" e "Imagen N"; el texto muestra una "T" con su color y la imagen, una miniatura.
-  - **Ubicación:** "Fondo / Alrededor / Post", con una línea que explica cada una. Al cambiarla, el elemento pasa al frente de su nueva ubicación. Si un color o una textura pasa a "Alrededor" y quedaría escondido detrás del post, se agranda un poco (un 12% más que el post) para que asome como un halo. En "Alrededor" aparece además "Detrás del post / Delante del post".
-  - **Orden:** "Más atrás" y "Más adelante" (solo dentro de la misma ubicación) y "Eliminar esta capa".
+  - **Grupo:** Ubicación, Color, Forma, Transición, Estilo de texto, Caja (ancho y alto), Orden. Color, Forma, Transición y Estilo de texto explican que los toman los elementos del grupo que los tienen en "Del grupo". El color del grupo no muestra contraste.
+  - **"Del grupo":** si el elemento está dentro de un grupo, los controles de Color, Forma, Transición y Estilo de texto (los que valen para su tipo) muestran arriba un botón **"Del grupo"** (presionado si la toma del grupo) y una línea: "Lo toma de Grupo N." o "Propio. Tocá "Del grupo" para tomarlo de Grupo N.". Con "Del grupo" activo, el control muestra el valor del grupo; elegir otro valor en el control lo vuelve propio.
+  - En la fila de elementos se llaman "Figura N", "Textura N", "Texto N", "Imagen N" y "Grupo N"; la figura muestra una muestra chica con su forma y su color, el texto una "T" con su color, la imagen una miniatura y el grupo un cuadrado punteado de su color.
+  - **Forma:** una fila deslizable con las ocho formas (cada una con su dibujo y su nombre) y los deslizadores de Ancho y Alto.
+  - **Ubicación:** "Fondo / Alrededor / Dentro", con una línea que explica la elegida.
+    - En "Alrededor" (de primer nivel) aparece además "Detrás del post / Delante del post".
+    - En "Dentro" aparece la fila **"Dentro de"**: "El post" y todos los demás elementos de la lista, cada uno con su muestra (con su ubicación si no es el post, por ejemplo "Figura 2 · Fondo" o "Texto 1 · Fondo"). Los que no se pueden elegir (algo que el elemento tiene dentro, o que pasarían de 3 niveles) se ven atenuados. Si está dentro de otro elemento, la línea explica qué lo recorta (sus bordes, o sus letras si es un campo de texto) y que hereda su ubicación y su capa.
+    - Al cambiar de ubicación, el elemento pasa al frente de su nueva ubicación (o de lo que tiene dentro el contenedor elegido). Si una figura o una textura pasa a "Alrededor" y quedaría escondida detrás del post, se agranda un poco (un 12% más que el post) para que asome como un halo.
+  - **Orden:** "Más atrás" y "Más adelante" (solo entre los que comparten ubicación y contenedor: los de primer nivel de la misma ubicación, o los que están dentro del mismo elemento; un contenedor se mueve con todo lo que tiene dentro) y "Eliminar esta capa".
 - **Con el panel minimizado**, en la pestaña Elementos sigue visible la fila de elementos encima de las pestañas: se pueden elegir, agregar con "+" (el menú se abre hacia arriba si abajo no hay lugar) y mover arrastrando sus puntos, con el post a la vista.
-- **Elegir tocando:** tocar dentro de la forma de un elemento de tu post (Post o Alrededor) lo elige; si hay varios uno encima de otro, el que se ve más adelante (Alrededor-delante, Post, Alrededor-detrás). Los de Post solo cuentan dentro del post; los de Alrededor, solo mientras se ven. Para la forma cuenta el núcleo (sin la transición).
-- **Deseleccionar:** un toque donde no hay ningún elemento de Post ni de Alrededor deja todo sin elegir: desaparecen los puntos, las asas y el contorno, y en lugar de las subherramientas aparece "Tocá un elemento de la fila para editarlo, o \"+\" para agregar uno". Arrastrar para deslizar la feed no deselecciona. Con nada elegido, un toque así elige el elemento de Fondo de más adelante en ese punto (los de Fondo cubren toda la pantalla, así que primero se deselecciona y recién el segundo toque los elige). Con nada elegido, "+" agrega en Post.
-- **Tamaño arrastrando los bordes:** el elemento elegido muestra cuatro asas en el medio de sus bordes (izquierda, derecha, arriba, abajo). Arrastrar un asa cambia el ancho o el alto dejando fijo el borde opuesto (así también se mueve el centro). Tamaño mínimo 5%. Los deslizadores de Ancho y Alto en Forma siguen disponibles.
-- **Posición: solo arrastrando.** No hay controles de posición en el panel. Los elementos de Post y Alrededor aparecen como puntos sobre el post (los de alrededor pueden quedar afuera). Si el elegido es de Fondo, se muestran sus puntos sobre toda la pantalla, se fija el fondo de tu post, los posts se atenúan y la feed se centra en tu post. El elegido muestra el contorno punteado de su forma. Con teclado, las flechas mueven el punto enfocado.
-- **Paletas:** pintan el primer color del post con su color principal, los demás colores (post y alrededor) con el secundario y las texturas con su color de textura. No tocan el Fondo, ni los textos ni las imágenes (el texto toma los colores de su estilo).
-- **Contraste:** se calcula mezclando solo los elementos de color de Post en varios puntos de la zona del texto y tomando el peor. Si el elegido no está en Post, no se muestra el contraste en el panel.
-- **Estilos completos:** cada uno trae sus elementos de Post y de Fondo, y algunos también de Alrededor (Terminal, Diario, Chicle, Neón). Sorpréndeme cambia solo los colores y texturas de Post; los textos y las imágenes se conservan.
+- **Elegir tocando:** tocar dentro de la forma de un elemento de tu post (Post o Alrededor) lo elige; si hay varios uno encima de otro, el que se ve más adelante (Alrededor-delante, Post, Alrededor-detrás). En un grupo cuenta solo lo que tiene dentro. Dentro de otro contenedor, primero cuenta lo que tiene dentro (de adelante hacia atrás, solo dentro del núcleo del contenedor; en un campo de texto cuenta toda su caja, no solo las letras) y después el contenedor mismo. Los de Post solo cuentan dentro del post; los de Alrededor, solo mientras se ven. Para la forma cuenta el núcleo (sin la transición).
+- **Deseleccionar:** un toque donde no hay ningún elemento de Post ni de Alrededor deja todo sin elegir: desaparecen los puntos, las asas y el contorno, y en lugar de las subherramientas aparece "Tocá un elemento de la fila para editarlo, o \"+\" para agregar uno". Arrastrar para deslizar la feed no deselecciona. Con nada elegido, un toque así elige el elemento de Fondo de más adelante en ese punto (los de Fondo cubren toda la pantalla, así que primero se deselecciona y recién el segundo toque los elige). Con nada elegido, "+" agrega dentro del post.
+- **Tamaño arrastrando los bordes:** el elemento elegido muestra cuatro asas en el medio de sus bordes (izquierda, derecha, arriba, abajo). Arrastrar un asa cambia el ancho o el alto dejando fijo el borde opuesto (así también se mueve el centro). Tamaño mínimo 5% de su referencia. Los deslizadores de Ancho y Alto en Forma siguen disponibles.
+- **Posición: solo arrastrando.** No hay controles de posición en el panel. Los elementos de Post y Alrededor aparecen como puntos sobre el post (los de alrededor pueden quedar afuera); los que están dentro de otro elemento, en su lugar real en pantalla, con el borde del punto punteado. Arrastrar un elemento que está dentro de otro lo mueve dentro de la caja de su contenedor (no puede salir de ella arrastrando; para sacarlo se usa Ubicación). Si el elegido es de Fondo, se muestran sus puntos sobre toda la pantalla, se fija el fondo de tu post, los posts se atenúan y la feed se centra en tu post. El elegido muestra el contorno punteado de su forma (también de triángulos, estrellas, etc.). Con teclado, las flechas mueven el punto enfocado.
+- **Paletas:** pintan la primera figura del post (en el orden de la lista) con su color principal, las demás figuras (post y alrededor, también las que están dentro de otras) con el secundario y las texturas con su color de textura. No tocan el Fondo, ni los textos ni las imágenes (el texto toma los colores de su estilo).
+- **Contraste:** se calcula mezclando solo las figuras de Post (también las que están dentro de figuras, texturas o imágenes del post, solo dentro del núcleo de su contenedor; las que están dentro de campos de texto no cuentan, porque tiñen letras) en varios puntos de la zona del texto y tomando el peor. En las formas que no son rectángulo ni círculo, la transición se aproxima. Si el elegido no está en Post, no se muestra el contraste en el panel.
+- **Estilos completos:** Limpio, Terminal, Fanzine, Y2K, Arcade, Diario, Brutal, Editorial, Chicle, Neón, Dreamcore y Frutiger Aero. Cada uno trae sus elementos de Post y de Fondo, y muchos también de Alrededor. Terminal, Diario, Brutal, Y2K, Dreamcore y Frutiger Aero son los mismos estilos que los posts de ejemplo de la feed, con formas, elementos dentro de otros, letras rellenas, grupos y animaciones. Algunos traen animaciones: Terminal (el círculo de alrededor late), Diario (la hoja de atrás se mece con el scroll), Brutal (los cuadrados del fondo giran con el scroll), Chicle (los círculos de alrededor flotan) y Neón (un círculo del fondo da vueltas despacio). Sorpréndeme cambia solo las figuras y texturas de Post (a veces usa hexágonos, estrellas o rombos), con lo que tienen dentro; los textos y las imágenes del post se conservan con lo que tienen dentro, y si su contenedor se reemplaza quedan sueltos en el post, en su mismo lugar.
+
+### Estilos
+- Subherramientas: **Estilos completos** (presets), **Solo colores** (paletas) y **Sorpréndeme**.
+- **Sorpréndeme** muestra un botón grande "Sorpréndeme" y una línea que explica qué cambia: tipografía, colores, marco y las figuras y texturas del post, al azar. Se conservan los textos, las imágenes, los estilos de texto, lo de Fondo y Alrededor, y las animaciones de lo que se conserva. Después queda elegido el primer elemento del post.
+
+### Animaciones
+Cada elemento puede tener **animaciones**. Por ahora se arman con opciones predefinidas: se elige **qué cambia** (un efecto sobre una propiedad del elemento) y **en función de qué** (tiempo, scroll o los dos). Más adelante habrá un editor de animaciones libre.
+
+**Animaciones fijas (no se pueden quitar).** Todo lo de Fondo y Alrededor tiene que desaparecer al pasar al post siguiente, así que tiene una animación fija, que va con el scroll:
+- **Fondo: "Transformarse".** Al pasar al siguiente post, se transforma en el elemento del mismo número del fondo del siguiente, o se desvanece si no hay uno compatible (ver "Transición del fondo al deslizar").
+- **Alrededor: "Desvanecerse".** Al pasar al siguiente post, se desvanece mientras aparece lo de alrededor del siguiente.
+- Lo que está dentro de otro elemento de Fondo o de Alrededor hace lo mismo junto con su contenedor.
+- Los elementos que están dentro del post no tienen animación fija.
+- Las animaciones fijas no se guardan en los datos: salen de la ubicación. Las que agrega el usuario se suman a ellas.
+
+**Efectos ("Qué cambia"), agrupados por propiedad:**
+| Propiedad | Efecto | Qué hace (con intensidad `amt` de 0 a 1 y una onda `S = sen(2π·v)`, `C = cos(2π·v)`) |
+|---|---|---|
+| Posición | Flotar (`float`) | sube y baja: `dy = −S · amt · 0.15` |
+| | Vaivén (`sway`) | va de un lado a otro: `dx = S · amt · 0.15` |
+| | Órbita (`orbit`) | da vueltas en círculo pasando por su lugar: `dx = S · amt · 0.12`, `dy = −(1 − C) · amt · 0.12` |
+| Tamaño | Latir (`pulse`) | crece y se achica: escala `1 + S · amt · 0.3` |
+| | Estirar (`stretch`) | se estira a lo ancho mientras se achata a lo alto, y al revés: `1 + S · amt · 0.3` por `1 − S · amt · 0.3` |
+| Giro | Balanceo (`rock`) | se mece: `S · amt · 30°` |
+| | Girar (`spin`) | da vueltas completas: `360° · v` (sin intensidad) |
+| Opacidad | Parpadear (`blink`) | se apaga y se prende: opacidad `× (1 − amt · (1 − C) / 2)` |
+| Color | Arcoíris (`rainbow`) | rota el tono de sus colores: `360° · v` (sin intensidad) |
+
+- `dx` y `dy` son fracciones de la referencia del elemento (post, pantalla o caja del contenedor), como toda posición (principio 6).
+- Las animaciones mueven, escalan, giran o desvanecen al elemento **junto con lo que tiene dentro**. El cambio de color afecta solo al elemento.
+- El giro y la escala son alrededor del centro del elemento. El elemento no cambia en los datos: la animación es solo visual (los puntos de edición, el toque para elegir y el contraste usan el elemento sin animar).
+- Varias animaciones en el mismo elemento se suman (desplazamientos, giros y tonos se suman; escalas y opacidades se multiplican).
+
+**En función de qué** (cada animación da una fase `v`, en ciclos; con `v = 0` el elemento está en su lugar):
+- **Tiempo:** `v = t / duración`. Se repite sola. Duración de un ciclo (`per`): 0.5–20 s.
+- **Scroll:** `v = p · ciclos / 2`, donde `p` es el avance del post en la pantalla: −1 cuando entra por abajo, 0 con el post al centro y 1 cuando sale por arriba. "Con el scroll" (`cyc`, 0.1–4) es cuántos ciclos hace mientras el post cruza la pantalla. Con pocos ciclos sirve como paralaje (por ejemplo, Flotar con 0.5 ciclos sube a medida que el post pasa).
+- **Tiempo y scroll:** la suma de las dos: se repite sola y el scroll la adelanta o la atrasa.
+- En los elementos de Fondo, `p` es el del post al que pertenece ese fondo. Durante la transformación entre dos posts, las animaciones de los dos elementos se mezclan con el mismo avance que la transformación.
+- Con "reducir movimiento" activado en el sistema, las animaciones que agrega el usuario no se reproducen (los elementos quedan en su lugar). Las fijas siguen funcionando, porque son el paso de un post al siguiente.
+
+**Editor (pestaña Animaciones):**
+- Arriba, la misma fila de elementos que en Elementos (agrupada por ubicación, plegada y con "Mostrar solo"), sin el botón "+": en esta pestaña no se agregan elementos. Tocar un elemento de tu post también lo elige; un toque donde no hay nada deja todo sin elegir y aparece "Tocá un elemento de la fila (o de tu post) para animarlo." No hay puntos ni asas para mover: los elementos se ven animándose.
+- Las **subherramientas** son las animaciones del elemento elegido: primero la fija (con un candado: "Transformarse" o "Desvanecerse"), después cada animación agregada ("Flotar · tiempo", "Balanceo · tiempo y scroll"…) y al final "+ Animación". Hasta **4** animaciones por elemento; con 4, "+ Animación" se ve desactivado.
+- Al elegir un elemento queda elegida su primera animación; si no tiene, la fija; si tampoco tiene fija, aparece "Este elemento no tiene animaciones. Tocá "+ Animación" para agregarle una."
+- **La fija** muestra solo una explicación de qué hace y por qué no se puede quitar.
+- **Una animación agregada** muestra, de arriba hacia abajo:
+  1. **Qué cambia:** una fila deslizable con los efectos agrupados por propiedad (rótulos "Posición", "Tamaño", "Giro", "Opacidad", "Color").
+  2. **En función de:** "Tiempo / Scroll / Tiempo y scroll".
+  3. En una sola fila, los deslizadores que corresponden: **Intensidad** (salvo en Girar y Arcoíris), **Duración** (con tiempo) y **Con el scroll** (con scroll).
+  4. Una línea que explica cómo avanza y el botón **Quitar**.
+- "+ Animación" agrega Flotar, con tiempo, intensidad 50%, duración 3 s y 0.5 ciclos con el scroll, y la deja elegida.
+
+### Marco: la capa del borde
+- En la pestaña Marco, la subherramienta del borde se llama **Capa** (y la de su color, **Color de la capa**). Tiene grosor, estilo de línea y dónde va: **Debajo** (los elementos del post la tapan), **Encima** (sobre los elementos del post; por defecto) o **Encima de todo** (también sobre lo de Alrededor que va delante).
+- El borde sigue ocupando su lugar en la tarjeta (el contenido se corre igual), pero se dibuja en su propia capa.
 
 ### Transición del fondo al deslizar
+- **Enfoque:** cada post se desvanece según qué tan lejos está del centro de la pantalla. Con `d = |p|` (el avance del post: 0 al centro, 1 cuando ya salió; ver Animaciones), la opacidad del post es `1 − 0.75 · suave((d − 0.15) / 0.45)`, con `suave` = curva suave acotada a 0–1: entero hasta `d = 0.15` y 25% desde `d = 0.6`. Así, con un post al centro, los de arriba y abajo quedan apagados, y al deslizar uno se apaga mientras el otro se enciende. Lo de Alrededor de cada post se desvanece con él; el Fondo no. Mientras se edita un elemento de Fondo o se usa "Mostrar solo", mandan las atenuaciones del editor.
 - El fondo **se mantiene igual mientras el centro de la pantalla está sobre un post** y solo cambia en el paso de un post al siguiente. La transición empieza cuando el centro de la pantalla llega cerca del borde inferior del post (a `min(12% de la pantalla, 25% del alto del post)` del borde) y termina a la misma distancia dentro del borde superior del siguiente, con una curva suave.
-- **Elemento por elemento**, contando solo los de Fondo: el 1 de un post se transforma en el 1 del siguiente, el 2 en el 2, etc. Si son compatibles se interpolan centro, ancho, alto, transición y forma (un rectángulo se redondea hasta ser óvalo, y al revés), y además: en colores, el color; en texturas del mismo patrón, color, intensidad y escala; en imágenes iguales, nada más; en textos iguales con la misma tipografía, el tamaño y el color de la letra. Si son de tipos o patrones distintos, uno se desvanece mientras aparece el otro. Si un post tiene más elementos que el otro, los que sobran aparecen o desaparecen gradualmente.
-- Antes del primer post y después del último se muestra el fondo de ese post. Al final de la feed hay espacio para que el último post pueda quedar al centro.
-- **Render del Fondo** (distinto del de Post y Alrededor, para que las formas se puedan transformar): cada elemento es un rectángulo con esquinas redondeadas (0% = rectángulo, 50% = óvalo) de `(w + soft) × (h + soft)` centrado en `(x, y)`. Los textos y las imágenes no se desenfocan. En los colores, la transición es un desenfoque de `soft × (ancho + alto de la pantalla) / 8` px (aproximación, no idéntica a la del post). Las texturas no se desenfocan.
+- **Elemento por elemento**, contando solo los de primer nivel del Fondo: el 1 de un post se transforma en el 1 del siguiente, el 2 en el 2, etc. Si son compatibles se interpolan centro, ancho, alto, transición y **forma** (cualquier forma se transforma en cualquier otra: un rectángulo se vuelve hexágono, una estrella se vuelve corazón), y además: en figuras, el color; en texturas del mismo patrón, color, intensidad y escala; en imágenes iguales, nada más; en textos iguales con la misma tipografía, el tamaño y el color de la letra. Lo que tienen **dentro** dos elementos compatibles se transforma con la misma regla (el 1 de adentro en el 1 de adentro, etc.). Si son de tipos o patrones distintos, uno se desvanece (con todo lo que tiene dentro) mientras aparece el otro. Si un post tiene más elementos que el otro, los que sobran aparecen o desaparecen gradualmente.
+- Antes del primer post y después del último se muestra el fondo de ese post. Al final de la feed hay espacio para que el último post pueda quedar al centro y, además, un 40% de pantalla más, para seguir deslizando y apreciar el último post y su fondo.
+- **Render del Fondo** (distinto del de Post y Alrededor, para que las formas se puedan transformar): toda forma se describe con **64 puntos** repartidos a igual distancia a lo largo de su borde, en sentido horario y empezando arriba al centro; transformar una forma en otra es interpolar punto a punto. Cada elemento es ese polígono en una caja de `(w + soft) × (h + soft)` centrada en `(x, y)`. Los textos no tienen forma y no se desenfocan; las imágenes y las texturas tampoco se desenfocan. En las figuras, la transición es un desenfoque de `soft × (ancho + alto de su referencia) / 8` px (la referencia es la pantalla, o la caja del elemento que la contiene; aproximación, no idéntica a la del post). Lo que está dentro de un elemento del Fondo se recorta con el polígono del contenedor en su caja de `w × h` (en un campo de texto, con sus letras).
 - Los rótulos sobre la feed ("Tu post…", la nota de ejemplo) van sobre una pastilla oscura para leerse sobre cualquier fondo.
 
 ### Estilos de texto
@@ -108,10 +210,10 @@ El usuario puede guardar varias configuraciones de letra con nombre (por ejemplo
   - Al seguir escribiendo se continúa el estilo del carácter anterior, también después de un salto de línea.
   - La barra marca el estilo que tiene el texto donde está el cursor.
 - Al eliminar un estilo, el texto que lo usaba vuelve a Base.
-- Presets y paletas no tocan los estilos extra; Sorpréndeme tampoco.
+- Presets y paletas no cambian ni borran los estilos extra; Sorpréndeme tampoco. Excepción: si un estilo completo tiene campos de texto (o grupos) que usan estilos de texto propios del preset, al aplicarlo **se agregan** esos estilos a los tuyos (si ya tenés uno idéntico salvo el nombre, se reusa; si el nombre ya está ocupado, se numera: "Susurro 2"). Para marcar qué estilo completo está aplicado no cuentan los estilos de texto.
 - El aviso de contraste tiene en cuenta los colores de los estilos que se usan en el texto.
 
-Además: un único **color de acento** (tiñe nombre, avatar, sombra dura, brillo y efectos de texto), deshacer/rehacer, botón "Sorpréndeme" (estilo aleatorio válido) y edición del texto directamente sobre el post.
+Además: un único **color de acento** (tiñe nombre, avatar, sombra dura, brillo y efectos de texto), deshacer/rehacer, "Sorpréndeme" (estilo aleatorio válido, en Estilos) y edición del texto directamente sobre el post.
 
 ## Modelo de estilo (v0)
 | Grupo | Clave | Tipo / rango |
@@ -124,7 +226,7 @@ Además: un único **color de acento** (tiñe nombre, avatar, sombra dura, brill
 | | `align` | left / center / right |
 | | `accent` | hex |
 | | `textFx` | none / soft / hard / glow / outline / 3d |
-| Elementos | `layers` | lista de elementos (colores, texturas, textos e imágenes) con su ubicación (ver abajo) |
+| Elementos | `layers` | lista de elementos (figuras, texturas, textos e imágenes) con su ubicación (ver abajo) |
 | Marco | `border` | 0–8 (px) |
 | | `borderStyle` | enum (solid, dashed, dotted, double…) |
 | | `borderColor` | hex |
@@ -146,50 +248,69 @@ Además: un único **color de acento** (tiñe nombre, avatar, sombra dura, brill
 | `tracking` | −0.05–0.3 (em) |
 | `fx` | `base` / none / soft / hard / glow / outline / 3d |
 
-**Elementos** (`layers`, lista sin límite, nunca vacía, ordenada: Fondo, Alrededor, Post; dentro de cada grupo, de atrás hacia adelante):
+**Elementos** (`layers`, lista sin límite, nunca vacía, ordenada por ubicación —Fondo, Alrededor, Post— y, dentro de cada una, de atrás hacia adelante, con cada elemento seguido de lo que tiene dentro):
 | Clave | Tipo / rango |
 |---|---|
-| `kind` | color / tex / text / image |
-| `space` | feed (Fondo) / around (Alrededor) / post (Post) |
-| `front` | solo en `around`: `true` si va delante del post (si falta, va detrás) |
-| `shape` | rect / circle |
-| `x`, `y` | centro: 0–1 en `post` y `feed`; −1–2 en `around`. Fracciones del post (o de la pantalla, en `feed`) |
-| `w`, `h` | 0.02–3: ancho y alto de la forma, en fracciones del post (o de la pantalla) |
+| `id` | `e` + número de hasta 6 cifras (`e1`, `e2`…), único. `clean()` le asigna uno nuevo al que no tiene o lo repite |
+| `in` | opcional: id del elemento que lo contiene (de cualquier tipo). Solo puede apuntar a un elemento que exista, sin ciclos y con hasta 3 niveles; si no, `clean()` lo quita y el elemento queda de primer nivel |
+| `kind` | fig (figura) / tex / text / image / group |
+| `space` | feed (Fondo) / around (Alrededor) / post (Dentro del post). En los que están dentro de otro elemento, `clean()` lo iguala al del contenedor de primer nivel |
+| `front` | solo en `around` de primer nivel: `true` si va delante del post (si falta, va detrás). Los que están dentro de otro elemento no lo tienen: lo heredan |
+| `shape` | rect / circle / tri / diamond / pent / hex / star / heart |
+| `x`, `y` | centro: 0–1 en `post`, en `feed` y dentro de otro elemento; −1–2 en `around` de primer nivel y dentro de un grupo. Fracciones del post, de la pantalla (en `feed`) o de la caja del elemento que lo contiene |
+| `w`, `h` | 0.02–3: ancho y alto de la forma, en fracciones de la misma referencia |
 | `soft` | 0–1: distancia de transición hacia afuera de la forma |
 | `color` | hex (en texturas, el color del patrón) |
 | `tex` | solo texturas: dots / grid / stripes / checker / lines / scan / grain |
 | `alpha` | solo texturas: 0.02–0.8, intensidad |
 | `scale` | solo texturas: 6–60 (px; pendiente decidir si pasa a ser proporcional) |
 | `text` | solo campos de texto: texto plano, hasta 200 caracteres (sin caracteres de control salvo el salto de línea) |
-| `ts` | solo campos de texto: `base` o id de un estilo de texto (si no existe, se ve como Base) |
+| `ts` | campos de texto y grupos: `base` o id de un estilo de texto (si no existe, se ve como Base) |
 | `align` | solo campos de texto: left / center / right |
 | `src` | solo imágenes: id de imagen `a` + número (`a1`…) |
 | `fit` | solo imágenes: cover / contain |
+| `anims` | opcional: lista de hasta 4 animaciones (ver abajo). Si está vacía, no se guarda |
+| `inh` | opcional: lista de propiedades que toma del grupo más cercano que lo contiene: `color`, `shape`, `soft`, `ts`, solo las que valen para su tipo (fig y tex: color, shape, soft; image: shape, soft; text: ts; group: las cuatro). `clean()` copia en esas claves el valor del grupo (así el renderer siempre ve valores concretos) y quita `inh` si no hay grupo |
 
-En los campos de texto, `shape` es siempre `rect` y `soft` es 0. El tamaño de letra viene del estilo de texto (px), no de la caja.
+**Animaciones** (`anims` de cada elemento; las fijas de Fondo y Alrededor no se guardan):
+| Clave | Tipo / rango |
+|---|---|
+| `fx` | float / sway / orbit / pulse / stretch / rock / spin / blink / rainbow |
+| `by` | time / scroll / both |
+| `amt` | 0–1: intensidad (no se usa en spin ni rainbow) |
+| `per` | 0.5–20 (s): duración de un ciclo, con `time` o `both` |
+| `cyc` | 0.1–4: ciclos mientras el post cruza la pantalla, con `scroll` o `both` |
+
+En los campos de texto, `shape` es siempre `rect` y `soft` es 0. El tamaño de letra viene del estilo de texto (px), no de la caja. Los grupos tienen `color`, `shape`, `soft` y `ts` solo para que los hereden los de adentro: el grupo en sí no se dibuja.
+
+**Formas** (todas dentro de la caja 0–1 del elemento, estiradas a su ancho y alto): `tri` = (0.5, 0), (1, 1), (0, 1); `diamond` = (0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5); `hex` = (0.5, 0), (1, 0.25), (1, 0.75), (0.5, 1), (0, 0.75), (0, 0.25); `pent` = pentágono regular con una punta arriba, ajustado a la caja; `star` = estrella de 5 puntas con radio interior 0.45 del exterior, una punta arriba, ajustada a la caja; `heart` = la curva `x = 16 sen³t`, `y = −(13 cos t − 5 cos 2t − 2 cos 3t − cos 4t)` con 44 puntos, ajustada a la caja.
 
 **Imágenes** (aparte del estilo): un post guarda `{ text, style, images }`, donde `images` es un mapa `id → imagen`. En el prototipo cada imagen es un data URL (`data:image/png|jpeg|webp|gif;base64,…`, validado con una expresión estricta, menos de 4 MB); en el producto real serán archivos subidos al servidor y el estilo seguirá guardando solo el id. Solo se guardan las imágenes que algún elemento usa.
 
-Render de referencia de Post y Alrededor, todo en % del post y centrado en `(x, y)`:
+Render de referencia de Post y Alrededor, todo en % de la referencia (post, o caja del elemento contenedor) y centrado en `(x, y)`:
 - **Rectángulo:** caja de `(w + 2·soft) × (h + 2·soft)`; con transición, una máscara que se desvanece en `soft` por cada lado.
-- **Círculo/óvalo:** con `f = 1 + soft / ((w + h) / 4)`, caja de `(w·f) × (h·f)`; el color usa un degradado radial elíptico sólido hasta `1/f`, y la textura una máscara radial igual.
+- **Círculo/óvalo:** con `f = 1 + soft / ((w + h) / 4)`, caja de `(w·f) × (h·f)`; la figura usa un degradado radial elíptico sólido hasta `1/f`, y la textura una máscara radial igual.
+- **Las demás formas:** caja de `(w + 2·soft) × (h + 2·soft)`. Sin transición, se recortan con el polígono. Con transición, una máscara: el polígono con un trazo de `soft` de grosor (esquinas redondeadas) desenfocado con un desvío de `soft / 4`, así queda sólido dentro de la forma y se desvanece hacia afuera.
+- **Lo que está dentro de otro elemento** se pinta en una caja de `w × h` en el lugar del núcleo del contenedor, recortada con su forma (rectángulo, elipse o polígono) o, en un campo de texto, con la máscara de sus letras, justo encima del contenedor.
 
-Migración en `clean()`: los estilos viejos con `bg` (→ Post), `feedBg` (→ Fondo), `bg1`/`bg2`/degradado y textura global (`tex`, `texColor`, `texAlpha`, `texScale`) se convierten a `layers`. Las texturas viejas sin forma pasan a ser un rectángulo que cubre todo.
+Migración en `clean()`: los estilos viejos con `bg` (→ Post), `feedBg` (→ Fondo), `bg1`/`bg2`/degradado y textura global (`tex`, `texColor`, `texAlpha`, `texScale`) se convierten a `layers`. Las texturas viejas sin forma pasan a ser un rectángulo que cubre todo. Los elementos con `kind: "color"` (o sin `kind`) pasan a `kind: "fig"`. Los elementos sin `id` reciben uno.
 
 **Texto** (`text`): lista de fragmentos `{ t, s }`, hasta 600 caracteres en total. `s` es `base` o un `id` de `textStyles`; si el id no existe, el fragmento se ve como Base. Se limpia con `cleanRuns()`: quita caracteres de control y une fragmentos contiguos con el mismo estilo.
 
-Toda clave nueva debe agregarse acá, en `clean()` y en sus valores por defecto al mismo tiempo. El objeto de estilo lleva un campo `version` para poder migrar estilos viejos. Toda clave nueva de posición sigue el principio 6 (fracciones del post o de la pantalla).
+Toda clave nueva debe agregarse acá, en `clean()` y en sus valores por defecto al mismo tiempo. El objeto de estilo lleva un campo `version` para poder migrar estilos viejos. Toda clave nueva de posición sigue el principio 6 (fracciones del post, de la pantalla o del elemento contenedor).
 
 Referencia visual (prototipo): https://claude.ai/artifact/423i3y1neHxbvKByKATeUT
 
+Los posts de ejemplo del prototipo (Lucía, Martina, Rami, Sofía, Ámbar y Tomás) son de muestra y sirven de referencia de qué se puede armar: cada uno usa formas, elementos dentro de otros, letras rellenas, grupos con herencia y animaciones de los tres tipos. Implementación: las letras de un campo de texto se miden con el post ya puesto en pantalla, y se vuelven a medir cuando cargan las tipografías.
+
 ## Estado
-- **Hecho (prototipo):** posts de texto con todo el modelo v0, presets, paletas, contraste, deshacer/rehacer, Sorpréndeme. Editor rediseñado mobile first. Estilos de texto con nombre aplicables a partes del texto. Elementos de color, textura, texto e imagen con posición y tamaño proporcionales, y ubicación por elemento: Fondo (de la pantalla, se transforma al deslizar), Alrededor (sigue al post, por fuera) y Post.
+- **Hecho (prototipo):** posts de texto con todo el modelo v0, presets, paletas, contraste, deshacer/rehacer, Sorpréndeme (en Estilos). Grupos con herencia de propiedades. Animaciones por elemento con efectos predefinidos, en función del tiempo, del scroll o de los dos, además de las fijas de Fondo y Alrededor. Editor rediseñado mobile first. Estilos de texto con nombre aplicables a partes del texto. Elementos (figuras, texturas, textos e imágenes) con posición y tamaño proporcionales, ocho formas y ubicación por elemento: Fondo (de la pantalla, se transforma al deslizar), Alrededor (sigue al post, por fuera) y Dentro (del post o de otro elemento, que lo recorta con su forma o con sus letras, hasta 3 niveles).
 - **Siguiente objetivo:** interacción, es decir botones que disparan eventos visuales. Va a seguir el mismo principio: acciones declarativas de una lista cerrada, sin código de usuario. La posición de los botones dentro del post sigue el principio 6. Esperar la especificación en este archivo antes de implementarla.
-- **Más adelante:** subir imágenes al servidor (hoy se guardan en el navegador), stickers/decoraciones, animaciones ambientales, contraste que considere texturas y degradados completos.
+- **Más adelante:** editor de animaciones libre (elegir cualquier propiedad y armar su curva), subir imágenes al servidor (hoy se guardan en el navegador), stickers/decoraciones, animaciones ambientales, contraste que considere texturas y degradados completos, girar formas.
 
 ## Cómo trabajar en este repo
 - Antes de implementar algo de personalización, releé "Principios" y "Modelo de estilo".
-- Escribí tests para `clean()` y `cleanRuns()`: `layers` vacía o inválida, `space` inválido, posiciones fuera de rango según la ubicación, que la lista quede ordenada por ubicación, migración de `bg`/`feedBg`/`bg1`/`bg2` y de la textura global, texturas con patrón inválido, textos con caracteres de control o de más de 200 caracteres, `ts` y `src` inválidos, imágenes con data URL inválido o demasiado grande, entradas inválidas, fuera de rango, claves extra, colores mal formados, posiciones fuera de 0–1, muchos estilos de texto, ids repetidos, nombres con caracteres de control y texto de más de 600 caracteres.
+- Escribí tests para `clean()` y `cleanRuns()`: `layers` vacía o inválida, `space` inválido, posiciones fuera de rango según la ubicación, que la lista quede ordenada por ubicación y con cada figura seguida de lo que tiene dentro, migración de `bg`/`feedBg`/`bg1`/`bg2`, de la textura global y de `kind: "color"`, formas inválidas, ids faltantes, repetidos o mal formados, `in` que apunta a algo que no existe, `in` que apunta a sí mismo, ciclos de `in`, más de 3 niveles, que lo de adentro herede `space` y pierda `front`, posiciones de lo de adentro fuera de 0–1, `inh` con propiedades que no valen para el tipo o sin grupo arriba, que lo heredado copie el valor del grupo más cercano (también a través de otros contenedores y de grupos anidados), posiciones dentro de un grupo de −1 a 2, `anims` que no es lista, con más de 4, con `fx` o `by` inválidos o con números fuera de rango, texturas con patrón inválido, textos con caracteres de control o de más de 200 caracteres, `ts` y `src` inválidos, imágenes con data URL inválido o demasiado grande, entradas inválidas, fuera de rango, claves extra, colores mal formados, posiciones fuera de 0–1, muchos estilos de texto, ids repetidos, nombres con caracteres de control y texto de más de 600 caracteres.
 - La edición de texto con estilos debe probarse en iOS y Android reales: teclados con autocompletado y corrección (composición) son el caso delicado.
 - No inventes funcionalidades de producto que no estén acá; si falta una decisión, dejá un TODO y preguntá.
 - Los cambios de diseño entran por este archivo (los actualiza el modo Claude); los cambios de implementación, por el código.
@@ -216,3 +337,15 @@ Referencia visual (prototipo): https://claude.ai/artifact/423i3y1neHxbvKByKATeUT
 - 2026-11-27 — En Elementos, tocar dentro de un elemento lo elige (el de más adelante); tocar donde no hay elementos del post deselecciona, y otro toque ahí elige el de Fondo. El texto solo se edita en la pestaña Texto.
 - 2026-11-27 — Nuevos tipos de elemento: campo de texto (texto propio con un estilo de texto del post y alineación) e imagen (subida desde el dispositivo, con forma, transición y ajuste cubrir/contener). Las imágenes se guardan aparte del estilo, que solo guarda su id.
 - 2026-11-27 — Los elementos de Alrededor pueden ir delante del post (`front`), tapando lo que tengan debajo; el toque elige primero lo que se ve más adelante. El botón para agregar pasa a ser solo "+". En Marco, la subherramienta Borde pasa a llamarse Capa y suma dónde va la capa del borde (`borderLayer`: debajo o encima de los elementos del post, o encima de todo). El borde se dibuja en su propia capa.
+- 2026-11-28 — El elemento "Color" pasa a llamarse **Figura** (`kind: "fig"`; `"color"` se migra). Nuevas formas para figuras, texturas e imágenes: triángulo, rombo, pentágono, hexágono, estrella y corazón (además de rectángulo y círculo), elegidas desde una fila de formas; en el Fondo, cualquier forma se transforma en otra al deslizar. La ubicación pasa a ser **Fondo / Alrededor / Dentro**: "Dentro" puede ser del post o de una figura de cualquier ubicación, cuyos bordes recortan lo de adentro. Lo de adentro hereda la ubicación y la capa de la figura, tiene su propio orden dentro de ella, se posiciona en fracciones de su caja y la acompaña al moverse; hasta 3 niveles. Los elementos tienen `id` y, si están dentro de una figura, `in`. Al eliminar una figura, lo de adentro se conserva.
+- 2026-11-28 — Cualquier elemento puede ser contenedor, no solo las figuras: también texturas, imágenes y campos de texto. Texturas e imágenes recortan lo de adentro con su forma; en un campo de texto, lo de adentro solo se ve dentro de sus letras (rellena el texto con figuras, texturas o imágenes). `in` puede apuntar a un elemento de cualquier tipo.
+- 2026-11-28 — Se quita la pestaña Azar: "Sorpréndeme" pasa a ser una subherramienta de Estilos. En su lugar, nueva pestaña **Animaciones**: cada elemento puede tener hasta 4 animaciones (`anims`) armadas con opciones predefinidas: qué cambia (Flotar, Vaivén, Órbita, Latir, Estirar, Balanceo, Girar, Parpadear, Arcoíris) y en función de qué (tiempo, scroll o los dos). Los elementos de Fondo (transformarse en los del post siguiente) y de Alrededor (desvanecerse) tienen una animación fija que no se puede quitar, porque tienen que desaparecer al pasar al siguiente post. El editor de animaciones libre queda para más adelante.
+- 2026-11-28 — Nuevo elemento **Grupo**: no se ve ni recorta; junta elementos que heredan su ubicación, capa, caja y animaciones, y que pueden tomar su color, forma, transición y estilo de texto eligiendo "Del grupo" en cada control (`inh`), o tener los suyos. Al meter algo en un grupo conserva su lugar; lo nuevo creado dentro toma el color o el estilo de texto del grupo. Eliminar un grupo lo desagrupa.
+- 2026-11-28 — La fila de elementos se pliega: lo que está dentro de un grupo u otro contenedor solo aparece (a su derecha) al elegir ese contenedor o algo de adentro, y cada contenedor muestra cuántos elementos tiene. Nuevo botón "Mostrar solo" junto al contenedor elegido: atenúa temporalmente todo lo demás, incluido el post, y deja visible solo ese contenedor y lo de adentro.
+- 2026-11-28 — "Mostrar solo" pasa de la fila de elementos a la fila de subherramientas, como primera opción.
+- 2026-11-28 — Los posts de ejemplo se rediseñan con las herramientas nuevas y se suma un cuarto (Sofía, Y2K).
+- 2026-11-28 — Nuevo post de ejemplo con estética dreamcore (Ámbar).
+- 2026-11-28 — Nuevo post de ejemplo con estética Frutiger Aero (Tomás).
+- 2026-11-28 — Estilos completos: se agregan Dreamcore y Frutiger Aero, y Terminal, Diario, Brutal e Y2K pasan a ser las versiones rediseñadas de los posts de ejemplo. Al aplicar un estilo completo se agregan los estilos de texto que usan sus campos de texto (sin tocar los existentes).
+- 2026-11-28 — Enfoque en la feed: los posts que se alejan del centro de la pantalla se desvanecen (hasta 25%), y el centrado se ve entero.
+- 2026-11-28 — Más espacio al final de la feed (un 40% de pantalla extra) para apreciar mejor el último post.

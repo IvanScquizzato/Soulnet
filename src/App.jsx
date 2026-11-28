@@ -1,18 +1,23 @@
 // Editor de posts de Soulnet (mobile first): barra superior, vista previa (la feed real con tu post) y panel inferior.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { clean, cleanRuns, cleanAssets, usedAssets, TSDEF } from './model/clean.js';
-import { FMAP, IMGURL } from './model/constants.js';
+import { FMAP, IMGURL, INHP, MAX_ANIMS, MAX_DEPTH, ANIMDEF, AFXN, SPACES } from './model/constants.js';
 import { postContrast } from './model/color.js';
-import { SAMPLE, MINE_INDEX, DEFAULT_RUNS, withPalette, surprise } from './model/presets.js';
+import { inside } from './model/shapes.js';
+import {
+  byId, kidsOf, depthOf, heightOf, grpOf, inSub, absBox, roots, aroundOf, rootOf, siblings, newId, elNames,
+} from './model/tree.js';
+import { SAMPLE, MINE_INDEX, DEFAULT_RUNS, withPalette, surprise, presetWith } from './model/presets.js';
 import { dropStyle } from './model/runs.js';
-import { feedShapes, morph } from './render/look.js';
+import { feedF, morph, hasAnim, paintFeedList } from './render/feed.js';
+import { setStage, slotP, setFeedTick, setFeedAnimated } from './render/anim.js';
 import { PostCard, AroundBehind, SampleSlot } from './components/Post.jsx';
-import FeedBg from './components/FeedBg.jsx';
+import { SoloCtx } from './components/Layers.jsx';
 import Handles from './components/Handles.jsx';
 import RichText from './editor/RichText.jsx';
 import { Control } from './editor/Controls.jsx';
 import { ScopeRow, NewMenu, TsBar, DataSheet } from './editor/Panel.jsx';
-import { TOOLS, T_TEXTO, T_ELEMENTOS } from './editor/tools.js';
+import { TOOLS, T_TEXTO, T_ELEMENTOS, T_ANIM, BYS, fixedAnim } from './editor/tools.js';
 import { readImage } from './editor/images.js';
 
 const STORE_KEY = 'soulnet-demo-v2';
@@ -32,25 +37,19 @@ function loadSaved() {
   return out;
 }
 
-// pequeño almacén para lo que cambia en cada cuadro al deslizar (el fondo), sin volver a dibujar todo el editor
-function createStore(v) {
-  const subs = new Set();
-  return { get: () => v, set(n) { v = n; subs.forEach((f) => f()); }, subscribe(f) { subs.add(f); return () => subs.delete(f); } };
-}
+const firstPost = (s) => (s.layers.find((l) => l.space === 'post') || s.layers[0]).id;
+// copia de la lista de elementos para modificarla sin tocar el estado
+const copyLayers = (s) => s.layers.map((l) => ({ ...l, ...(l.inh ? { inh: [...l.inh] } : {}), ...(l.anims ? { anims: l.anims.map((a) => ({ ...a })) } : {}) }));
 
 const ICON = {
   estilos: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="3.5" /><rect x="4" y="13" width="7" height="7" rx="3.5" /><rect x="13" y="13" width="7" height="7" rx="2" /></svg>,
   texto: <svg viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6" /></svg>,
   elementos: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M4 14 14 4M8 20 20 8M14 20l6-6" /></svg>,
   marco: <svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" /></svg>,
-  azar: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4" /><circle cx="9" cy="9" r="1.2" fill="currentColor" /><circle cx="15" cy="15" r="1.2" fill="currentColor" /><circle cx="15" cy="9" r="1.2" fill="currentColor" /><circle cx="9" cy="15" r="1.2" fill="currentColor" /></svg>,
+  anim: <svg viewBox="0 0 24 24"><circle cx="15" cy="12" r="5" /><path d="M3 8h5M2 12h6M3 16h5" /></svg>,
 };
-
-const inside = (l, x, y) => {
-  const dx = x - l.x;
-  const dy = y - l.y;
-  return l.shape === 'circle' ? (dx / (l.w / 2)) ** 2 + (dy / (l.h / 2)) ** 2 <= 1 : Math.abs(dx) <= l.w / 2 && Math.abs(dy) <= l.h / 2;
-};
+const EYE = <svg className="ey" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>;
+const LOCK = <svg className="lk" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>;
 
 export default function App() {
   const init = useMemo(loadSaved, []);
@@ -67,8 +66,10 @@ export default function App() {
   const [tool, setTool] = useState(0);
   const [lastSub, setLastSub] = useState({});
   const [editTS, setEditTS] = useState('base');
-  const [editBg, setEditBg] = useState(() => Math.max(0, init.s.layers.findIndex((l) => l.space === 'post')));
-  const [noSel, setNoSel] = useState(false);
+  // el elemento elegido se recuerda por su id (la lista se reordena al meter o sacar elementos de otros)
+  const [selId, setSelId] = useState(() => firstPost(init.s));
+  const [soloReq, setSoloId] = useState(null);
+  const [animState, setAnimState] = useState({ for: null, sel: null });
   const [collapsed, setCollapsed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [curRun, setCurRun] = useState(null);
@@ -89,18 +90,67 @@ export default function App() {
   const slotEls = useRef([]);
   const slotRefFns = useMemo(() => SAMPLE.map((_, i) => (el) => { slotEls.current[i] = el; }), []);
   const weights = useRef(SAMPLE.map(() => 0));
-  const motion = useMemo(() => createStore({ shapes: feedShapes(init.s), w: 390, h: 700 }), [init]);
-  const shown = useSyncExternalStore(motion.subscribe, motion.get);
 
-  const bgi = Math.min(editBg, s.layers.length - 1);
-  const layer = s.layers[bgi];
+  // ---------- selección ----------
+  const layer = selId ? byId(s, selId) || null : null;
+  // si el elegido ya no existe (deshacer, eliminar), queda elegido el primero del post
+  useEffect(() => { if (selId && !byId(s, selId)) setSelId(firstPost(s)); }, [s, selId]);
+  const noSel = !layer;
+  const names = useMemo(() => elNames(s), [s]);
+  const elTab = tool === T_ELEMENTOS || tool === T_ANIM;
+
+  // "Mostrar solo": vista temporal; se apaga si el contenedor se queda sin nada dentro, al cambiar a otra pestaña
+  // o al elegir algo de afuera
+  const inSoloOf = (id) => (l) => {
+    for (let p = l; p; p = p.in && byId(s, p.in)) if (p.id === id) return true;
+    return false;
+  };
+  let soloId = soloReq;
+  if (soloId) {
+    const o = byId(s, soloId);
+    if (!o || !kidsOf(s, o).length || !elTab || (layer && !inSoloOf(soloId)(layer))) soloId = null;
+  }
+  useEffect(() => { if (soloReq && !soloId) setSoloId(null); }, [soloReq, soloId]);
+  const inSolo = soloId ? inSoloOf(soloId) : () => true;
+  const soloAnc = (l) => !!soloId && l.id !== soloId && inSub(s, l, soloId);
+  const soloDim = useMemo(() => (soloId
+    ? (l) => {
+      const anc = soloAnc(l);
+      return { dim: !anc && !inSolo(l), anc };
+    }
+    : null), [soloId, s]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // fila plegada: se abren los contenedores del elegido (y del aislado)
+  const expanded = useMemo(() => {
+    const e = new Set();
+    const add = (id) => { for (let p = id && byId(s, id); p; p = p.in && byId(s, p.in)) e.add(p.id); };
+    if (layer) add(layer.id);
+    if (soloId) add(soloId);
+    return e;
+  }, [s, layer, soloId]);
+  const rowVisible = (l) => {
+    for (let p = l.in; p; p = (byId(s, p) || {}).in) if (!expanded.has(p)) return false;
+    return true;
+  };
+
+  // ---------- animaciones del elegido ----------
+  const parName = layer && layer.in ? names.get(rootOf(s, layer).id) : null;
+  const fixed = layer ? fixedAnim(layer, parName) : null;
+  const animList = (layer && layer.anims) || [];
+  let animSel = layer && animState.for === layer.id ? animState.sel : (animList.length ? 0 : fixed ? 'fixed' : null);
+  if (animSel === 'fixed' && !fixed) animSel = animList.length ? 0 : null;
+  if (typeof animSel === 'number' && animSel >= animList.length) animSel = animList.length ? animList.length - 1 : fixed ? 'fixed' : null;
+  if (animSel === null && animList.length) animSel = 0;
+  const anim = typeof animSel === 'number' ? animList[animSel] : null;
+  const setAnimSel = (v) => setAnimState({ for: layer && layer.id, sel: v });
+
   const ts = s.textStyles.find((t) => t.id === editTS) || TSDEF;
   const tsMode = tool === T_TEXTO && editTS !== 'base' && s.textStyles.some((t) => t.id === editTS) ? 'extra' : 'base';
-  const variant = tool === T_TEXTO ? tsMode : tool === T_ELEMENTOS ? layer.kind : 'main';
-  const subList = TOOLS[tool].lists[variant];
+  const variant = tool === T_TEXTO ? tsMode : tool === T_ELEMENTOS && layer ? layer.kind : 'main';
+  const subList = TOOLS[tool].lists[variant] || TOOLS[tool].lists.main || TOOLS[tool].lists.fig;
   const subKey = TOOLS[tool].id + ':' + variant;
   const sub = subList.some(([id]) => id === lastSub[subKey]) ? lastSub[subKey] : subList[0][0];
-  const scopeMode = collapsed ? (tool === T_ELEMENTOS ? 'bg' : null) : tool === T_TEXTO ? 'ts' : tool === T_ELEMENTOS ? 'bg' : null;
+  const scopeMode = collapsed ? (elTab ? 'bg' : null) : tool === T_TEXTO ? 'ts' : elTab ? 'bg' : null;
   const bgEdit = tool === T_ELEMENTOS && !noSel && !editing;
   const feedEdit = bgEdit && layer.space === 'feed';
   const aroundEdit = bgEdit && layer.space === 'around';
@@ -142,26 +192,42 @@ export default function App() {
   const set = (k, v, now) => apply({ ...sRef.current, [k]: v }, now);
   const setMany = (o) => apply({ ...sRef.current, ...o }, true);
   const setTS = (k, v, now) => apply({ ...sRef.current, textStyles: sRef.current.textStyles.map((t) => (t.id === editTS ? { ...t, [k]: v } : t)) }, now);
-  const patchLayer = (i, patch, now) => {
-    const a = sRef.current.layers.slice();
-    if (!a[i]) return;
-    a[i] = { ...a[i], ...patch };
-    apply({ ...sRef.current, layers: a }, now);
+  const patchLayer = (id, patch, now) => {
+    const cur = sRef.current;
+    if (!byId(cur, id)) return;
+    apply({ ...cur, layers: cur.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }, now);
   };
-  const setLayer = (k, v, now) => patchLayer(bgi, { [k]: v }, now);
-  const rd = (c, k) => (c.ts ? ts[k] : c.bl ? layer[k] : s[k]);
-  const wr = (c, k, v, now) => (c.ts ? setTS(k, v, now) : c.bl ? setLayer(k, v, now) : set(k, v, now));
+  // elegir un valor propio en un control vuelve propia la propiedad que se tomaba "Del grupo"
+  const setLayer = (k, v, now) => {
+    const l = byId(sRef.current, selId);
+    if (!l) return;
+    const patch = { [k]: v };
+    if (l.inh && INHP.includes(k) && k !== 'inh') patch.inh = l.inh.filter((x) => x !== k);
+    patchLayer(l.id, patch, now);
+  };
+  const setAnimK = (k, v, now) => {
+    const l = byId(sRef.current, selId);
+    if (!l || typeof animSel !== 'number' || !l.anims || !l.anims[animSel]) return;
+    patchLayer(l.id, { anims: l.anims.map((a, i) => (i === animSel ? { ...a, [k]: v } : a)) }, now);
+  };
+  const rd = (c, k) => (c.an ? (anim || ANIMDEF)[k] : c.ts ? ts[k] : c.bl ? layer[k] : s[k]);
+  const wr = (c, k, v, now) => (c.an ? setAnimK(k, v, now) : c.ts ? setTS(k, v, now) : c.bl ? setLayer(k, v, now) : set(k, v, now));
 
+  const selectLayer = (id) => setSelId(id);
   const setFont = (id) => {
     const cur = FMAP[sRef.current.font][4];
     const nx = FMAP[id][4];
     setMany({ font: id, size: Math.round(Math.min(40, Math.max(12, (sRef.current.size * nx) / cur))) });
   };
-  const applyPreset = (p) => apply({ ...p, textStyles: sRef.current.textStyles }, true);
+  // aplicar un estilo completo: reemplaza todo menos los estilos de texto (agrega los que usan sus campos de texto)
+  const applyPreset = (p) => {
+    const c = apply(presetWith(p, sRef.current.textStyles, runsRef.current), true);
+    setSelId(firstPost(c));
+  };
   const applyPal = (p) => apply(withPalette(sRef.current, p), true);
   const doSurprise = () => {
     const c = apply(surprise(sRef.current), true);
-    setEditBg(Math.max(0, c.layers.findIndex((l) => l.space === 'post')));
+    setSelId(firstPost(c));
   };
 
   // ---------- estilos de texto ----------
@@ -171,9 +237,9 @@ export default function App() {
     const id = 't' + (Math.max(0, ...used) + 1);
     const src = from === 'default' || from === 'base' ? null : cur.textStyles.find((t) => t.id === from);
     const baseName = (src ? src.name : 'Estilo').replace(/\s+\d+$/, '').slice(0, 14);
-    const names = cur.textStyles.map((t) => t.name);
+    const tsNames = cur.textStyles.map((t) => t.name);
     let n = src ? 2 : 1;
-    while (names.includes(baseName + ' ' + n)) n++;
+    while (tsNames.includes(baseName + ' ' + n)) n++;
     // predeterminado: hereda de Base, 1.25×, negrita y color de acento. Copiar Base = heredar todo de Base.
     const copy = src ? { ...src }
       : from === 'base' ? { font: 'base', scale: 1, color: 'text', bold: cur.bold, italic: cur.italic, upper: cur.upper, tracking: cur.tracking, fx: 'base' }
@@ -192,53 +258,142 @@ export default function App() {
   };
 
   // ---------- elementos ----------
-  const lastIn = (c, sp) => c.layers.map((l) => l.space).lastIndexOf(sp);
-  const selectLayer = (i) => { setNoSel(false); setEditBg(i); };
-  // lo nuevo va al frente de la misma ubicación que el elemento elegido (o en Post, si no hay ninguno)
+  // Lo nuevo va al frente de la misma ubicación que el elegido; si el elegido está dentro de otro elemento, dentro de
+  // ese contenedor; si es un grupo, dentro del grupo. En un grupo, toma su color (figuras y texturas) o su estilo de texto.
   const addLayer = (kind, extra) => {
     const cur = sRef.current;
-    const sp = noSel ? 'post' : cur.layers[bgi].space;
-    const geo = { space: sp, shape: 'circle', x: 0.5, y: 0.5, w: 0.6, h: 0.6, soft: 0.3 };
+    const sel = noSel ? null : byId(cur, selId);
+    const sp = sel ? sel.space : 'post';
+    const par = sel ? (sel.kind === 'group' ? sel : sel.in ? byId(cur, sel.in) : null) : null;
+    const G = par ? (par.kind === 'group' ? par : grpOf(cur, { in: par.id })) : null;
+    const inh = G ? { fig: ['color'], tex: ['color'], text: ['ts'] }[kind] : null;
+    const geo = { id: newId(cur), ...(par ? { in: par.id } : {}), ...(inh ? { inh } : {}), space: sp, shape: 'circle', x: 0.5, y: 0.5, w: 0.6, h: 0.6, soft: 0.3 };
     let el;
     if (kind === 'tex') el = { kind: 'tex', ...geo, shape: 'rect', w: 1, h: 1, soft: 0, tex: 'dots', color: cur.text, alpha: 0.15, scale: 18 };
     else if (kind === 'text') el = { kind: 'text', ...geo, shape: 'rect', soft: 0, w: 0.7, h: 0.22, text: 'Texto nuevo', ts: 'base', align: 'center' };
     else if (kind === 'image') {
-      // la imagen arranca con su proporción original, al 60% de ancho de su referencia
+      // la imagen arranca con su proporción original, al 60% de ancho de su referencia (post, pantalla o contenedor)
       const box = (sp === 'feed' ? fbgRef.current : mineCardRef.current).getBoundingClientRect();
+      const P = par ? absBox(cur, par) : { w: 1, h: 1 };
       const w = 0.6;
-      const h = Math.min(2, (w * box.width) / (extra.ar || 1) / box.height);
+      const h = Math.min(2, (w * box.width * P.w) / (extra.ar || 1) / (box.height * P.h));
       el = { kind: 'image', ...geo, shape: 'rect', soft: 0, w, h: +h.toFixed(3), src: extra.src, fit: 'cover' };
-    } else el = { kind: 'color', ...geo, color: cur.accent };
-    const c = apply({ ...cur, layers: [...cur.layers, el] }, true);
-    selectLayer(lastIn(c, sp));
+    } else if (kind === 'group') el = { kind: 'group', ...geo, shape: 'rect', soft: 0, w: 1, h: 1, color: cur.accent, ts: 'base' };
+    else el = { kind: 'fig', ...geo, color: cur.accent };
+    apply({ ...cur, layers: [...cur.layers, el] }, true);
+    setSelId(el.id);
+    if (tool !== T_ELEMENTOS) setTool(T_ELEMENTOS);
   };
-  const setSpace = (sp) => {
+
+  // Mover el elegido: a 'feed' / 'around' / 'post' (de primer nivel) o dentro de otro elemento (su id).
+  const moveTo = (t) => {
     const cur = sRef.current;
-    const a = cur.layers.slice();
-    let l = { ...a[bgi] };
-    if (l.space === sp) return;
-    // si un color o una textura pasa a Alrededor y quedaría escondido detrás del post, se agranda para que asome
-    if (sp === 'around' && (l.kind === 'color' || l.kind === 'tex') && Math.abs(l.x - 0.5) + l.w / 2 <= 0.5 && Math.abs(l.y - 0.5) + l.h / 2 <= 0.5) {
-      l = { ...l, w: Math.max(l.w, 1) + 0.12, h: Math.max(l.h, 1) + 0.12, x: 0.5, y: 0.5 };
+    const a = copyLayers(cur);
+    const tmp = { ...cur, layers: a };
+    const l = byId(tmp, selId);
+    if (!l) return;
+    if (SPACES.includes(t)) {
+      if (!l.in && l.space === t) return;
+      // al sacarlo de un contenedor conserva su lugar: su caja pasa a medirse sobre el post (o la pantalla)
+      if (l.in) { Object.assign(l, absBox(tmp, l)); delete l.in; }
+      if (l.space !== t) {
+        // si pasa a Alrededor y quedaría escondido detrás del post, se agranda un poco para que asome como un halo
+        if (t === 'around' && (l.kind === 'fig' || l.kind === 'tex') && Math.abs(l.x - 0.5) + l.w / 2 <= 0.5 && Math.abs(l.y - 0.5) + l.h / 2 <= 0.5) {
+          l.w = Math.max(l.w, 1) + 0.12;
+          l.h = Math.max(l.h, 1) + 0.12;
+          l.x = 0.5;
+          l.y = 0.5;
+        }
+        // lo que tiene dentro se va con él
+        for (const k of a) if (k !== l && inSub(tmp, l, k.id)) k.space = t;
+        l.space = t;
+        delete l.front;
+      }
+    } else {
+      const f = byId(tmp, t);
+      if (!f || l.in === t || inSub(tmp, l, t) || depthOf(tmp, f) + 1 + heightOf(tmp, l) > MAX_DEPTH) return;
+      const B = absBox(tmp, l);
+      const P = absBox(tmp, f);
+      const rw = B.w / P.w;
+      const rh = B.h / P.h;
+      l.in = t;
+      delete l.front;
+      if (f.kind === 'group') {
+        // en un grupo conserva su lugar y su tamaño en pantalla
+        l.x = +((B.x - (P.x - P.w / 2)) / P.w).toFixed(3);
+        l.y = +((B.y - (P.y - P.h / 2)) / P.h).toFixed(3);
+        l.w = +rw.toFixed(3);
+        l.h = +rh.toFixed(3);
+      } else {
+        // en otro contenedor entra centrado: una textura lo llena; lo demás, con su proporción, ocupa el 60% del lado más largo
+        const k = 0.6 / Math.max(rw, rh);
+        l.x = 0.5;
+        l.y = 0.5;
+        if (l.kind === 'tex') { l.w = 1; l.h = 1; } else { l.w = +(rw * k).toFixed(3); l.h = +(rh * k).toFixed(3); }
+      }
     }
-    a.splice(bgi, 1);
-    l.space = sp;
-    if (sp !== 'around') delete l.front;
+    // pasa al frente de su nueva ubicación (o de lo que el contenedor ya tenía)
+    a.splice(a.indexOf(l), 1);
     a.push(l);
     const c = apply({ ...cur, layers: a }, true);
-    selectLayer(lastIn(c, sp));
-    if (sp === 'feed') requestAnimationFrame(center);
+    if (byId(c, selId).space === 'feed') requestAnimationFrame(center);
   };
+
   const layerOp = (op) => {
-    const a = sRef.current.layers.slice();
-    const i = bgi;
-    let ni = i;
-    if (op === 'back' && i > 0 && a[i - 1].space === a[i].space) { [a[i - 1], a[i]] = [a[i], a[i - 1]]; ni = i - 1; }
-    else if (op === 'front' && i < a.length - 1 && a[i + 1].space === a[i].space) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; ni = i + 1; }
-    else if (op === 'del' && a.length > 1) { a.splice(i, 1); ni = Math.max(0, i - 1); }
-    else return;
-    apply({ ...sRef.current, layers: a }, true);
-    setEditBg(ni);
+    const cur = sRef.current;
+    const a = copyLayers(cur);
+    const tmp = { ...cur, layers: a };
+    const l = byId(tmp, selId);
+    if (!l) return;
+    const sib = siblings(tmp, l);
+    const i = sib.indexOf(l);
+    // un contenedor se mueve con todo lo que tiene dentro (clean() vuelve a poner lo de adentro después de él)
+    const swap = (o) => {
+      const p = a.indexOf(l);
+      const q = a.indexOf(o);
+      a[p] = o;
+      a[q] = l;
+    };
+    let next = selId;
+    if (op === 'back' && i > 0) swap(sib[i - 1]);
+    else if (op === 'front' && i < sib.length - 1) swap(sib[i + 1]);
+    else if (op === 'del' && a.length > 1) {
+      // lo que tenía dentro no se borra: pasa a donde estaba él y conserva su lugar en pantalla
+      const ks = kidsOf(tmp, l);
+      for (const k of ks) {
+        k.x = l.x - l.w / 2 + k.x * l.w;
+        k.y = l.y - l.h / 2 + k.y * l.h;
+        k.w *= l.w;
+        k.h *= l.h;
+        if (l.in) k.in = l.in;
+        else {
+          delete k.in;
+          if (l.front) k.front = true;
+        }
+      }
+      const p = a.indexOf(l);
+      a.splice(p, 1);
+      next = (ks[0] || sib[i - 1] || sib[i + 1] || (l.in && byId(tmp, l.in)) || a[Math.max(0, p - 1)]).id;
+    } else return;
+    apply({ ...cur, layers: a }, true);
+    setSelId(next);
+  };
+
+  // animaciones agregadas por el usuario (hasta 4); las fijas de Fondo y Alrededor no se guardan
+  const addAnim = () => {
+    const l = byId(sRef.current, selId);
+    if (!l) return;
+    const list = l.anims || [];
+    if (list.length >= MAX_ANIMS) return;
+    patchLayer(l.id, { anims: [...list, { ...ANIMDEF }] }, true);
+    setAnimSel(list.length);
+  };
+  const delAnim = () => {
+    const l = byId(sRef.current, selId);
+    if (!l || typeof animSel !== 'number' || !l.anims) return;
+    const list = l.anims.filter((_, i) => i !== animSel);
+    patchLayer(l.id, { anims: list }, true);
+    setAnimSel(list.length ? Math.min(animSel, list.length - 1) : fixed ? 'fixed' : null);
   };
 
   // ---------- imágenes ----------
@@ -259,7 +414,7 @@ export default function App() {
       const next = { ...assetsRef.current, [id]: src };
       assetsRef.current = next;
       setAssets(next);
-      if (imgMode.current === 'replace' && !noSel && layer.kind === 'image') setLayer('src', id, true);
+      if (imgMode.current === 'replace' && layer && layer.kind === 'image') setLayer('src', id, true);
       else addLayer('image', { src: id, ar });
     } catch { /* imagen ilegible */ }
   };
@@ -273,27 +428,28 @@ export default function App() {
     }
   }, [s, runs, assets]);
 
-  // ---------- feed: centro, fondo que se transforma, opacidad de lo de alrededor ----------
+  // ---------- feed: centro, fondo que se transforma, enfoque y opacidad de lo de alrededor ----------
   const center = useCallback(() => {
     const st = stageRef.current;
     const el = slotEls.current[MINE_INDEX];
     if (st && el) st.scrollTop = Math.max(0, el.offsetTop - (st.clientHeight - el.offsetHeight) / 2);
   }, []);
 
-  const flags = useRef({});
-  flags.current = { feedEdit, aroundEdit };
-  const computeMotion = useCallback(() => {
+  const live = useRef({});
+  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets };
+  const paintFeed = useCallback(() => {
     const st = stageRef.current;
     const fb = fbgRef.current;
     const slots = slotEls.current;
-    if (!st || !fb || slots.some((x) => !x)) return;
+    if (!st || !fb || slots.length < SAMPLE.length || slots.some((x) => !x)) return;
+    const L = live.current;
     const styleOf = (i) => (SAMPLE[i] ? SAMPLE[i].s : sRef.current);
     const w = slots.map(() => 0);
-    let shapes = null;
-    if (flags.current.feedEdit) {
-      // mientras se edita un elemento de Fondo, se muestra fijo el de tu post
+    let ls = null;
+    if (L.feedEdit || L.soloId) {
+      // mientras se edita un elemento de Fondo (o con "Mostrar solo"), se muestra fijo el de tu post
       w[MINE_INDEX] = 1;
-      shapes = feedShapes(sRef.current);
+      ls = feedF(sRef.current, slotP(slots[MINE_INDEX]), true);
     } else {
       // el fondo queda quieto mientras el centro de la pantalla está sobre un post; solo cambia entre uno y otro
       const vh = st.clientHeight;
@@ -303,41 +459,54 @@ export default function App() {
         const h = el.offsetHeight;
         return { t, b: t + h, m: Math.min(0.12 * vh, h * 0.25) };
       });
-      for (let i = 0; i < rs.length - 1 && !shapes; i++) {
+      const F = (i) => feedF(styleOf(i), slotP(slots[i]), i === MINE_INDEX);
+      for (let i = 0; i < rs.length - 1 && !ls; i++) {
         const a = rs[i].b - rs[i].m;
         const b = rs[i + 1].t + rs[i + 1].m;
-        if (c <= a) { w[i] = 1; shapes = feedShapes(styleOf(i)); }
-        else if (c < b) {
+        if (c <= a) { w[i] = 1; ls = F(i); } else if (c < b) {
           let t = (c - a) / (b - a);
           t = t * t * (3 - 2 * t);
           w[i] = 1 - t;
           w[i + 1] = t;
-          shapes = morph(feedShapes(styleOf(i)), feedShapes(styleOf(i + 1)), t);
+          ls = morph(F(i), F(i + 1), t);
         }
       }
-      if (!shapes) { w[rs.length - 1] = 1; shapes = feedShapes(styleOf(rs.length - 1)); }
+      if (!ls) { w[rs.length - 1] = 1; ls = F(rs.length - 1); }
     }
     // mientras se edita un elemento alrededor de tu post, se ve siempre
-    if (flags.current.aroundEdit) w[MINE_INDEX] = 1;
+    if (L.aroundEdit) w[MINE_INDEX] = 1;
     weights.current = w;
-    slots.forEach((el, k) => el.style.setProperty('--aw', w[k].toFixed(3)));
-    motion.set({ shapes, w: fb.clientWidth, h: fb.clientHeight });
-  }, [motion]);
+    slots.forEach((el, k) => {
+      el.style.setProperty('--aw', w[k].toFixed(3));
+      // enfoque: el post al centro se ve entero; a medida que se aleja del centro se desvanece (hasta 25%)
+      const d = Math.abs(slotP(el));
+      const t = Math.min(1, Math.max(0, (d - 0.15) / 0.45));
+      el.style.setProperty('--focus', (1 - 0.75 * t * t * (3 - 2 * t)).toFixed(3));
+    });
+    setFeedAnimated(ls.some(hasAnim));
+    const dim = (f) => {
+      const ml = f.mine && L.soloDim && byId(sRef.current, f.id);
+      return ml ? L.soloDim(ml) : { dim: !!L.soloId, anc: false };
+    };
+    paintFeedList(fb, ls, fb.clientWidth, fb.clientHeight, { assets: L.assets, t: performance.now() / 1000, dim });
+  }, []);
   const queued = useRef(false);
   const sched = useCallback(() => {
     if (queued.current) return;
     queued.current = true;
-    requestAnimationFrame(() => { queued.current = false; computeMotion(); });
-  }, [computeMotion]);
-  useLayoutEffect(() => { sched(); }, [s, runs, feedEdit, aroundEdit, sched]);
-  useEffect(() => { if (feedEdit) center(); }, [feedEdit, center]);
+    requestAnimationFrame(() => { queued.current = false; paintFeed(); });
+  }, [paintFeed]);
+  useEffect(() => { setFeedTick(paintFeed); return () => setFeedTick(null); }, [paintFeed]);
+  useLayoutEffect(() => { setStage(stageRef.current); }, []);
+  useLayoutEffect(() => { sched(); }, [s, runs, assets, feedEdit, aroundEdit, soloId, sched]);
+  useEffect(() => { if (feedEdit || soloId) center(); }, [feedEdit, soloId, center]);
 
-  // espacio al final para que el último post también pueda quedar al centro
+  // espacio al final para que el último post pueda quedar al centro, y un 40% de pantalla más para apreciarlo
   useEffect(() => {
     const st = stageRef.current;
     const fit = () => {
       const last = slotEls.current[slotEls.current.length - 1];
-      if (last) feedRef.current.style.paddingBottom = Math.max(40, st.clientHeight / 2 - last.offsetHeight / 2) + 'px';
+      if (last) feedRef.current.style.paddingBottom = Math.max(40, st.clientHeight / 2 - last.offsetHeight / 2) + st.clientHeight * 0.4 + 'px';
       sched();
     };
     const ro = new ResizeObserver(fit);
@@ -363,35 +532,55 @@ export default function App() {
     return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); };
   }, []);
 
-  // ---------- elegir tocando (pestaña Elementos) ----------
+  // ---------- elegir tocando (pestañas Elementos y Animaciones) ----------
   // De adelante hacia atrás: alrededor-delante, post, alrededor-detrás, fondo. Cuenta el núcleo de la forma.
+  // Dentro de un contenedor, primero lo de adentro (solo dentro de su núcleo; en un texto, toda su caja) y después él.
+  // El grupo no se toca: solo lo que tiene dentro, que no está recortado. Con "Mostrar solo", solo lo aislado.
   const hitLayer = (cx, cy, withFeed) => {
-    const a = sRef.current.layers;
+    const cur = sRef.current;
     const pr = mineCardRef.current.getBoundingClientRect();
     const fr = fbgRef.current.getBoundingClientRect();
     const px = (cx - pr.left) / pr.width;
     const py = (cy - pr.top) / pr.height;
     const inCard = px >= 0 && px <= 1 && py >= 0 && py <= 1;
     const aroundOn = weights.current[MINE_INDEX] > 0.5;
-    const z = (l) => (l.space === 'feed' ? 0 : l.space === 'around' ? (l.front ? 3 : 1) : 2);
-    const order = a.map((l, i) => i).sort((p, q) => z(a[q]) - z(a[p]) || q - p);
-    for (const i of order) {
-      const l = a[i];
-      if (l.space === 'post') { if (inCard && inside(l, px, py)) return i; }
-      else if (l.space === 'around') { if (aroundOn && inside(l, px, py)) return i; }
-      else if (withFeed && inside(l, (cx - fr.left) / fr.width, (cy - fr.top) / fr.height)) return i;
-    }
-    return -1;
+    const inS = soloId ? inSoloOf(soloId) : () => true;
+    const anc = (l) => !!soloId && l.id !== soloId && inSub(cur, l, soloId);
+    const hit = (list, x, y) => {
+      for (let k = list.length - 1; k >= 0; k--) {
+        const l = list[k];
+        if (soloId && !inS(l) && !anc(l)) continue;
+        const lx = (x - l.x + l.w / 2) / l.w;
+        const ly = (y - l.y + l.h / 2) / l.h;
+        if (l.kind === 'group') {
+          const r = hit(kidsOf(cur, l), lx, ly);
+          if (r) return r;
+          continue;
+        }
+        if (!inside(l, x, y)) continue;
+        const r = hit(kidsOf(cur, l), lx, ly);
+        if (r) return r;
+        if (soloId && !inS(l)) continue;
+        return l.id;
+      }
+      return null;
+    };
+    let r;
+    if (aroundOn && (r = hit(aroundOf(cur, true), px, py))) return r;
+    if (inCard && (r = hit(roots(cur, 'post'), px, py))) return r;
+    if (aroundOn && (r = hit(aroundOf(cur, false), px, py))) return r;
+    if (withFeed && (r = hit(roots(cur, 'feed'), (cx - fr.left) / fr.width, (cy - fr.top) / fr.height))) return r;
+    return null;
   };
   const onStageClick = (e) => {
-    if (tool !== T_ELEMENTOS || editing) return;
+    if (!elTab || editing) return;
     if (e.target.closest('.dot,.rh')) return;
-    let i = hitLayer(e.clientX, e.clientY, false);
+    let id = hitLayer(e.clientX, e.clientY, false);
     // un toque donde no hay nada de tu post deja todo sin elegir; con nada elegido, elige lo de Fondo
-    if (i < 0 && !noSel) { setNoSel(true); return; }
-    if (i < 0) i = hitLayer(e.clientX, e.clientY, true);
-    if (i < 0) return;
-    selectLayer(i);
+    if (!id && !noSel) { setSelId(null); return; }
+    if (!id) id = hitLayer(e.clientX, e.clientY, true);
+    if (!id) return;
+    selectLayer(id);
   };
 
   // ---------- panel: pestañas, plegar arrastrando ----------
@@ -399,7 +588,8 @@ export default function App() {
     if (tool === i && !collapsed) setCollapsed(true);
     else { setTool(i); setCollapsed(false); }
     // al entrar a Elementos queda elegido el primer elemento del post
-    if (i === T_ELEMENTOS && tool !== T_ELEMENTOS) selectLayer(Math.max(0, sRef.current.layers.findIndex((l) => l.space === 'post')));
+    if (i === T_ELEMENTOS && tool !== T_ELEMENTOS && tool !== T_ANIM) setSelId(firstPost(sRef.current));
+    if (i === T_ANIM && noSel) setSelId(firstPost(sRef.current));
     setPop(null);
   };
   const openSub = (id) => setLastSub((m) => ({ ...m, [subKey]: id }));
@@ -491,6 +681,8 @@ export default function App() {
   };
 
   // ---------- teclado ----------
+  const goRef = useRef(go);
+  goRef.current = go;
   useEffect(() => {
     const key = (e) => {
       if (e.key === 'Escape') {
@@ -504,8 +696,6 @@ export default function App() {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [closeNew]);
-  const goRef = useRef(go);
-  goRef.current = go;
 
   // ---------- texto ----------
   const onRuns = useCallback((r) => { runsRef.current = r; setRuns(r); }, []);
@@ -523,17 +713,46 @@ export default function App() {
   // ---------- render ----------
   const contrast = postContrast(s, runs);
   const ctx = {
-    s, layer, ts, editBg: bgi, assets, rd, wr, commit: () => commit(), setLayer, setMany, setFont, applyPreset, applyPal,
-    setSpace, layerOp, pickImage, deleteTS,
+    s, layer, ts, assets, names, anim, animSel, fixed, rd, wr, commit: () => commit(), setLayer, setMany, setFont, applyPreset, applyPal,
+    moveTo, layerOp, pickImage, deleteTS, doSurprise, setAnim: setAnimK, delAnim,
   };
-  const cls = ['app', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', tool === T_ELEMENTOS && noSel && 'nosel'].filter(Boolean).join(' ');
+  const cls = ['app', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', elTab && noSel && 'nosel', soloId && 'solo'].filter(Boolean).join(' ');
   const handleProps = {
-    s, sel: noSel ? -1 : bgi, getLayers: () => sRef.current.layers,
+    s, selId: noSel ? null : selId, getS: () => sRef.current,
+    visible: (l) => rowVisible(l) && (!soloId || inSolo(l)),
     onSelect: selectLayer,
-    onMove: (i, patch) => patchLayer(i, patch, false),
+    onMove: (id, patch) => patchLayer(id, patch, false),
     onEnd: () => commit(),
-    onNudge: (i, dx, dy) => { selectLayer(i); const l = sRef.current.layers[i]; patchLayer(i, { x: l.x + dx, y: l.y + dy }, true); },
+    onNudge: (id, dx, dy) => { selectLayer(id); const l = byId(sRef.current, id); patchLayer(id, { x: l.x + dx, y: l.y + dy }, true); },
   };
+  // "Mostrar solo" va primero en la fila de subherramientas, si el elegido tiene algo dentro (o si ya está activo)
+  const soloBtnId = elTab && layer ? soloId || (kidsOf(s, layer).length ? layer.id : null) : null;
+  const soloBtn = soloBtnId && (
+    <button key="solo" type="button" className="sub solo" aria-pressed={soloId ? 'true' : 'false'}
+      aria-label={soloId ? 'Volver a mostrar todo' : `Mostrar solo ${names.get(soloBtnId)} y lo que tiene dentro`}
+      onClick={() => setSoloId(soloId ? null : soloBtnId)}>
+      {EYE}<span>Mostrar solo</span>
+    </button>
+  );
+  let subs;
+  if (tool === T_ANIM) {
+    subs = [
+      soloBtn,
+      fixed && (
+        <button key="fixed" type="button" className="sub" aria-pressed={animSel === 'fixed' ? 'true' : 'false'}
+          aria-label={`${fixed.name}: animación fija, no se puede quitar`} onClick={() => setAnimSel('fixed')}>{LOCK}{fixed.name}</button>
+      ),
+      ...animList.map((a, i) => (
+        <button key={'a' + i} type="button" className="sub" aria-pressed={animSel === i ? 'true' : 'false'} onClick={() => setAnimSel(i)}>{AFXN[a.fx]} · {BYS[a.by]}</button>
+      )),
+      <button key="add" type="button" className="sub addan" disabled={animList.length >= MAX_ANIMS} onClick={addAnim}>+ Animación</button>,
+    ];
+  } else {
+    subs = [soloBtn, ...subList.map(([id, label]) => (
+      <button key={id} type="button" className="sub" aria-pressed={id === sub ? 'true' : 'false'} onClick={() => openSub(id)}>{label}</button>
+    ))];
+  }
+  const paneKey = subKey + '/' + sub + '/' + (elTab ? (layer ? layer.id : '-') + '/' + animSel : tool === T_TEXTO ? editTS : '');
 
   return (
     <div className={cls} ref={appRef}>
@@ -554,27 +773,29 @@ export default function App() {
       </header>
 
       <div className="wrap">
-        <FeedBg ref={fbgRef} shapes={shown.shapes} w={shown.w} h={shown.h} assets={assets} />
+        <div className="fbg" ref={fbgRef} aria-hidden="true" />
         <main className="stage" ref={stageRef} aria-label="Vista previa en el feed" onScroll={sched} onClick={onStageClick}>
           <div className="feed" ref={feedRef}>
             <p className="note">Así se ve tu post entre otros. Los demás son posts de ejemplo.</p>
             {SAMPLE.map((p, i) => (p ? (
               <SampleSlot key={i} post={p} slotRef={slotRefFns[i]} />
             ) : (
-              <div key={i} className="slot mine" ref={slotRefFns[i]}>
-                <AroundBehind s={s} assets={assets} />
-                <div className="mine-lbl">Tu post. En la pestaña Texto, tocá el texto para escribir.</div>
-                <PostCard
-                  s={s} assets={assets} meta={MINE_META} cardRef={mineCardRef}
-                  body={<RichText ref={textRef} runs={runs} s={s} editable={tool === T_TEXTO} onRuns={onRuns} onFocusChange={onFocusChange} onCurStyle={setCurRun} />}
-                  overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" isFeed={false} {...handleProps} />}
-                />
-              </div>
+              <SoloCtx.Provider key={i} value={soloDim}>
+                <div className="slot mine" ref={slotRefFns[i]}>
+                  <AroundBehind s={s} assets={assets} />
+                  <div className="mine-lbl">Tu post. En la pestaña Texto, tocá el texto para escribir.</div>
+                  <PostCard
+                    id="mine" s={s} assets={assets} meta={MINE_META} cardRef={mineCardRef}
+                    body={<RichText ref={textRef} runs={runs} s={s} editable={tool === T_TEXTO} onRuns={onRuns} onFocusChange={onFocusChange} onCurStyle={setCurRun} />}
+                    overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" isFeed={false} {...handleProps} />}
+                  />
+                </div>
+              </SoloCtx.Provider>
             )))}
           </div>
         </main>
         <Handles className="fhov" label="Elementos del fondo" isFeed {...handleProps} />
-        {contrast < 3 && (
+        {contrast < 3 && !soloId && (
           <div className="warn" role="status"><i /><span>{`Contraste ${contrast.toFixed(1)} a 1: cuesta leer tu post.`}</span></div>
         )}
       </div>
@@ -583,23 +804,20 @@ export default function App() {
         <button className="grab" type="button" aria-label={collapsed ? 'Mostrar herramientas' : 'Minimizar herramientas'} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><i /></button>
         {scopeMode && (
           <ScopeRow
-            mode={scopeMode} s={s} assets={assets} editTS={editTS} bgi={bgi} noSel={noSel} popOpen={!!pop}
+            mode={scopeMode} s={s} assets={assets} editTS={editTS} selId={noSel ? null : selId} popOpen={!!pop}
+            expanded={expanded} visible={rowVisible} showAdd={scopeMode === 'ts' || tool !== T_ANIM}
             onPickTS={(id) => setEditTS(id)}
-            onPickLayer={(i) => { selectLayer(i); if (s.layers[i].space === 'feed') requestAnimationFrame(center); }}
+            onPickLayer={(id) => { selectLayer(id); if (tool === T_ELEMENTOS && byId(s, id).space === 'feed') requestAnimationFrame(center); }}
             onAdd={openNew}
           />
         )}
         {pop && <NewMenu pop={pop} s={s} onChoose={chooseNew} onClose={closeNew} />}
-        {!collapsed && tool === T_ELEMENTOS && noSel ? (
-          <p className="selhint">Tocá un elemento de la fila para editarlo, o &quot;+&quot; para agregar uno.</p>
+        {!collapsed && elTab && noSel ? (
+          <p className="selhint">{tool === T_ANIM ? 'Tocá un elemento de la fila (o de tu post) para animarlo.' : 'Tocá un elemento de la fila para editarlo, o "+" para agregar uno.'}</p>
         ) : !collapsed && (
           <>
-            <div className="subs">
-              {subList.map(([id, label]) => (
-                <button key={id} type="button" className="sub" aria-pressed={id === sub ? 'true' : 'false'} onClick={() => openSub(id)}>{label}</button>
-              ))}
-            </div>
-            <div className="pane" key={subKey + '/' + sub + '/' + (tool === T_ELEMENTOS ? bgi : tool === T_TEXTO ? editTS : '')}>
+            <div className="subs">{subs}</div>
+            <div className={'pane p-' + TOOLS[tool].id} key={paneKey}>
               {subList.find(([id]) => id === sub)[2].map((c, k) => <Control key={k} c={c} ctx={ctx} />)}
             </div>
           </>
@@ -610,7 +828,6 @@ export default function App() {
               {ICON[t.id]}<span>{t.name}</span>
             </button>
           ))}
-          <button type="button" className="tab" aria-label="Sorpréndeme: estilo al azar" onClick={doSurprise}>{ICON.azar}<span>Azar</span></button>
         </nav>
       </section>
 
@@ -627,4 +844,3 @@ export default function App() {
     </div>
   );
 }
-

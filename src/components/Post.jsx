@@ -1,19 +1,14 @@
 import { Fragment, memo } from 'react';
-import { layerCss, lookCss, resolveTS, cardCss, borderCss, avatarCss, spanCss, bodyCss } from '../render/look.js';
+import { cardCss, borderCss, avatarCss, spanCss, bodyCss } from '../render/look.js';
+import { roots, aroundOf } from '../model/tree.js';
+import { LayerList } from './Layers.jsx';
+
+export { LayerList };
 
 const IconHeart = () => (
   <svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></svg>
 );
 const IconComment = () => <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></svg>;
-
-// Elementos de Post o Alrededor, en % del post.
-export const LayerList = memo(function LayerList({ list, s, assets }) {
-  return list.map((l, i) => (l.kind === 'text'
-    ? <div key={i} style={{ ...lookCss(resolveTS(s, l.ts), l.align, s.leading), ...layerCss(l) }}>{l.text}</div>
-    : <div key={i} style={layerCss(l, assets)} />));
-});
-
-export const aroundOf = (s, front) => s.layers.filter((l) => l.space === 'around' && !!l.front === front);
 
 // Texto de solo lectura: fragmentos { t, s } -> texto y spans con su estilo.
 export function Runs({ runs, s }) {
@@ -24,13 +19,14 @@ export function Runs({ runs, s }) {
 }
 
 // La tarjeta del post. `body` reemplaza el texto (tu post usa el editor); `overlay` va encima de todo.
-export function PostCard({ s, assets, meta, runs, body, overlay, cardRef }) {
+// Orden de pintado dentro de la tarjeta: elementos del post, capa del borde, texto y lo de Alrededor que va delante.
+export function PostCard({ s, assets, meta, runs, body, overlay, cardRef, id }) {
   const initials = meta.name.split(' ').map((w) => w[0]).join('').slice(0, 2);
   const inset = `-${s.border}px`;
   return (
-    <article className="post" ref={cardRef} style={cardCss(s)}>
+    <article className="post" id={id} ref={cardRef} style={cardCss(s)}>
       <div className="bgw" style={{ inset, borderRadius: s.radius + 'px' }}>
-        <LayerList list={s.layers.filter((l) => l.space === 'post')} s={s} assets={assets} />
+        <LayerList list={roots(s, 'post')} s={s} assets={assets} />
       </div>
       <div className="bdr" style={borderCss(s)} />
       <div className="aw af" style={{ inset }}>
@@ -62,8 +58,7 @@ export function AroundBehind({ s, assets }) {
   );
 }
 
-// Un post de ejemplo de la feed.
-// La opacidad de lo de Alrededor (--aw) la pone la feed al deslizar.
+// Un post de ejemplo de la feed. La opacidad de lo de Alrededor (--aw) y el enfoque (--focus) los pone la feed al deslizar.
 export const SampleSlot = memo(function SampleSlot({ post, slotRef }) {
   return (
     <div className="slot" ref={slotRef}>

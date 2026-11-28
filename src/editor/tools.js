@@ -1,5 +1,8 @@
 // Pestañas del panel inferior y sus subherramientas. Cada subherramienta muestra un solo control a la vez
-// (a veces con un control secundario o una ayuda). `ts`: edita el estilo de texto elegido; `bl`: el elemento elegido.
+// (a veces con un control secundario o una ayuda).
+// `ts`: edita el estilo de texto elegido; `bl`: el elemento elegido; `an`: la animación elegida.
+// `ih`: la propiedad se puede tomar "Del grupo" (si el elemento está dentro de un grupo).
+import { ABY, NOAMT } from '../model/constants.js';
 
 const px = (v) => v + 'px';
 const deg = (v) => v + '°';
@@ -8,18 +11,21 @@ const em = (v) => v.toFixed(2) + ' em';
 const hasBorder = (s) => s.border > 0;
 
 const ALIGN = [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']];
-const SHAPE = [['rect', 'Rectángulo'], ['circle', 'Círculo']];
 const sizeRanges = [
   { t: 'range', bl: 1, k: 'w', label: 'Ancho', min: 0.05, max: 2, step: 0.01, f: pct },
   { t: 'range', bl: 1, k: 'h', label: 'Alto', min: 0.05, max: 2, step: 0.01, f: pct },
 ];
-const shapeCtl = [{ t: 'seg', bl: 1, k: 'shape', o: SHAPE }, ...sizeRanges];
+const shapeCtl = [{ t: 'shapes', ih: 'shape' }, ...sizeRanges];
 const trans = (hint) => [
-  { t: 'range', bl: 1, k: 'soft', label: 'Distancia de transición', min: 0, max: 1, step: 0.01, f: pct },
+  { t: 'range', bl: 1, ih: 'soft', k: 'soft', label: 'Distancia de transición', min: 0, max: 1, step: 0.01, f: pct },
   { t: 'hint', text: hint },
 ];
 const space = ['ubic', 'Ubicación', [{ t: 'space' }]];
 const order = ['orden', 'Orden', [{ t: 'layerops' }]];
+const inFeed = (s, x) => x.layer.space === 'feed';
+
+const curAnim = (x) => x.anim;
+const hasAnim = (s, x) => !!curAnim(x);
 
 export const TOOLS = [
   {
@@ -28,6 +34,7 @@ export const TOOLS = [
       main: [
         ['completos', 'Estilos completos', [{ t: 'presets' }]],
         ['paletas', 'Solo colores', [{ t: 'palettes' }]],
+        ['azar', 'Sorpréndeme', [{ t: 'azar' }]],
       ],
     },
   },
@@ -61,11 +68,11 @@ export const TOOLS = [
   {
     id: 'elementos', name: 'Elementos',
     lists: {
-      color: [
+      fig: [
         space,
         ['color', 'Color', [
-          { t: 'swatch', bl: 1, targets: [['color', 'Color']], hint: 'Para mover un color, arrastrá su punto.' },
-          { t: 'hint', text: 'Está en el fondo: ocupa la pantalla mientras tu post está al centro y, al deslizar, se transforma en el del post siguiente.', when: (s, x) => x.layer.space === 'feed' },
+          { t: 'swatch', bl: 1, ih: 'color', targets: [['color', 'Color']], hint: 'Para mover una figura, arrastrá su punto.' },
+          { t: 'hint', text: 'Está en el fondo: ocupa la pantalla mientras tu post está al centro y, al deslizar, se transforma en el del post siguiente.', when: inFeed },
         ]],
         ['forma', 'Forma', shapeCtl],
         ['trans', 'Transición', trans('Cuánto tarda en fundirse con lo que tiene detrás, en proporción al post (o a la pantalla, si está en el fondo).')],
@@ -74,7 +81,7 @@ export const TOOLS = [
       tex: [
         space,
         ['patron', 'Patrón', [{ t: 'tex' }]],
-        ['tcolor', 'Color', [{ t: 'swatch', bl: 1, targets: [['color', 'Color']] }]],
+        ['tcolor', 'Color', [{ t: 'swatch', bl: 1, ih: 'color', targets: [['color', 'Color']] }]],
         ['intens', 'Intensidad', [
           { t: 'range', bl: 1, k: 'alpha', label: 'Intensidad', min: 0.02, max: 0.8, step: 0.01, f: pct },
           { t: 'range', bl: 1, k: 'scale', label: 'Escala', min: 6, max: 60, step: 1, f: px, when: (s, x) => x.layer.tex !== 'grain' },
@@ -86,7 +93,7 @@ export const TOOLS = [
       text: [
         space,
         ['cont', 'Texto', [{ t: 'eltext' }]],
-        ['testilo', 'Estilo', [{ t: 'elts' }, { t: 'seg', bl: 1, k: 'align', o: ALIGN }]],
+        ['testilo', 'Estilo', [{ t: 'elts', ih: 'ts' }, { t: 'seg', bl: 1, k: 'align', o: ALIGN }]],
         ['caja', 'Caja', sizeRanges],
         order,
       ],
@@ -95,6 +102,16 @@ export const TOOLS = [
         ['img', 'Imagen', [{ t: 'elimg' }, { t: 'seg', bl: 1, k: 'fit', o: [['cover', 'Cubrir'], ['contain', 'Contener']] }]],
         ['forma', 'Forma', shapeCtl],
         ['trans', 'Transición', trans('Cuánto tarda la imagen en desvanecerse hacia afuera de su forma.')],
+        order,
+      ],
+      // grupo: sus propiedades las toman los elementos de adentro que las tienen en "Del grupo"
+      group: [
+        space,
+        ['gcolor', 'Color', [{ t: 'swatch', bl: 1, ih: 'color', targets: [['color', 'Color']] }, { t: 'hint', text: 'La toman las figuras y texturas del grupo que tienen el color "Del grupo".' }]],
+        ['gforma', 'Forma', [{ t: 'shapes', ih: 'shape' }, { t: 'hint', text: 'La toman las figuras, texturas e imágenes del grupo que tienen la forma "Del grupo". El grupo en sí no recorta.' }]],
+        ['gtrans', 'Transición', [{ t: 'range', bl: 1, ih: 'soft', k: 'soft', label: 'Distancia de transición', min: 0, max: 1, step: 0.01, f: pct }, { t: 'hint', text: 'La toman los elementos del grupo que tienen la transición "Del grupo".' }]],
+        ['gtexto', 'Estilo de texto', [{ t: 'elts', ih: 'ts' }, { t: 'hint', text: 'Lo toman los campos de texto del grupo que tienen el estilo "Del grupo".' }]],
+        ['caja', 'Caja', [...sizeRanges, { t: 'hint', text: 'Lo de adentro se mueve y se escala con la caja del grupo.' }]],
         order,
       ],
     },
@@ -120,18 +137,61 @@ export const TOOLS = [
       ],
     },
   },
+  {
+    // Las subherramientas son las animaciones del elemento elegido (se arman en el panel); este es el control de cada una.
+    id: 'anim', name: 'Animaciones',
+    lists: {
+      main: [
+        ['anim', 'Animación', [
+          { t: 'animfixed', when: (s, x) => x.animSel === 'fixed' },
+          { t: 'empty', text: 'Este elemento no tiene animaciones. Tocá "+ Animación" para agregarle una.', when: (s, x) => x.animSel === null },
+          { t: 'animfx', when: hasAnim },
+          { t: 'label', text: 'En función de', when: hasAnim },
+          { t: 'seg', an: 1, k: 'by', o: ABY, when: hasAnim },
+          { t: 'animranges', when: hasAnim },
+          { t: 'animdel', when: hasAnim },
+        ]],
+      ],
+    },
+  },
 ];
 
 export const T_ESTILOS = 0;
 export const T_TEXTO = 1;
 export const T_ELEMENTOS = 2;
 export const T_MARCO = 3;
+export const T_ANIM = 4;
 
-export const KNAME = { color: 'Color', tex: 'Textura', text: 'Texto', image: 'Imagen' };
-export const SPACE_LABEL = { feed: 'Fondo', around: 'Alrededor', post: 'Post' };
+// los deslizadores de una animación, en una sola fila
+export const ANIM_RANGES = [
+  { t: 'range', an: 1, half: 1, k: 'amt', label: 'Intensidad', min: 0, max: 1, step: 0.01, f: pct, when: (a) => !NOAMT.has(a.fx) },
+  { t: 'range', an: 1, half: 1, k: 'per', label: 'Duración', min: 0.5, max: 20, step: 0.5, f: (v) => (+v).toFixed(1) + ' s', when: (a) => a.by !== 'scroll' },
+  { t: 'range', an: 1, half: 1, k: 'cyc', label: 'Con el scroll', min: 0.1, max: 4, step: 0.05, f: (v) => (+v).toFixed(2) + ' ciclos', when: (a) => a.by !== 'time' },
+];
+
+export const SPACE_LABEL = { feed: 'Fondo', around: 'Alrededor', post: 'Dentro' };
+export const GROUP_LABEL = { feed: 'Fondo', around: 'Alrededor', post: 'Post' };
 export const SPACE_HINT = {
   feed: 'Fijo en la pantalla, detrás de todo. Al deslizar, se transforma en el fondo del post siguiente.',
   around: 'Sigue al post al deslizar y puede salir de sus bordes. Va detrás del post: se ve lo que asoma.',
   front: 'Sigue al post al deslizar y puede salir de sus bordes. Va delante del post: tapa lo que tenga debajo, texto incluido.',
   post: 'Dentro del post, recortado por sus bordes.',
 };
+export const BYS = { time: 'tiempo', scroll: 'scroll', both: 'tiempo y scroll' };
+
+// La animación fija de lo de Fondo y Alrededor (no se guarda: sale de la ubicación).
+export function fixedAnim(l, parName) {
+  if (l.space === 'feed') {
+    return {
+      name: 'Transformarse',
+      text: (parName ? `Se transforma junto con ${parName}, que está en el fondo. ` : '') + 'Al pasar al siguiente post, se transforma en el elemento del mismo número del fondo del post siguiente (forma, tamaño, posición y color), o se desvanece si no hay uno compatible. Va con el scroll y no se puede quitar: el fondo de cada post tiene que dar paso al del siguiente. Las animaciones que agregues se suman a esta.',
+    };
+  }
+  if (l.space === 'around') {
+    return {
+      name: 'Desvanecerse',
+      text: (parName ? `Se desvanece junto con ${parName}. ` : '') + 'Al pasar al siguiente post, se desvanece mientras aparece lo de alrededor del siguiente. Va con el scroll y no se puede quitar: lo de alrededor de cada post tiene que dejarle lugar al del siguiente. Las animaciones que agregues se suman a esta.',
+    };
+  }
+  return null;
+}
