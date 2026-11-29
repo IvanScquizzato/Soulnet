@@ -1,0 +1,166 @@
+// Posts, respuestas y me gusta.
+// - Al publicar se elige una versión de estilo entre las que el usuario puede ver; si es una versión privada suya,
+//   pasa a ser pública.
+// - Una respuesta es un post con "replyToId"; se ve debajo del post que responde, no en la feed.
+// - Borrar un post solo lo marca como borrado: se conservan todos sus datos y sus respuestas.
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  GoneException,
+  HttpCode,
+  NotFoundException,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import { z } from 'zod';
+import { cleanGallery, cleanRuns } from '@soulnet/model';
+import { Me, Public } from './auth.js';
+import { readyFiles } from './files.controller.js';
+import { Prisma } from './generated/prisma/client.js';
+import { PrismaService } from './prisma.service.js';
+import { visibleTo } from './styles.controller.js';
+import { postSelect, postView, userSelect, userView } from './views.js';
+import { Page, PageQuery, Zod, page } from './zod.js';
+
+const CreatePost = z.object({
+  styleVersionId: z.string().max(40),
+  text: z.unknown(),
+  gallery: z.unknown().optional(),
+  // fotos y videos de la galería: id del modelo ("m1"…) → id del Archivo subido
+  media: z.record(z.string(), z.string().max(40)).optional(),
+  replyToId: z.string().max(40).optional(),
+});
+
+type GalleryItem = { id: string; type: 'image' | 'video'; ar: number; dur?: number };
+
+@Controller('posts')
+export class PostsController {
+  constructor(private readonly db: PrismaService) {}
+
+  @Post()
+  async create(@Me() me: string, @Body(new Zod(CreatePost)) b: z.infer<typeof CreatePost>) {
+    // texto y galería pasan por el modelo compartido (principio 2)
+    const text = cleanRuns(b.text);
+    if (!text || !text.length) throw new BadRequestException('El post necesita texto');
+    const gallery = cleanGallery(b.gallery, text) as { at: number; items: GalleryItem[] } | null;
+
+    const version = await this.db.styleVersion.findFirst({
+      where: { id: b.styleVersionId, ...visibleTo(me) },
+      select: { id: true, authorId: true, isPublic: true },
+    });
+    if (!version) throw new BadRequestException('No existe esa versión de estilo o no la podés usar');
+
+    if (b.replyToId && !(await this.db.post.findUnique({ where: { id: b.replyToId }, select: { id: true } })))
+      throw new BadRequestException('El post al que respondés no existe');
+
+    const links: { mediaId: string; fileId: string; position: number }[] = [];
+    if (gallery) {
+      const media = b.media ?? {};
+      const ids = gallery.items.map((it) => media[it.id]);
+      if (ids.some((x) => !x)) throw new BadRequestException('Falta el archivo de algún elemento de la galería');
+      const files = await readyFiles(this.db, ids, ['image', 'video']);
+      gallery.items.forEach((it, i) => {
+        const f = files.get(ids[i])!;
+        if (f.kind !== it.type) throw new BadRequestException(`El elemento ${it.id} de la galería no es ${it.type === 'image' ? 'una imagen' : 'un video'}`);
+        if (f.kind === 'video' && f.duration != null) it.dur = f.duration; // la duración es la del archivo
+        links.push({ mediaId: it.id, fileId: ids[i], position: i });
+      });
+    }
+
+    const post = await this.db.$transaction(async (tx) => {
+      // publicar con una versión privada propia la hace pública
+      if (!version.isPublic && version.authorId === me)
+        await tx.styleVersion.update({ where: { id: version.id }, data: { isPublic: true, publishedAt: new Date() } });
+      return tx.post.create({
+        data: {
+          authorId: me,
+          replyToId: b.replyToId,
+          styleVersionId: version.id,
+          text: text as Prisma.InputJsonValue,
+          gallery: gallery ? (gallery as Prisma.InputJsonValue) : Prisma.JsonNull,
+          galleryFiles: { create: links },
+        },
+        select: postSelect(me),
+      });
+    });
+    return postView(post);
+  }
+
+  @Public()
+  @Get(':id')
+  async get(@Param('id') id: string, @Me() me?: string) {
+    const p = await this.db.post.findUnique({ where: { id }, select: postSelect(me) });
+    if (!p) throw new NotFoundException('No existe ese post');
+    return postView(p);
+  }
+
+  // Borrar: solo el autor. El post queda marcado como borrado (se conservan sus datos y sus respuestas).
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Me() me: string, @Param('id') id: string) {
+    const p = await this.find(id);
+    if (p.authorId !== me) throw new ForbiddenException('Solo el autor puede borrar su post');
+    if (!p.deletedAt) await this.db.post.update({ where: { id }, data: { deletedAt: new Date() } });
+  }
+
+  // Respuestas de un post, de la más vieja a la más nueva.
+  @Public()
+  @Get(':id/replies')
+  async replies(@Param('id') id: string, @Query(new Zod(PageQuery)) q: Page, @Me() me?: string) {
+    await this.find(id);
+    const rows = await this.db.post.findMany({
+      where: { replyToId: id },
+      orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
+      take: q.limit + 1,
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      select: postSelect(me),
+    });
+    const r = page(rows, q.limit);
+    return { items: r.items.map(postView), next: r.next };
+  }
+
+  @Put(':id/like')
+  @HttpCode(204)
+  async like(@Me() me: string, @Param('id') id: string) {
+    const p = await this.find(id);
+    if (p.deletedAt) throw new GoneException('El post fue borrado');
+    await this.db.like.upsert({
+      where: { userId_postId: { userId: me, postId: id } },
+      create: { userId: me, postId: id },
+      update: {},
+    });
+  }
+
+  @Delete(':id/like')
+  @HttpCode(204)
+  async unlike(@Me() me: string, @Param('id') id: string) {
+    await this.find(id);
+    await this.db.like.deleteMany({ where: { userId: me, postId: id } });
+  }
+
+  // Quiénes le dieron me gusta y cuándo.
+  @Public()
+  @Get(':id/likes')
+  async likes(@Param('id') id: string) {
+    const p = await this.find(id);
+    if (p.deletedAt) throw new GoneException('El post fue borrado');
+    const rows = await this.db.like.findMany({
+      where: { postId: id },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true, user: { select: userSelect } },
+    });
+    return rows.map((r) => ({ user: userView(r.user), at: r.createdAt }));
+  }
+
+  private async find(id: string) {
+    const p = await this.db.post.findUnique({ where: { id }, select: { id: true, authorId: true, deletedAt: true } });
+    if (!p) throw new NotFoundException('No existe ese post');
+    return p;
+  }
+}

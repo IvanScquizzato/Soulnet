@@ -1,0 +1,219 @@
+// Modelo de dominio de Soulnet (sección "Modelo de dominio" de CLAUDE.md).
+// Los datos del estilo (DatosDeEstilo), el texto (Fragmento) y la galería se guardan como JSON ya validado por
+// @soulnet/model (clean(), cleanRuns(), cleanGallery()). Los archivos (imágenes, videos y fuentes) van al
+// almacenamiento S3; acá solo se guarda su id y sus metadatos.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Social ----------
+
+model User {
+  id          String   @id @default(cuid())
+  username    String   @unique // nombreDeUsuario
+  displayName String // nombreVisible
+  bio         String   @default("")
+  avatarId    String?
+  avatar      File?    @relation("Avatar", fields: [avatarId], references: [id])
+  createdAt   DateTime @default(now())
+
+  posts         Post[]
+  following     Follow[]       @relation("Follower")
+  followers     Follow[]       @relation("Followed")
+  likes         Like[]
+  feed          Feed?
+  savedStyles   SavedStyle[]
+  stylesCreated Style[]        @relation("OriginalAuthor")
+  versions      StyleVersion[] @relation("VersionAuthor")
+  fonts         Font[]         @relation("SavedFonts") // fuentesGuardadas
+}
+
+// Único por seguidor + seguido; nadie se sigue a sí mismo (restricción CHECK en la migración).
+model Follow {
+  followerId String
+  followedId String
+  createdAt  DateTime @default(now())
+  follower   User     @relation("Follower", fields: [followerId], references: [id])
+  followed   User     @relation("Followed", fields: [followedId], references: [id])
+
+  @@id([followerId, followedId])
+  @@index([followedId])
+}
+
+model Post {
+  id             String       @id @default(cuid())
+  authorId       String
+  author         User         @relation(fields: [authorId], references: [id])
+  // Una respuesta es un post que apunta al que responde. Solo se fija al crearlo y siempre a un post anterior,
+  // así que no puede haber ciclos.
+  replyToId      String?
+  replyTo        Post?        @relation("Replies", fields: [replyToId], references: [id])
+  replies        Post[]       @relation("Replies")
+  styleVersionId String
+  styleVersion   StyleVersion @relation(fields: [styleVersionId], references: [id])
+  text           Json // lista de fragmentos { t, s }, limpia con cleanRuns()
+  gallery        Json? // { at, items } limpia con cleanGallery(), o null
+  galleryFiles   GalleryItem[]
+  publishedAt    DateTime     @default(now())
+  deletedAt      DateTime? // borrado: se conservan todos los datos, solo se marca
+
+  likes       Like[]
+  feedEntries FeedEntry[]
+
+  @@index([authorId, publishedAt])
+  @@index([replyToId, publishedAt])
+  @@index([styleVersionId])
+}
+
+// Une cada elemento de la galería (id "m1", "m2"… dentro del post) con su archivo.
+model GalleryItem {
+  postId   String
+  mediaId  String
+  position Int
+  fileId   String
+  post     Post   @relation(fields: [postId], references: [id])
+  file     File   @relation(fields: [fileId], references: [id])
+
+  @@id([postId, mediaId])
+}
+
+// Único por usuario + post.
+model Like {
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+  post      Post     @relation(fields: [postId], references: [id])
+
+  @@id([userId, postId])
+  @@index([postId, createdAt])
+}
+
+// Una por usuario: la lista ordenada de posts que se le van a mostrar (sin respuestas).
+// TODO(producto): el algoritmo que la arma está pendiente en CLAUDE.md; hoy solo la llena el seed de desarrollo.
+model Feed {
+  userId    String      @id
+  user      User        @relation(fields: [userId], references: [id])
+  updatedAt DateTime    @updatedAt
+  entries   FeedEntry[]
+}
+
+model FeedEntry {
+  feedId   String
+  postId   String
+  position Int
+  feed     Feed   @relation(fields: [feedId], references: [userId])
+  post     Post   @relation(fields: [postId], references: [id])
+
+  @@id([feedId, postId])
+  @@index([feedId, position])
+}
+
+// ---------- Estilos ----------
+
+// Un estilo es un conjunto de versiones. Nadie lo elimina: solo se deja de tener (se borra su SavedStyle).
+model Style {
+  id               String         @id @default(cuid())
+  name             String
+  originalAuthorId String
+  originalAuthor   User           @relation("OriginalAuthor", fields: [originalAuthorId], references: [id])
+  createdAt        DateTime       @default(now())
+  versions         StyleVersion[]
+  savedBy          SavedStyle[]
+}
+
+// Una versión no se modifica nunca (un trigger de la migración lo impide); solo puede pasar de privada a pública.
+model StyleVersion {
+  id          String         @id @default(cuid())
+  styleId     String
+  style       Style          @relation(fields: [styleId], references: [id])
+  number      Int // desde 1 dentro del estilo
+  name        String? // nombre propio, opcional
+  authorId    String
+  author      User           @relation("VersionAuthor", fields: [authorId], references: [id])
+  basedOnId   String?
+  basedOn     StyleVersion?  @relation("BasedOn", fields: [basedOnId], references: [id])
+  derived     StyleVersion[] @relation("BasedOn")
+  data        Json // DatosDeEstilo, limpio con clean()
+  images      StyleImage[]
+  createdAt   DateTime       @default(now())
+  isPublic    Boolean        @default(false)
+  publishedAt DateTime?
+  posts       Post[]
+
+  @@unique([styleId, number])
+  @@index([authorId])
+}
+
+// Une cada imagen de decoración del estilo (id "a1", "a2"… que usan los elementos) con su archivo.
+model StyleImage {
+  versionId String
+  assetId   String
+  fileId    String
+  version   StyleVersion @relation(fields: [versionId], references: [id])
+  file      File         @relation(fields: [fileId], references: [id])
+
+  @@id([versionId, assetId])
+}
+
+// Une usuarios y estilos: tener un estilo.
+model SavedStyle {
+  userId  String
+  styleId String
+  savedAt DateTime @default(now())
+  user    User     @relation(fields: [userId], references: [id])
+  style   Style    @relation(fields: [styleId], references: [id])
+
+  @@id([userId, styleId])
+  @@index([styleId])
+}
+
+// Catálogo global de fuentes. Las 13 familias iniciales usan como id el del modelo ("inter", "space"…).
+// Las que agregan los usuarios tienen su archivo. No se registra quién agregó cada una.
+model Font {
+  id      String  @id @default(cuid())
+  name    String
+  family  String
+  fileId  String?
+  file    File?   @relation(fields: [fileId], references: [id])
+  savedBy User[]  @relation("SavedFonts")
+}
+
+// ---------- Archivos ----------
+
+enum FileKind {
+  image
+  video
+  font
+}
+
+enum FileStatus {
+  pending // se pidió la URL de subida, todavía no se confirmó
+  ready
+}
+
+// Un archivo subido al almacenamiento S3 (el cliente sube directo con una URL firmada).
+model File {
+  id        String     @id @default(cuid())
+  kind      FileKind
+  mime      String
+  size      Int
+  key       String     @unique // clave del objeto en el bucket
+  status    FileStatus @default(pending)
+  width     Int?
+  height    Int?
+  duration  Float? // segundos, solo videos
+  createdAt DateTime   @default(now())
+
+  avatarOf     User[]        @relation("Avatar")
+  galleryItems GalleryItem[]
+  styleImages  StyleImage[]
+  fonts        Font[]
+}

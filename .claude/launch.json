@@ -1,6 +1,6 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "soulnet", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5173", "--strictPort"], "port": 5173 }
+    { "name": "soulnet", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "-w", "@soulnet/web", "--", "--port", "5173", "--strictPort"], "port": 5173 }
   ]
 }

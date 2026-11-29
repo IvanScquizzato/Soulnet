@@ -10,7 +10,7 @@ Una red social donde cada usuario puede personalizar casi por completo el aspect
 ## Principios no negociables
 1. **El estilo es datos, no CSS libre.** Cada post guarda un objeto JSON con claves fijas. Nunca se acepta CSS, HTML ni JS escrito por el usuario.
 2. **Todo estilo pasa por `clean(style)`** antes de guardarse y antes de renderizarse: valida enums, acota números a su rango, exige colores en hex (`#rrggbb`), descarta claves desconocidas y completa faltantes con valores por defecto.
-3. **El texto va separado del estilo.** Un post = `{ text, style }`. Así un estilo se puede reutilizar, compartir o "robar". El texto es una lista de fragmentos `{ t, s }`: `t` es texto plano y `s` es `"base"` o el id de un estilo de texto. El texto nunca guarda formato ni HTML, solo qué estilo usa cada fragmento.
+3. **El texto va separado del estilo.** Un post = `{ text, style }` (más sus archivos aparte: las imágenes de decoración y la galería). Así un estilo se puede reutilizar, compartir o "robar". El texto es una lista de fragmentos `{ t, s }`: `t` es texto plano y `s` es `"base"` o el id de un estilo de texto. El texto nunca guarda formato ni HTML, solo qué estilo usa cada fragmento.
 4. **El mismo estilo se ve igual en cualquier plataforma.** El renderer es una función pura `style -> presentación`.
 5. **Legibilidad:** chequeo de contraste en vivo que avisa (no bloquea) cuando un post se vuelve difícil de leer.
 6. **Posiciones proporcionales.** Toda posición de un elemento dentro del post se guarda como fracción del ancho y del alto actuales del post, nunca en píxeles absolutos. El post se ve en dispositivos con resoluciones distintas, y la composición tiene que conservarse.
@@ -32,14 +32,14 @@ Una red social donde cada usuario puede personalizar casi por completo el aspect
 
 ## Experiencia del editor (tres capas)
 1. **Presets y paletas:** un toque cambia todo.
-2. **Controles básicos por pestaña:** Texto, Elementos, Marco, Animaciones.
+2. **Controles básicos por pestaña:** Texto, Galería, Elementos, Marco, Animaciones.
 3. **Ajuste fino:** interlineado, espaciado, escala de textura, inclinación.
 
 ### Disposición en el celular
 - **Barra superior:** deshacer, rehacer y "ver el estilo como datos".
 - **Vista previa:** ocupa casi toda la pantalla. Es el feed real, con tu post entre otros, y se centra en tu post al abrir.
 - **Panel inferior** (de abajo hacia arriba):
-  1. Barra de pestañas: Estilos, Texto, Elementos, Marco y Animaciones. (La antigua pestaña Azar ya no existe: "Sorpréndeme" es una subherramienta de Estilos.)
+  1. Barra de pestañas: Estilos, Texto, Galería, Elementos, Marco y Animaciones. (La antigua pestaña Azar ya no existe: "Sorpréndeme" es una subherramienta de Estilos.)
   2. Un solo control a la vez: deslizador, fila de opciones o fila de colores.
   3. Fila de subherramientas (por ejemplo, en Texto: Tipografía, Tamaño, Color, Estilo, Efecto, Ajuste fino).
 - Las listas de opciones (estilos, tipografías, texturas, formas, efectos, colores) son filas que se deslizan de costado, no grillas.
@@ -96,7 +96,7 @@ Un grupo sirve para organizar varios elementos: los junta, hace que se muevan ju
 - **Fondo:** dos grupos son compatibles para la transformación entre posts (se interpolan su caja y lo de adentro).
 
 Detalles comunes:
-- **Orden de pintado:** primero todo lo de Fondo, después lo de Alrededor que va detrás, el Post (sus elementos, la capa del borde y el texto) y arriba lo de Alrededor que va delante. Dentro de cada ubicación, los de más adelante tapan a los de atrás. Cada elemento se pinta y enseguida, encima y recortado por él, lo que tiene dentro. La lista siempre se guarda ordenada así: por ubicación (Fondo, Alrededor, Post) y cada elemento seguido de lo que tiene dentro.
+- **Orden de pintado:** primero todo lo de Fondo, después lo de Alrededor que va detrás, el Post (sus elementos, la capa del borde y el contenido: texto y galería) y arriba lo de Alrededor que va delante. Dentro de cada ubicación, los de más adelante tapan a los de atrás. Cada elemento se pinta y enseguida, encima y recortado por él, lo que tiene dentro. La lista siempre se guarda ordenada así: por ubicación (Fondo, Alrededor, Post) y cada elemento seguido de lo que tiene dentro.
 - **Proporcional** (principio 6): un círculo con el mismo ancho y alto se ve como óvalo si su referencia (post, pantalla o figura) no es cuadrada.
 - **Transición:** el elemento es sólido dentro de su forma y se desvanece hacia afuera a lo largo de esa distancia. En un óvalo, la transición crece en proporción a cada radio (la distancia corresponde al radio promedio). En las demás formas, el borde se desvanece a lo largo de esa distancia por cada eje (en fracciones del ancho y del alto de la referencia). Con dos círculos en esquinas opuestas, uno más grande que el otro y con transición, se arma un degradado diagonal.
 - **Texturas:** patrón (puntos, cuadrícula, rayas, cuadros, renglones, escaneo, grano), color, intensidad y escala; el patrón llena la forma. Una textura nueva arranca como un rectángulo que cubre todo su espacio (o todo su contenedor, si va dentro de otro elemento).
@@ -195,6 +195,33 @@ Cada elemento puede tener **animaciones**. Por ahora se arman con opciones prede
 - **Render del Fondo** (distinto del de Post y Alrededor, para que las formas se puedan transformar): toda forma se describe con **64 puntos** repartidos a igual distancia a lo largo de su borde, en sentido horario y empezando arriba al centro; transformar una forma en otra es interpolar punto a punto. Cada elemento es ese polígono en una caja de `(w + soft) × (h + soft)` centrada en `(x, y)`. Los textos no tienen forma y no se desenfocan; las imágenes y las texturas tampoco se desenfocan. En las figuras, la transición es un desenfoque de `soft × (ancho + alto de su referencia) / 8` px (la referencia es la pantalla, o la caja del elemento que la contiene; aproximación, no idéntica a la del post). Lo que está dentro de un elemento del Fondo se recorta con el polígono del contenedor en su caja de `w × h` (en un campo de texto, con sus letras).
 - Los rótulos sobre la feed ("Tu post…", la nota de ejemplo) van sobre una pastilla oscura para leerse sobre cualquier fondo.
 
+### Galería: fotos y videos del post
+Además de las imágenes de decoración (elementos), un post puede tener **fotos y videos adjuntos**: son contenido, como el texto, no decoración.
+- **Una galería por post**, con **hasta 16** fotos y videos en total, en el orden que elija el usuario. Se ve como un solo bloque que se navega **deslizando de costado**.
+- **Va en el flujo del texto**, como un párrafo más: el usuario elige si va **arriba del texto, abajo del texto o entre dos párrafos** (un párrafo es cada línea separada por un salto de línea). El post se alarga para que entre: su alto es el del encabezado, el texto, la galería y el pie. No se arrastra ni tiene posición libre (por eso no es un elemento ni está en `layers`).
+- **Capa:** se pinta junto con el texto (encima de los elementos del post y de la capa del borde en "Debajo" o "Encima"; debajo de lo de Alrededor que va delante y de la capa del borde en "Encima de todo"). Los elementos del post se siguen posicionando en fracciones de la caja del post, que ahora incluye a la galería.
+- **Navegar:** un arrastre que empieza sobre la galería se decide en los primeros 8 px: si es más horizontal que vertical, desliza la galería (sigue al dedo y se acomoda en el elemento más cercano; un gesto rápido pasa al siguiente; en el primero y el último hay resistencia); si no, desliza la feed. Con teclado, las flechas izquierda y derecha cuando la galería tiene el foco. Nada depende de hover (principio 7). Al recargar o volver a ver el post, la galería arranca en el primero.
+- **Indicador** (si hay más de uno): **Puntos** (abajo, sobre una pastilla oscura translúcida; el actual blanco y los demás blancos al 50%; se ven hasta 7 y, si hay más, los de los extremos se achican y la fila se corre), **Número** (una pastilla "3/16" arriba a la derecha) o **Nada**.
+- **Videos:** se reproducen solos, **sin sonido y en bucle**, mientras su post está centrado (`|p| < 0.15`) y el video es el que se ve en la galería; se pausan al salir. Un botón con un parlante en la esquina inferior derecha (44 px) activa o desactiva el sonido; al activarlo en un video, se silencia cualquier otro. Con "reducir movimiento" activado no se reproducen solos: muestran su primer cuadro con un botón de reproducir en el centro, y un toque los reproduce. Hasta que carga, se ve el primer cuadro.
+- **Proporción:** todos los elementos de la galería comparten la caja. Se elige **Original** (la del primero, acotada entre 9:16 y 2:1), 1:1, 4:5, 3:4, 2:3, 9:16, 3:2 o 16:9. **Ajuste:** Cubrir (llena la caja y recorta) o Contener (entra entero; lo que sobra es transparente y deja ver el post).
+- **Ancho:** **Con margen** (el ancho del texto, respetando `pad`) o **Al ras** (todo el ancho de la tarjeta dentro del borde, sin `pad` a los lados).
+- **Forma:** las ocho formas de los elementos (recorta toda la galería; el indicador y el botón de sonido van encima, dentro de su caja, y no se recortan) y, en el rectángulo, **Esquinas** (0–40 px).
+- **Subir:** se aceptan imágenes (JPEG, PNG, WebP, GIF, HEIC si el navegador lo lee) y videos (MP4, WebM, MOV si el navegador lo reproduce; si no, aviso "Este navegador no puede reproducir ese video"). Las imágenes se achican a 1600 px de lado como máximo (mismo criterio de formato que las imágenes de decoración); los GIF animados de menos de 8 MB se guardan tal cual. Videos de hasta **60 s** y **100 MB**; si se pasa, no se agrega y se avisa. Si se eligen más de los que entran, se agregan los primeros hasta llegar a 16 y se avisa: "Se agregaron N. El máximo es 16."
+- **Estilos completos** traen valores de galería acordes a su estética (por ejemplo, Brutal: rectángulo sin esquinas y al ras; Chicle: esquinas muy redondeadas). Ni los estilos completos, ni las paletas, ni Sorpréndeme tocan el contenido de la galería ni su lugar en el texto; las paletas y Sorpréndeme tampoco cambian su estilo.
+- **Contraste:** la galería no cuenta (no va debajo del texto).
+
+**Editor (pestaña Galería, entre Texto y Elementos):**
+- **Sin galería:** el panel muestra un botón grande **"Agregar fotos o videos"** (abre el selector del dispositivo, con selección múltiple) y la línea "Hasta 16. Se ven en un bloque del post que se desliza de costado." La galería nueva va abajo del texto y la vista se centra en tu post.
+- **Con galería**, subherramientas:
+  - **Contenido:** una fila deslizable con las miniaturas en orden (los videos con su duración en una esquina) y al final "+" (agregar más; desactivado con 16). Tocar una miniatura la elige y la galería del post se desliza hasta ella. Debajo, para la elegida: "Antes" y "Después" (la mueven un lugar) y "Quitar". Quitar el último elemento quita la galería (se puede deshacer).
+  - **Lugar:** "Arriba del texto / Abajo del texto / Entre párrafos". En "Entre párrafos", "Subir" y "Bajar" la mueven un párrafo, con una línea "Después del párrafo 2 de 4" (la opción no aparece si el texto tiene un solo párrafo). Debajo, el **Ancho**: "Con margen / Al ras".
+  - **Proporción:** la fila de proporciones y "Cubrir / Contener".
+  - **Forma:** la fila de las ocho formas y, en el rectángulo, el deslizador de Esquinas.
+  - **Indicador:** "Puntos / Número / Nada".
+- **En la pestaña Texto**, la galería se ve en su lugar mientras se escribe, pero no se edita ahí (tocarla no abre el teclado). La barra de estilos sobre el teclado suma, al final, un botón **"Galería acá"**: pone la galería después del párrafo donde está el cursor (o, si no hay galería, abre el selector y la crea ahí).
+- Si al editar el texto desaparecen párrafos, la galería queda después del último que exista (su lugar se acota).
+- En las pestañas Elementos y Animaciones, la galería se puede deslizar pero no se elige tocándola: un toque sobre ella elige el elemento del post que está debajo (aunque la galería lo tape), con la regla de siempre.
+
 ### Estilos de texto
 El usuario puede guardar varias configuraciones de letra con nombre (por ejemplo "Título" o "Susurro") y aplicarlas a partes del texto.
 - **Base** es el estilo del texto común: lo que ya define la pestaña Texto. Además de Base se pueden crear **todos los estilos de texto extra que se quiera** (sin límite).
@@ -227,6 +254,12 @@ Además: un único **color de acento** (tiñe nombre, avatar, sombra dura, brill
 | | `accent` | hex |
 | | `textFx` | none / soft / hard / glow / outline / 3d |
 | Elementos | `layers` | lista de elementos (figuras, texturas, textos e imágenes) con su ubicación (ver abajo) |
+| Galería | `galShape` | rect / circle / tri / diamond / pent / hex / star / heart (por defecto rect) |
+| | `galRadius` | 0–40 (px; solo en rect; por defecto 12) |
+| | `galRatio` | orig / 1:1 / 4:5 / 3:4 / 2:3 / 9:16 / 3:2 / 16:9 (por defecto orig) |
+| | `galFit` | cover / contain (por defecto cover) |
+| | `galWide` | boolean: `true` al ras, `false` con margen (por defecto) |
+| | `galDots` | dots / count / none (por defecto dots) |
 | Marco | `border` | 0–8 (px) |
 | | `borderStyle` | enum (solid, dashed, dotted, double…) |
 | | `borderColor` | hex |
@@ -285,7 +318,19 @@ En los campos de texto, `shape` es siempre `rect` y `soft` es 0. El tamaño de l
 
 **Formas** (todas dentro de la caja 0–1 del elemento, estiradas a su ancho y alto): `tri` = (0.5, 0), (1, 1), (0, 1); `diamond` = (0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5); `hex` = (0.5, 0), (1, 0.25), (1, 0.75), (0.5, 1), (0, 0.75), (0, 0.25); `pent` = pentágono regular con una punta arriba, ajustado a la caja; `star` = estrella de 5 puntas con radio interior 0.45 del exterior, una punta arriba, ajustada a la caja; `heart` = la curva `x = 16 sen³t`, `y = −(13 cos t − 5 cos 2t − 2 cos 3t − cos 4t)` con 44 puntos, ajustada a la caja.
 
-**Imágenes** (aparte del estilo): un post guarda `{ text, style, images }`, donde `images` es un mapa `id → imagen`. En el prototipo cada imagen es un data URL (`data:image/png|jpeg|webp|gif;base64,…`, validado con una expresión estricta, menos de 4 MB); en el producto real serán archivos subidos al servidor y el estilo seguirá guardando solo el id. Solo se guardan las imágenes que algún elemento usa.
+**Imágenes** (aparte del estilo): un post guarda `{ text, style, images, gallery }`, donde `images` es un mapa `id → imagen`. En el prototipo cada imagen es un data URL (`data:image/png|jpeg|webp|gif;base64,…`, validado con una expresión estricta, menos de 4 MB); en el producto real serán archivos subidos al servidor y el estilo seguirá guardando solo el id. Solo se guardan las imágenes que algún elemento usa.
+
+**Galería** (`gallery`, aparte del estilo, porque es contenido; se limpia con `cleanGallery(gallery, text)`): `null` o un objeto `{ at, items }`.
+| Clave | Tipo / rango |
+|---|---|
+| `at` | entero: cuántos párrafos del texto van antes de la galería (0 = arriba del texto). Se acota a la cantidad de párrafos (saltos de línea + 1) |
+| `items` | lista de 1 a 16 (las que sobran se descartan; si queda vacía, `gallery` pasa a `null`) |
+| `items[].id` | `m` + número de hasta 6 cifras (`m1`…), único; los repetidos o mal formados se descartan |
+| `items[].type` | image / video |
+| `items[].ar` | 0.2–5: proporción ancho / alto del archivo (se usa para "Original" y para reservar la caja antes de que cargue) |
+| `items[].dur` | solo videos: 0–60 (s) |
+
+Los archivos van aparte, por id. En el prototipo se guardan en **IndexedDB** (16 fotos y videos no entran en `localStorage`); en el producto real serán archivos subidos al servidor y el post seguirá guardando solo los ids. Si falta un archivo, ese lugar de la galería se ve como un recuadro gris con un ícono de imagen rota.
 
 Render de referencia de Post y Alrededor, todo en % de la referencia (post, o caja del elemento contenedor) y centrado en `(x, y)`:
 - **Rectángulo:** caja de `(w + 2·soft) × (h + 2·soft)`; con transición, una máscara que se desvanece en `soft` por cada lado.
@@ -299,18 +344,177 @@ Migración en `clean()`: los estilos viejos con `bg` (→ Post), `feedBg` (→ F
 
 Toda clave nueva debe agregarse acá, en `clean()` y en sus valores por defecto al mismo tiempo. El objeto de estilo lleva un campo `version` para poder migrar estilos viejos. Toda clave nueva de posición sigue el principio 6 (fracciones del post, de la pantalla o del elemento contenedor).
 
-Referencia visual (prototipo): https://claude.ai/artifact/423i3y1neHxbvKByKATeUT
+Referencia visual (prototipo): https://claude.ai/artifact/2H9nkvHuCUwXJSqq64x4wB (versión con galería; la anterior, sin galería: https://claude.ai/artifact/423i3y1neHxbvKByKATeUT)
 
 Los posts de ejemplo del prototipo (Lucía, Martina, Rami, Sofía, Ámbar y Tomás) son de muestra y sirven de referencia de qué se puede armar: cada uno usa formas, elementos dentro de otros, letras rellenas, grupos con herencia y animaciones de los tres tipos. Implementación: las letras de un campo de texto se miden con el post ya puesto en pantalla, y se vuelven a medir cuando cargan las tipografías.
 
+## Modelo de dominio
+Las entidades de la red social y cómo se relacionan. `DatosDeEstilo` es el objeto del "Modelo de estilo (v0)" (con `textStyles` y `layers`); `Fragmento`, `Galeria` e `ItemDeGaleria` son `text` y `gallery` del post.
+
+```mermaid
+classDiagram
+  class Usuario {
+    +id
+    +nombreDeUsuario
+    +nombreVisible
+    +avatar
+    +bio
+    +creadoEn
+  }
+  class Seguimiento {
+    +fecha
+  }
+  class Post {
+    +id
+    +publicadoEn
+    +borradoEn
+  }
+  class MeGusta {
+    +fecha
+  }
+  class Feed {
+    +actualizadoEn
+  }
+  class EstiloGuardado {
+    +guardadoEn
+  }
+  class Estilo {
+    +id
+    +nombre
+    +creadoEn
+  }
+  class VersionDeEstilo {
+    +numero
+    +nombre
+    +creadaEn
+    +publica
+    +publicadaEn
+  }
+  class DatosDeEstilo {
+    +version
+    +textoBase
+    +acento
+    +marco
+    +estiloDeGaleria
+  }
+  class EstiloDeTexto {
+    +id
+    +nombre
+    +escala
+    +color
+    +efecto
+  }
+  class Tipografia {
+    +id
+    +nombre
+    +familia
+  }
+  class Elemento {
+    +id
+    +tipo
+    +ubicacion
+    +x, y, w, h
+    +forma
+    +transicion
+  }
+  class Animacion {
+    +efecto
+    +enFuncionDe
+    +intensidad
+    +duracion
+    +ciclos
+  }
+  class Fragmento {
+    +t
+  }
+  class Galeria {
+    +lugar
+  }
+  class ItemDeGaleria {
+    +orden
+  }
+  class Archivo {
+    +id
+    +tipo
+    +url
+    +ancho, alto
+    +duracion
+  }
+
+  %% Social
+  Usuario "1" *-- "0..*" Post : publica
+  Usuario "1" *-- "1" Feed : ve
+  Seguimiento "0..*" --> "1" Usuario : seguidor
+  Seguimiento "0..*" --> "1" Usuario : seguido
+  Post "0..*" --> "0..1" Post : respondeA
+  Post "1" *-- "0..*" MeGusta : recibe
+  MeGusta "0..*" --> "1" Usuario : dadoPor
+  Feed "0..*" o-- "0..*" Post : muestra
+
+  %% Estilos
+  Usuario "0..*" --> "0..*" Tipografia : fuentesGuardadas
+  EstiloGuardado "0..*" --> "1" Usuario : usuario
+  EstiloGuardado "0..*" --> "1" Estilo : estilo
+  Estilo "0..*" --> "1" Usuario : autorOriginal
+  Estilo "1" *-- "1..*" VersionDeEstilo : versiones
+  VersionDeEstilo "0..*" --> "1" Usuario : autor
+  VersionDeEstilo "0..*" --> "0..1" VersionDeEstilo : basadaEn
+  VersionDeEstilo "1" *-- "1" DatosDeEstilo : datos
+  Post "0..*" --> "1" VersionDeEstilo : usa
+  DatosDeEstilo "0..*" --> "1" Tipografia : base
+  DatosDeEstilo "1" *-- "0..*" EstiloDeTexto : extras
+  EstiloDeTexto "0..*" --> "0..1" Tipografia : vacia es Base
+  DatosDeEstilo "1" *-- "1..*" Elemento : elementos
+  Elemento "0..1" o-- "0..*" Elemento : dentro de
+  Elemento "1" *-- "0..4" Animacion
+  Elemento "0..*" --> "0..1" Archivo : imagen deco
+
+  %% Contenido
+  Post "1" *-- "1..*" Fragmento : texto
+  Fragmento "0..*" --> "0..1" EstiloDeTexto : vacio es Base
+  Post "1" *-- "0..1" Galeria
+  Galeria "1" *-- "1..16" ItemDeGaleria
+  ItemDeGaleria "0..*" --> "1" Archivo
+```
+
+- **Estilos con versiones:** un `Estilo` es un conjunto de versiones (`VersionDeEstilo`, numeradas desde 1 dentro del estilo), cada una con sus `DatosDeEstilo`. **Una versión no se puede modificar nunca.** Una versión puede tener un **nombre propio** (opcional).
+- **Modificar un estilo es crear una versión:** cualquier usuario que tenga un estilo puede modificarlo, y al guardar se crea una versión nueva **del mismo estilo**, con el número siguiente, con ese usuario como **autor** (`VersionDeEstilo.autor`) y con `basadaEn` apuntando a la versión de la que partió. Los posts que usaron otras versiones no cambian.
+- **Autor original:** `Estilo.autorOriginal` es quien creó el estilo, el autor de su versión 1. Cada versión registra además su propio autor.
+- **Versiones privadas y públicas:** una versión nueva es **privada** (solo su autor la ve y la usa) hasta que su autor la hace **pública**, de una de dos formas: publicando un post con esa versión (al publicarlo, la versión pasa a pública) o marcándola como pública desde un menú. **Una versión pública nunca vuelve a ser privada**, aunque se borren los posts que la usan.
+- **Ver versiones:** cualquier usuario puede ver las versiones públicas de un estilo y, además, las privadas de las que es autor.
+- **Posts y versiones:** al publicar, el usuario elige qué versión de qué estilo usa, entre las que puede ver. Cada post usa una versión concreta (`Post.usa`), y cada versión sabe qué posts la usan.
+- **Tener un estilo:** `EstiloGuardado` une usuarios y estilos, con la fecha. Un estilo puede estar guardado por muchos usuarios y un usuario puede tener muchos estilos. Copiar el estilo del post de otro usuario es guardar ese mismo estilo: no se crea uno nuevo, así que el autor original queda registrado. Quien crea un estilo lo tiene guardado desde el principio.
+- **Nadie elimina un estilo:** un usuario solo puede dejar de tenerlo (se borra su `EstiloGuardado`). El estilo y sus versiones siguen existiendo, porque hay posts que las usan; esto vale también para el autor.
+- **Métricas:** cuántos usuarios tienen guardado un estilo (la cantidad de sus `EstiloGuardado`) y qué posts usa cada versión (`VersionDeEstilo` → posts).
+- **Tipografías:** catálogo global de fuentes (hoy, las 13 familias); no pertenecen a ningún estilo, así que cualquier estilo puede usar cualquiera. Un estilo usa varias: la del texto Base y las de sus estilos de texto extra (vacía = "Como Base"). Además, cada usuario tiene sus **fuentes guardadas** (`Usuario.fuentesGuardadas`), aparte de las que usan sus estilos, y puede usar cualquiera en cualquier estilo. Un usuario puede agregar fuentes nuevas, además de las del catálogo inicial. Las fuentes no tienen versiones, autor ni historial (no se registra quién agregó cada una): guardarlas o dejar de tenerlas solo cambia esa lista.
+- **Respuestas:** no hay comentarios aparte. Una respuesta es un `Post` con `respondeA` apuntando al post que responde, y tiene todo lo que tiene cualquier post (estilo, texto, elementos, galería, me gusta y sus propias respuestas). Se puede responder a una respuesta, sin límite de profundidad. Un post que no responde a nada tiene `respondeA` vacío. `respondeA` no puede formar ciclos (un post solo puede responder a uno publicado antes). Las respuestas **no aparecen en la feed**: se ven solo debajo del post que responden, al tocar un botón en ese post.
+- **Borrar posts:** un post se puede borrar. Sus datos se conservan todos (texto, versión de estilo, galería, me gusta): solo queda **marcado como borrado** (`Post.borradoEn`) y, en lugar de su contenido, se muestra un mensaje que dice que fue borrado. Sus respuestas no se eliminan y siguen apuntando a él.
+- **Adjuntos y decoración:** las fotos y videos adjuntos son contenido del post (`Galeria`, hasta 16, imágenes y videos mezclados); las imágenes de decoración son elementos del estilo. Las dos apuntan a un `Archivo` (imagen o video subido), que se comparte por id.
+- **Me gusta:** clase propia con fecha; único por usuario + post. Así el post sabe quiénes le dieron me gusta y cuándo.
+- **Seguimiento:** clase propia con fecha; único por seguidor + seguido, y nadie se sigue a sí mismo.
+- **Feed:** una por usuario, la lista ordenada de posts que se le van a mostrar (sin respuestas). Los posts siguen siendo de sus autores (agregación, no composición).
+- **Pendiente de decidir (no implementar hasta que esté definido acá):**
+  - El algoritmo que arma la feed.
+
+## Tecnología
+- **Arquitectura:** un monolito con cliente pesado. El cliente (React + Vite, el editor y la feed) hace el render y la edición; el servidor guarda, valida y sirve los datos.
+- **Backend:** NestJS con TypeScript.
+- **Base de datos:** PostgreSQL, con **Prisma** como ORM.
+- **Validación compartida:** el servidor usa el mismo código del modelo que el cliente (`src/model/`: `clean()`, `cleanRuns()`, `cleanGallery()`) y valida todo estilo, texto y galería antes de guardarlo (principio 2). Nunca confía en lo que manda el cliente. Ese código no puede depender del navegador.
+- **Organización del repo:** monorepo con workspaces. `apps/web` es el cliente (React + Vite), `apps/api` el servidor (NestJS + Prisma) y `packages/model` el modelo compartido (`@soulnet/model`: `clean()`, formas, listas cerradas…), que importan los dos. `packages/model` no depende del navegador ni de React. Sigue siendo un monolito: el backend es una sola aplicación desplegada.
+- **Archivos subidos** (imágenes, videos y fuentes): almacenamiento de objetos compatible con S3. En desarrollo, **MinIO** (corre local con Docker). El código usa solo la API de S3, así que pasar a producción es cambiar la configuración. El cliente sube directo al almacenamiento con una URL firmada que le da el servidor (los archivos no pasan por NestJS); la base guarda solo el id y los metadatos de cada `Archivo`.
+- **Pendiente de decidir:** el proveedor de almacenamiento en producción (S3, Cloudflare R2 u otro compatible con S3).
+
 ## Estado
 - **Hecho (prototipo):** posts de texto con todo el modelo v0, presets, paletas, contraste, deshacer/rehacer, Sorpréndeme (en Estilos). Grupos con herencia de propiedades. Animaciones por elemento con efectos predefinidos, en función del tiempo, del scroll o de los dos, además de las fijas de Fondo y Alrededor. Editor rediseñado mobile first. Estilos de texto con nombre aplicables a partes del texto. Elementos (figuras, texturas, textos e imágenes) con posición y tamaño proporcionales, ocho formas y ubicación por elemento: Fondo (de la pantalla, se transforma al deslizar), Alrededor (sigue al post, por fuera) y Dentro (del post o de otro elemento, que lo recorta con su forma o con sus letras, hasta 3 niveles).
+- **Hecho en el prototipo, falta en el repo:** galería de fotos y videos del post (sección "Galería" y `gallery` en el modelo). El prototipo trae además un post de ejemplo con galería (Sofía, entre sus dos párrafos).
+- **Definido, sin implementar:** modelo de dominio (usuarios, estilos con versiones y autor original, posts y respuestas, me gusta, seguimientos y feed). Ver "Modelo de dominio".
 - **Siguiente objetivo:** interacción, es decir botones que disparan eventos visuales. Va a seguir el mismo principio: acciones declarativas de una lista cerrada, sin código de usuario. La posición de los botones dentro del post sigue el principio 6. Esperar la especificación en este archivo antes de implementarla.
-- **Más adelante:** editor de animaciones libre (elegir cualquier propiedad y armar su curva), subir imágenes al servidor (hoy se guardan en el navegador), stickers/decoraciones, animaciones ambientales, contraste que considere texturas y degradados completos, girar formas.
+- **Más adelante:** ver la galería en pantalla completa al tocarla, texto alternativo (descripción) por foto o video, recortar videos al subirlos, editor de animaciones libre (elegir cualquier propiedad y armar su curva), subir imágenes al servidor (hoy se guardan en el navegador), stickers/decoraciones, animaciones ambientales, contraste que considere texturas y degradados completos, girar formas.
 
 ## Cómo trabajar en este repo
 - Antes de implementar algo de personalización, releé "Principios" y "Modelo de estilo".
-- Escribí tests para `clean()` y `cleanRuns()`: `layers` vacía o inválida, `space` inválido, posiciones fuera de rango según la ubicación, que la lista quede ordenada por ubicación y con cada figura seguida de lo que tiene dentro, migración de `bg`/`feedBg`/`bg1`/`bg2`, de la textura global y de `kind: "color"`, formas inválidas, ids faltantes, repetidos o mal formados, `in` que apunta a algo que no existe, `in` que apunta a sí mismo, ciclos de `in`, más de 3 niveles, que lo de adentro herede `space` y pierda `front`, posiciones de lo de adentro fuera de 0–1, `inh` con propiedades que no valen para el tipo o sin grupo arriba, que lo heredado copie el valor del grupo más cercano (también a través de otros contenedores y de grupos anidados), posiciones dentro de un grupo de −1 a 2, `anims` que no es lista, con más de 4, con `fx` o `by` inválidos o con números fuera de rango, texturas con patrón inválido, textos con caracteres de control o de más de 200 caracteres, `ts` y `src` inválidos, imágenes con data URL inválido o demasiado grande, entradas inválidas, fuera de rango, claves extra, colores mal formados, posiciones fuera de 0–1, muchos estilos de texto, ids repetidos, nombres con caracteres de control y texto de más de 600 caracteres.
+- Escribí tests para `clean()` y `cleanRuns()`: `layers` vacía o inválida, `space` inválido, posiciones fuera de rango según la ubicación, que la lista quede ordenada por ubicación y con cada figura seguida de lo que tiene dentro, migración de `bg`/`feedBg`/`bg1`/`bg2`, de la textura global y de `kind: "color"`, formas inválidas, ids faltantes, repetidos o mal formados, `in` que apunta a algo que no existe, `in` que apunta a sí mismo, ciclos de `in`, más de 3 niveles, que lo de adentro herede `space` y pierda `front`, posiciones de lo de adentro fuera de 0–1, `inh` con propiedades que no valen para el tipo o sin grupo arriba, que lo heredado copie el valor del grupo más cercano (también a través de otros contenedores y de grupos anidados), posiciones dentro de un grupo de −1 a 2, `anims` que no es lista, con más de 4, con `fx` o `by` inválidos o con números fuera de rango, texturas con patrón inválido, textos con caracteres de control o de más de 200 caracteres, `ts` y `src` inválidos, imágenes con data URL inválido o demasiado grande, entradas inválidas, fuera de rango, claves extra, colores mal formados, posiciones fuera de 0–1, muchos estilos de texto, ids repetidos, nombres con caracteres de control y texto de más de 600 caracteres. Para `cleanGallery()`: `gallery` que no es objeto, `items` que no es lista, vacía o con más de 16, ids mal formados o repetidos, `type` inválido, `ar` y `dur` fuera de rango, `dur` en imágenes, `at` negativo, no entero o mayor que la cantidad de párrafos. Para el estilo: `galShape`, `galRatio`, `galFit` y `galDots` inválidos, `galRadius` fuera de rango y `galWide` que no es boolean.
 - La edición de texto con estilos debe probarse en iOS y Android reales: teclados con autocompletado y corrección (composición) son el caso delicado.
 - No inventes funcionalidades de producto que no estén acá; si falta una decisión, dejá un TODO y preguntá.
 - Los cambios de diseño entran por este archivo (los actualiza el modo Claude); los cambios de implementación, por el código.
@@ -349,3 +553,13 @@ Los posts de ejemplo del prototipo (Lucía, Martina, Rami, Sofía, Ámbar y Tom�
 - 2026-11-28 — Estilos completos: se agregan Dreamcore y Frutiger Aero, y Terminal, Diario, Brutal e Y2K pasan a ser las versiones rediseñadas de los posts de ejemplo. Al aplicar un estilo completo se agregan los estilos de texto que usan sus campos de texto (sin tocar los existentes).
 - 2026-11-28 — Enfoque en la feed: los posts que se alejan del centro de la pantalla se desvanecen (hasta 25%), y el centrado se ve entero.
 - 2026-11-28 — Más espacio al final de la feed (un 40% de pantalla extra) para apreciar mejor el último post.
+- 2026-11-29 — Nueva **galería** de fotos y videos adjuntos (contenido, aparte de las imágenes de decoración): hasta 16 por post, en un bloque que se navega deslizando de costado y que va en el flujo del texto (arriba, abajo o entre párrafos, a elección del usuario; el post se alarga para que entre). Videos en bucle y sin sonido mientras el post está centrado, con botón de sonido. Estilo propio en el modelo (`galShape`, `galRadius`, `galRatio`, `galFit`, `galWide`, `galDots`) y contenido aparte (`gallery`). Nueva pestaña Galería y botón "Galería acá" sobre el teclado.
+- 2026-11-29 — La galería se agrega al prototipo (nuevo enlace de referencia visual). Sofía, el post de ejemplo Y2K, muestra una galería de tres imágenes entre sus dos párrafos.
+- 2026-11-29 — Nuevo **modelo de dominio** (sección "Modelo de dominio", con diagrama de clases): cada usuario tiene una biblioteca de estilos y elige uno al publicar; el post guarda una copia del estilo; cada estilo registra su autor original y de qué post se copió. Las tipografías son un catálogo global de fuentes. No hay comentarios aparte: una respuesta es un post que apunta al que responde, con todo lo que tiene un post, y se puede responder a respuestas sin límite. Me gusta y seguimientos son clases propias con fecha; cada usuario tiene una feed con los posts que se le van a mostrar.
+- 2026-11-29 — **Estilos con versiones** (reemplaza la copia del estilo en el post): modificar un estilo crea una versión nueva y cada post usa una versión concreta, así los posts viejos no cambian y se sabe qué posts usa cada versión. Las versiones nuevas del autor son privadas hasta que las publica (con un post o desde un menú); los demás ven solo las públicas. Un estilo puede estar guardado por muchos usuarios (`EstiloGuardado`): copiar el estilo de un post es guardarlo, no crear otro. Nadie elimina un estilo, solo deja de tenerlo. Las respuestas no aparecen en la feed: se ven debajo del post que responden, con un botón. El algoritmo de la feed queda pendiente.
+- 2026-11-29 — Versiones con autor y nombre: cada versión registra su autor y puede tener un nombre propio. Cualquier usuario que tenga un estilo puede modificarlo, y eso crea una versión nueva del mismo estilo (`basadaEn` apunta a la versión de la que partió), privada para su autor hasta que la hace pública. Una versión pública no vuelve a ser privada. Al publicar, el usuario elige qué versión usa. Los posts se pueden borrar: quedan marcados como borrados y sus respuestas siguen apuntando a ellos.
+- 2026-11-29 — Un post borrado conserva todos sus datos (también sus me gusta); solo se muestra un mensaje de que fue borrado. Cada usuario tiene fuentes guardadas, aparte de las que usan sus estilos; las fuentes no tienen versiones.
+- 2026-11-29 — Los usuarios pueden agregar fuentes nuevas además de las del catálogo inicial, sin que se registre quién las agregó.
+- 2026-11-29 — Tecnología: monolito con cliente pesado; backend en NestJS con TypeScript y base de datos PostgreSQL. El servidor reutiliza el código del modelo (`clean()` y compañía) para validar todo antes de guardarlo.
+- 2026-11-29 — ORM: Prisma.
+- 2026-11-29 — Monorepo con workspaces (`apps/web`, `apps/api`, `packages/model`) para compartir el modelo entre cliente y servidor. Archivos subidos en almacenamiento compatible con S3, con MinIO en desarrollo y subida directa con URL firmada; el proveedor de producción queda pendiente.

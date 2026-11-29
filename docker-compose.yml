@@ -1,0 +1,36 @@
+# Servicios de desarrollo: PostgreSQL y MinIO (almacenamiento compatible con S3).
+# Los buckets los crea el servidor al arrancar.
+# npm run db:up  →  docker compose up -d
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: soulnet
+      POSTGRES_PASSWORD: soulnet
+      POSTGRES_DB: soulnet
+    ports:
+      - "5432:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./infra/db-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soulnet"]
+      interval: 2s
+      retries: 30
+
+  s3:
+    # Las imágenes oficiales de MinIO ya no se publican en Docker Hub; esta es la de Chainguard (compilada del código oficial).
+    image: cgr.dev/chainguard/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: soulnet
+      MINIO_ROOT_PASSWORD: soulnet-dev-secret
+    ports:
+      - "9000:9000" # API S3
+      - "9001:9001" # consola web
+    volumes:
+      - s3:/data
+
+volumes:
+  db:
+  s3:
