@@ -1,7 +1,7 @@
 // Los controles del panel: deslizador, fila de opciones, fila de colores, etc. Uno solo a la vez por subherramienta.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FONTS, FX, TEX, SWATCHES, HEX, SPACES, SHAPES, MAX_DEPTH, INHK, AFX, APROP, GAL_MAX, GAL_RATIOS, fontStack } from '@soulnet/model/constants';
-import { parasOf } from '@soulnet/model/clean';
+import { parasOf, clean } from '@soulnet/model/clean';
 import { ratioOn, bgHex, tsColor, contrastLabel, contrastDot } from '@soulnet/model/color';
 import { PRESETS, PALS, palOn, look } from '@soulnet/model/presets';
 import { clipOf } from '@soulnet/model/shapes';
@@ -158,14 +158,16 @@ function Palettes({ ctx }) {
   );
 }
 
+// `ts`: la de un estilo de texto extra; `nm`: la del nombre visible (nameFont). Las dos empiezan con "Como Base".
 function Fonts({ c, ctx }) {
-  const list = c.ts ? [['base', 'Como Base', 'Hereda', null], ...FONTS] : FONTS;
-  const cur = ctx.rd(c, 'font');
+  const list = c.ts || c.nm ? [['base', 'Como Base', 'Hereda', null], ...FONTS] : FONTS;
+  const cur = c.nm ? ctx.s.nameFont : ctx.rd(c, 'font');
+  const pick = (id) => (c.nm ? ctx.setMany({ nameFont: id }) : c.ts ? ctx.wr(c, 'font', id, true) : ctx.setFont(id));
   return (
     <Row>
       {list.map(([id, name, role, stack]) => (
         <button key={id} type="button" className="tile" aria-label={name} aria-pressed={cur === id ? 'true' : 'false'}
-          onClick={() => (c.ts ? ctx.wr(c, 'font', id, true) : ctx.setFont(id))}>
+          onClick={() => pick(id)}>
           <div className="fc"><b style={stack ? { fontFamily: stack } : undefined}>{name}</b><span>{role}</span></div>
         </button>
       ))}
@@ -358,7 +360,6 @@ function LayerOps({ ctx }) {
         <button type="button" disabled={i <= 0} onClick={() => ctx.layerOp('back')}>Más atrás</button>
         <button type="button" disabled={i >= sib.length - 1} onClick={() => ctx.layerOp('front')}>Más adelante</button>
       </div>
-      <button type="button" className="danger" disabled={s.layers.length <= 1} onClick={() => ctx.layerOp('del')}>Eliminar esta capa</button>
       <p className="hint">
         {l.in
           ? `Se mueve solo entre lo que está dentro de ${names.get(l.in)}: los de más adelante tapan a los de atrás. Afuera, va en la capa de su contenedor.`
@@ -499,11 +500,15 @@ function GalPlace({ ctx }) {
         </>
       )}
       {m !== 'mid' && <p className="hint" style={{ marginTop: 6 }}>{m === 'top' ? 'Arriba del texto. El post se alarga para que entre.' : 'Abajo del texto. El post se alarga para que entre.'}</p>}
-      <div className="lbl" style={{ marginTop: 10 }}><span>Ancho</span></div>
-      <div className="seg">
-        <button type="button" aria-pressed={!ctx.s.galWide ? 'true' : 'false'} onClick={() => ctx.setMany({ galWide: false })}>Con margen</button>
-        <button type="button" aria-pressed={ctx.s.galWide ? 'true' : 'false'} onClick={() => ctx.setMany({ galWide: true })}>Al ras</button>
-      </div>
+      {(
+        <>
+          <div className="lbl" style={{ marginTop: 10 }}><span>Ancho</span></div>
+          <div className="seg">
+            <button type="button" aria-pressed={!ctx.s.galWide ? 'true' : 'false'} onClick={() => ctx.setMany({ galWide: false })}>Con margen</button>
+            <button type="button" aria-pressed={ctx.s.galWide ? 'true' : 'false'} onClick={() => ctx.setMany({ galWide: true })}>Al ras</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -541,6 +546,71 @@ function withInh(c, ctx, node) {
   return <div className="grp">{<InhRow c={c} ctx={ctx} />}{node}</div>;
 }
 
+
+// Estilos → Mis estilos: tus estilos y, debajo, las versiones que podés ver del elegido (las privadas, marcadas). Elegir
+// una la carga para modificarla: al guardar se crea una versión nueva de ese estilo (se puede deshacer).
+function MyStyles({ ctx }) {
+  const { lib, base } = ctx;
+  if (!lib.styles) return <div className="grp"><p className="hint">Cargando tus estilos…</p></div>;
+  if (!lib.styles.length) return <div className="grp"><p className="empty">Todavía no tenés estilos guardados.</p></div>;
+  const cur = base ? base.styleId : null;
+  const st = lib.styles.find((x) => x.id === cur);
+  return (
+    <div className="grp">
+      <Row>
+        {lib.styles.map((x) => {
+          const p = clean(x.latest.data);
+          return (
+            <button key={x.id} type="button" className="tile" aria-label={x.name} aria-pressed={x.id === cur ? 'true' : 'false'} onClick={() => ctx.pickVersion(x.id, x.latest.number)}>
+              <div className="pv" style={{
+                fontFamily: fontStack(p.font), color: p.text, borderRadius: Math.min(p.radius, 16) + 'px',
+                border: p.border ? `${Math.min(p.border, 3)}px ${p.borderStyle} ${p.borderColor}` : '1px solid rgba(127,127,127,.25)',
+              }}>
+                <div className="bgw"><LayerList list={roots(p, 'post')} s={p} assets={x.latest.images || null} /></div>
+                <b style={{ textShadow: textShadow(p.textFx, p.accent, 22), textTransform: p.upper ? 'uppercase' : 'none' }}>Aa</b>
+                <span>{x.name}</span>
+              </div>
+            </button>
+          );
+        })}
+      </Row>
+      {st && (
+        <Row className="row vrow">
+          {st.versions.slice().reverse().map((v) => (
+            <button key={v.id} type="button" className="vchip" aria-pressed={v.number === base.number ? 'true' : 'false'} onClick={() => ctx.pickVersion(st.id, v.number)}>
+              v{v.number}{v.name ? ' · ' + v.name : ''}{v.isPublic ? '' : ' · privada'}
+            </button>
+          ))}
+        </Row>
+      )}
+      <p className="hint">
+        {base
+          ? `Modificás ${base.styleName}, v${base.number}: al guardar se crea una versión nueva de este estilo (la v${base.number} no cambia). `
+          : 'Estás armando un estilo nuevo. '}
+        Elegí un estilo y una versión para modificarla; se descartan los cambios que hayas hecho (se puede deshacer).
+      </p>
+    </div>
+  );
+}
+
+// Tamaño: proporcional a su referencia (se estira con ella) o manteniendo su forma (el alto sigue al ancho).
+function Keep({ ctx }) {
+  const l = ctx.layer;
+  const ref = l.in ? 'el elemento que lo contiene' : l.space === 'feed' ? 'la pantalla' : 'el post';
+  return (
+    <div className="grp">
+      <div className="lbl"><span>Si cambia el alto de {ref}</span></div>
+      <div className="seg">
+        <button type="button" aria-pressed={!l.keep ? 'true' : 'false'} onClick={() => ctx.setKeep(false)}>Se estira</button>
+        <button type="button" aria-pressed={l.keep ? 'true' : 'false'} onClick={() => ctx.setKeep(true)}>Mantiene su forma</button>
+      </div>
+      <p className="hint">{l.keep
+        ? `Su ancho sigue al de ${ref} y su alto sale de su propia proporción: no se estira si ${ref} se alarga o se achica.`
+        : `Su ancho y su alto son fracciones de ${ref}: si ${ref} se alarga, se estira con él.`}</p>
+    </div>
+  );
+}
+
 export function Control({ c, ctx }) {
   if (c.when && !c.when(ctx.s, ctx)) return null;
   switch (c.t) {
@@ -568,6 +638,8 @@ export function Control({ c, ctx }) {
     case 'animdel': return <AnimDel ctx={ctx} />;
     case 'animfixed': return <AnimFixed ctx={ctx} />;
     case 'galempty': return <GalEmpty ctx={ctx} />;
+    case 'keep': return ctx.layer ? <Keep ctx={ctx} /> : null;
+    case 'mystyles': return ctx.lib ? <MyStyles ctx={ctx} /> : null;
     case 'galitems': return ctx.gallery ? <GalItems ctx={ctx} /> : null;
     case 'galplace': return ctx.gallery ? <GalPlace ctx={ctx} /> : null;
     case 'galshapes': return <GalShapes ctx={ctx} />;

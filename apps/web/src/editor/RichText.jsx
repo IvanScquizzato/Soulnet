@@ -8,8 +8,9 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } f
 import { createPortal } from 'react-dom';
 import { cleanRuns } from '@soulnet/model/clean';
 import { MAX_LEN } from '@soulnet/model/constants';
-import { runsLen, flat, styleAt, applyRange, insertAt, galPos } from '@soulnet/model/runs';
+import { runsLen, flat, styleAt, applyRange, applyFont, insertAt, galPos, runKey, fromKey, withFont } from '@soulnet/model/runs';
 import { bodyCss, spanCss } from '../render/look.js';
+import { fontFamilyOf } from '../render/fontreg.js';
 
 const ZWSP = /​/g;
 
@@ -44,7 +45,7 @@ function createController(pb, io) {
       }
     };
     walk(root, 'base');
-    return out;
+    return out.map((r) => ({ t: r.t, ...fromKey(r.s) }));
   }
 
   function getSel() {
@@ -128,9 +129,12 @@ function createController(pb, io) {
     const s = io.getStyle();
     const m = new Map(s.textStyles.map((t) => [t.id, t]));
     pb.querySelectorAll('span[data-s]').forEach((sp) => {
-      const t = m.get(sp.dataset.s);
-      if (!t) { sp.style.cssText = ''; return; }
-      Object.assign(sp.style, spanCss(t, s));
+      const k = fromKey(sp.dataset.s);
+      const t = m.get(k.s);
+      sp.style.cssText = '';
+      if (t) Object.assign(sp.style, spanCss(t, s));
+      const fam = fontFamilyOf(k.f);
+      if (fam) sp.style.fontFamily = fam;
     });
   }
 
@@ -152,11 +156,11 @@ function createController(pb, io) {
     };
     for (const r of runs) {
       if (!placed && at >= cum && at < cum + r.t.length) {
-        put(r.t.slice(0, at - cum), r.s);
+        put(r.t.slice(0, at - cum), runKey(r));
         pb.append(g.el);
         placed = true;
-        put(r.t.slice(at - cum), r.s);
-      } else put(r.t, r.s);
+        put(r.t.slice(at - cum), runKey(r));
+      } else put(r.t, runKey(r));
       cum += r.t.length;
     }
     if (!placed) pb.append(g.el);
@@ -303,6 +307,23 @@ function createController(pb, io) {
       return s ? s.a : runsLen(runs);
     },
     paint,
+    // tocar una fuente: cambia la tipografía (de la selección o de lo próximo que se escriba) sin cambiar el estilo de texto
+    applyFont(f) {
+      const s = getSel() || lastSel;
+      if (s && s.b > s.a) {
+        runs = applyFont(runs, s.a, s.b, f);
+        pending = null;
+        redraw(s.a, s.b);
+        lastSel = s;
+        afterText();
+      } else {
+        const cur = pending || styleAt(runs, s ? s.a : 0);
+        const next = withFont(cur, f);
+        pending = next === styleAt(runs, s ? s.a : 0) ? null : next;
+        refresh();
+        if (document.activeElement !== pb) pb.focus();
+      }
+    },
     // tocar un estilo en la barra sobre el teclado
     applyStyle(id) {
       const s = getSel() || lastSel;
@@ -382,6 +403,8 @@ const RichText = forwardRef(function RichText({ runs, s, editable, onRuns, onFoc
 
   useImperativeHandle(ref, () => ({
     applyStyle: (id) => ctl.current.applyStyle(id),
+    applyFont: (f) => ctl.current.applyFont(f),
+    focus: () => pbRef.current.focus(),
     blur: () => pbRef.current.blur(),
     caret: () => ctl.current.caret(),
     el: () => pbRef.current,

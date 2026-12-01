@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { clean, cleanRuns, cleanAssets, cleanLayer, DEF } from './clean.js';
 import { STYLE_VERSION, MAX_LEN } from './constants.js';
 import { PRESETS, PALS, withPalette, palOn, surprise } from './presets.js';
-import { insertAt, applyRange, dropStyle, styleAt } from './runs.js';
+import { insertAt, applyRange, applyFont, dropStyle, styleAt } from './runs.js';
 
 const KEYS = Object.keys(DEF).sort();
 const png = 'data:image/png;base64,iVBORw0KGgo=';
@@ -214,6 +214,31 @@ describe('clean(): estilos de texto', () => {
   });
 });
 
+describe('cleanRuns(): fuente propia de un fragmento (f)', () => {
+  it('conserva una fuente bien formada y descarta las mal formadas', () => {
+    expect(cleanRuns([{ t: 'a', s: 'base', f: 'mono' }])).toEqual([{ t: 'a', s: 'base', f: 'mono' }]);
+    expect(cleanRuns([{ t: 'a', s: 't1', f: 'cmx2abc_9-Z' }])).toEqual([{ t: 'a', s: 't1', f: 'cmx2abc_9-Z' }]);
+    expect(cleanRuns([{ t: 'a', s: 'base', f: '<b>' }])).toEqual([{ t: 'a', s: 'base' }]);
+    expect(cleanRuns([{ t: 'a', s: 'base', f: 'x'.repeat(41) }])).toEqual([{ t: 'a', s: 'base' }]);
+    expect(cleanRuns([{ t: 'a', s: 'base', f: 3 }])).toEqual([{ t: 'a', s: 'base' }]);
+  });
+  it('une fragmentos contiguos solo si tienen el mismo estilo y la misma fuente', () => {
+    expect(cleanRuns([{ t: 'a', s: 'base', f: 'mono' }, { t: 'b', s: 'base', f: 'mono' }, { t: 'c', s: 'base' }]))
+      .toEqual([{ t: 'ab', s: 'base', f: 'mono' }, { t: 'c', s: 'base' }]);
+  });
+  it('applyFont cambia la fuente sin cambiar el estilo de texto; null la quita', () => {
+    const r = applyFont([{ t: 'hola', s: 't1' }], 1, 3, 'mono');
+    expect(r).toEqual([{ t: 'h', s: 't1' }, { t: 'ol', s: 't1', f: 'mono' }, { t: 'a', s: 't1' }]);
+    expect(applyFont(r, 0, 4, null)).toEqual([{ t: 'hola', s: 't1' }]);
+    expect(styleAt(r, 2)).toBe('t1@mono');
+  });
+  it('aplicar un estilo de texto quita la fuente propia; eliminar el estilo la conserva', () => {
+    const r = [{ t: 'ab', s: 't1', f: 'mono' }];
+    expect(applyRange(r, 0, 2, 't2')).toEqual([{ t: 'ab', s: 't2' }]);
+    expect(dropStyle(r, 't1')).toEqual([{ t: 'ab', s: 'base', f: 'mono' }]);
+  });
+});
+
 describe('cleanRuns()', () => {
   it('rechaza lo que no es lista', () => {
     expect(cleanRuns('hola')).toBeNull();
@@ -310,5 +335,21 @@ describe('paletas, Sorpréndeme y texto', () => {
     expect(r[1].t).toBe('mundo!');
     expect(dropStyle(r, 't1')).toEqual([{ t: 'hola mundo!', s: 'base' }]);
     expect(insertAt([{ t: 'a'.repeat(600), s: 'base' }], 600, 600, 'xyz', 'base').n).toBe(0);
+  });
+});
+
+describe('clean(): tipografía del nombre (nameFont)', () => {
+  it('por defecto es "base"', () => {
+    expect(clean(null).nameFont).toBe('base');
+    expect(clean({}).nameFont).toBe('base');
+  });
+  it('acepta "base" o una de las familias', () => {
+    expect(clean({ nameFont: 'caveat' }).nameFont).toBe('caveat');
+    expect(clean({ nameFont: 'base' }).nameFont).toBe('base');
+  });
+  it('descarta valores inválidos', () => {
+    expect(clean({ nameFont: 'Comic Sans' }).nameFont).toBe('base');
+    expect(clean({ nameFont: 3 }).nameFont).toBe('base');
+    expect(clean({ nameFont: '#ffffff' }).nameFont).toBe('base');
   });
 });

@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { Me, Public } from './auth.js';
 import { readyFiles } from './files.controller.js';
 import { PrismaService } from './prisma.service.js';
+import { styleSummary } from './styles.controller.js';
 import { postSelect, postView, userSelect, userView } from './views.js';
 import { Page, PageQuery, Zod, page } from './zod.js';
 
@@ -77,6 +78,55 @@ export class UsersController {
     });
     const r = page(rows, q.limit);
     return { items: r.items.map(postView), next: r.next };
+  }
+
+  // Respuestas del usuario (posts que responden a otro), de la más nueva a la más vieja.
+  @Public()
+  @Get('users/:username/replies')
+  async replies(@Param('username') name: string, @Query(new Zod(PageQuery)) q: Page, @Me() me?: string) {
+    const u = await this.byName(name);
+    const rows = await this.db.post.findMany({
+      where: { authorId: u.id, replyToId: { not: null } },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: q.limit + 1,
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      select: postSelect(me),
+    });
+    const r = page(rows, q.limit);
+    return { items: r.items.map(postView), next: r.next };
+  }
+
+  // Posts a los que el usuario les dio me gusta, del me gusta más nuevo al más viejo.
+  @Public()
+  @Get('users/:username/likes')
+  async liked(@Param('username') name: string, @Query(new Zod(PageQuery)) q: Page, @Me() me?: string) {
+    const u = await this.byName(name);
+    const rows = await this.db.like.findMany({
+      where: { userId: u.id },
+      orderBy: [{ createdAt: 'desc' }, { postId: 'desc' }],
+      take: q.limit + 1,
+      ...(q.cursor ? { cursor: { userId_postId: { userId: u.id, postId: q.cursor } }, skip: 1 } : {}),
+      select: { post: { select: postSelect(me) } },
+    });
+    const items = rows.slice(0, q.limit).map((r) => r.post);
+    return { items: items.map(postView), next: rows.length > q.limit ? items[items.length - 1].id : null };
+  }
+
+  // Estilos que el usuario tiene guardados (con las versiones que puede ver quien pregunta).
+  @Public()
+  @Get('users/:username/styles')
+  async styles(@Param('username') name: string, @Me() me?: string) {
+    const u = await this.byName(name);
+    const rows = await this.db.savedStyle.findMany({ where: { userId: u.id }, orderBy: { savedAt: 'desc' }, select: { styleId: true } });
+    const out = [];
+    for (const r of rows) {
+      try {
+        out.push(await styleSummary(this.db, r.styleId, me));
+      } catch {
+        // un estilo sin ninguna versión visible para quien pregunta no se muestra
+      }
+    }
+    return out;
   }
 
   @Put('users/:username/follow')

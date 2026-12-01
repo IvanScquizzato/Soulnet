@@ -165,7 +165,8 @@ export const SAMPLE = [
         // halo detrás del post
         F('e12', 'around', 'circle', '#fff6b3', 0.5, 0.5, 1.25, 1.2, { soft: 0.25, anims: [{ fx: 'pulse', by: 'time', amt: 0.08, per: 5 }] }),
         // el ojo: un grupo que flota; el iris va dentro del blanco del ojo (que lo recorta) y mira de un lado a otro
-        { id: 'e13', kind: 'group', space: 'around', front: true, color: '#ffffff', x: 0.83, y: 0.86, w: 0.3, h: 0.22, anims: [{ fx: 'float', by: 'time', amt: 0.3, per: 4.5 }] },
+        // mantiene su forma (keep): no se alarga si el post se alarga
+        { id: 'e13', kind: 'group', space: 'around', front: true, keep: true, color: '#ffffff', x: 0.83, y: 0.86, w: 0.3, h: 0.14, anims: [{ fx: 'float', by: 'time', amt: 0.3, per: 4.5 }] },
         F('e14', 'around', 'circle', '#ffffff', 0.5, 0.5, 1, 0.62, { in: 'e13', inh: ['color'] }),
         F('e15', 'around', 'circle', '#7ec8ff', 0.5, 0.5, 0.34, 0.95, { in: 'e14', anims: [{ fx: 'sway', by: 'time', amt: 0.6, per: 5 }] }),
         F('e16', 'around', 'circle', '#1b1033', 0.5, 0.5, 0.45, 0.45, { in: 'e15' }),

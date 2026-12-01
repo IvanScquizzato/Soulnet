@@ -45,11 +45,22 @@ export function applyAnim(g, el, o, baseOp = 1) {
 
 // ---------- avance del scroll de un post ----------
 let stage = null;
-export const setStage = (el) => { stage = el; };
+let stageView = null;
+// view (opcional): (stage) => { top, bottom }, lo que tapan arriba y abajo las barras o las hojas (px). El centro es el
+// del espacio libre entre ellas (por ejemplo, en Nuevo post, entre la barra de arriba y la hoja para elegir el estilo).
+export const setStage = (el, view = null) => { stage = el; stageView = view; };
+// el espacio libre de la feed, en coordenadas de la pantalla: { top, height }
+export function stageArea(el = stage, view = el === stage ? stageView : null) {
+  const r = el.getBoundingClientRect();
+  const v = view ? view(el) : null;
+  const top = v ? Math.max(0, v.top) : 0;
+  const bottom = v ? Math.max(0, v.bottom) : 0;
+  return { top: r.top + top, height: Math.max(1, r.height - top - bottom) };
+}
 // −1 entrando por abajo, 0 al centro, 1 saliendo por arriba
 export function slotP(slot) {
   if (!stage || !slot) return 0;
-  const r = stage.getBoundingClientRect();
+  const r = stageArea();
   const q = slot.getBoundingClientRect();
   return Math.max(-1, Math.min(1, (r.top + r.height / 2 - (q.top + q.height / 2)) / (r.height / 2 + q.height / 2)));
 }
@@ -59,6 +70,8 @@ const reg = new Map(); // caja -> { list, el, slot }
 let raf = 0;
 let feedTick = null;
 let feedOn = false;
+let feedUntil = 0; // se repinta el fondo en cada cuadro hasta este momento (al transformarse entre vistas)
+let feedKeep = null; // y mientras esto diga que sí (una transformación entre vistas en curso)
 
 function tick() {
   raf = 0;
@@ -71,8 +84,9 @@ function tick() {
     if (!pc.has(a.slot)) pc.set(a.slot, slotP(a.slot));
     applyAnim(g, a.el, animOut([{ list: a.list, p: pc.get(a.slot), w: 1 }], t));
   }
-  if (feedOn && feedTick) feedTick();
-  if (reg.size || feedOn) start();
+  const forced = performance.now() < feedUntil + 50 || !!(feedKeep && feedKeep());
+  if ((feedOn || forced) && feedTick) feedTick();
+  if (reg.size || feedOn || forced) start();
 }
 function start() { if (!raf) raf = requestAnimationFrame(tick); }
 
@@ -97,4 +111,9 @@ export function unregister(g) {
 
 // el fondo de la feed se repinta en cada cuadro mientras tenga algo animado
 export function setFeedTick(fn) { feedTick = fn; }
+// deja de repintar con `fn`, si sigue siendo la actual (otra vista pudo haber puesto la suya mientras tanto)
+export function clearFeedTick(fn) { if (feedTick === fn) { feedTick = null; feedOn = false; } }
 export function setFeedAnimated(on) { feedOn = on; if (on) start(); }
+// repinta el fondo en cada cuadro durante `ms` (mientras se transforma de una vista a otra)
+export function setFeedKeep(fn) { feedKeep = fn; }
+export function repaintFeedFor(ms) { feedUntil = Math.max(feedUntil, performance.now() + ms); start(); }

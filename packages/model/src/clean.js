@@ -1,7 +1,7 @@
 // Todo estilo pasa por clean() antes de guardarse y antes de renderizarse:
 // solo claves conocidas, enums válidos, números acotados, colores hex y valores por defecto para lo que falta.
 import {
-  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
+  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, FONT_REF, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
   AFXK, ABYK, MAX_ANIMS, MAX_LEN, MAX_FIELD, STYLE_VERSION, GAL_MAX, MEDIA_ID, clamp,
 } from './constants.js';
 
@@ -19,6 +19,8 @@ export const DEF = {
   version: STYLE_VERSION,
   font: 'inter', size: 18, bold: false, italic: false, upper: false, tracking: 0, leading: 1.5, align: 'left',
   text: '#1b1d1c', accent: '#3a55e8', textFx: 'none',
+  // tipografía del nombre visible en el encabezado del post: 'base' (la del texto Base) o una de las familias
+  nameFont: 'base',
   layers: null,
   border: 0, borderStyle: 'solid', borderColor: '#1b1d1c', borderLayer: 'over', radius: 18, pad: 24, shadow: 'soft', tilt: 0,
   // cómo se ve la galería (su contenido va aparte, en `gallery`)
@@ -91,6 +93,8 @@ export function cleanLayer(o, forceSpace) {
     ...(hasIn ? { in: o.in } : {}),
     space: sp,
     ...(sp === 'around' && o.front === true ? { front: true } : {}),
+    // mantiene su forma: el alto va en fracciones del ANCHO de su referencia (ver keep.js)
+    ...(o.keep === true ? { keep: true } : {}),
     shape: SHAPEK.includes(o.shape) ? o.shape : 'rect',
     x: clamp(o.x, lo, hi, 0.5),
     y: clamp(o.y, lo, hi, 0.5),
@@ -234,6 +238,7 @@ export function clean(o) {
     if (k === 'version') s[k] = STYLE_VERSION;
     else if (k === 'textStyles') s[k] = cleanTS(v);
     else if (k === 'layers') s[k] = cleanLayers(o);
+    else if (k === 'nameFont') s[k] = v === 'base' || ENUM.font.includes(v) ? v : 'base';
     else if (ENUM[k]) { if (ENUM[k].includes(v)) s[k] = v; }
     else if (RANGE[k]) s[k] = clamp(v, RANGE[k][0], RANGE[k][1], d);
     else if (typeof d === 'boolean') { if (typeof v === 'boolean') s[k] = v; }
@@ -251,11 +256,13 @@ export function cleanRuns(a) {
     if (!r || typeof r !== 'object' || typeof r.t !== 'string' || n >= MAX_LEN) continue;
     const t = r.t.replace(/\r\n?/g, '\n').replace(CTRL_KEEP_NL, '').slice(0, MAX_LEN - n);
     const s = typeof r.s === 'string' && RUN_STYLE.test(r.s) ? r.s : 'base';
+    // fuente propia del fragmento (opcional): el estilo de texto no cambia, solo la tipografía
+    const f = typeof r.f === 'string' && FONT_REF.test(r.f) ? r.f : null;
     if (!t) continue;
     n += t.length;
     const l = out[out.length - 1];
-    if (l && l.s === s) l.t += t;
-    else out.push({ t, s });
+    if (l && l.s === s && (l.f || null) === f) l.t += t;
+    else out.push(f ? { t, s, f } : { t, s });
   }
   return out;
 }

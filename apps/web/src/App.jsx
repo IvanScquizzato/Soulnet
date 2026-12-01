@@ -1,17 +1,24 @@
 // Editor de posts de Soulnet (mobile first): barra superior, vista previa (la feed real con tu post) y panel inferior.
+// Es la pantalla de creación de estilos, con todas las pestañas: toda modificación de un estilo pasa por acá y al
+// guardar crea una versión nueva (o un estilo nuevo). Escribir y publicar un post es otra pantalla (app/screens/NewPost.jsx).
+// Parte de una versión (`doc.base`) o de cero (null). Con `lib`, en Estilos → Mis estilos se elige otro estilo y otra
+// versión de la que partir: al guardar se crea una versión nueva de ese estilo.
+// Sin `onClose` es el editor suelto del prototipo (guarda en el navegador).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { clean, cleanRuns, cleanAssets, cleanGallery, parasOf, usedAssets, TSDEF } from '@soulnet/model/clean';
 import { FMAP, IMGURL, INHP, MAX_ANIMS, MAX_DEPTH, ANIMDEF, AFXN, SPACES, GAL_MAX } from '@soulnet/model/constants';
 import { postContrast } from '@soulnet/model/color';
+import { resolveKeep, storedH } from '@soulnet/model/keep';
 import { inside } from '@soulnet/model/shapes';
 import {
   byId, kidsOf, depthOf, heightOf, grpOf, inSub, absBox, roots, aroundOf, rootOf, siblings, newId, elNames,
 } from '@soulnet/model/tree';
-import { SAMPLE, MINE_INDEX, DEFAULT_RUNS, withPalette, surprise, presetWith } from '@soulnet/model/presets';
+import { SAMPLE, DEFAULT_RUNS, withPalette, surprise, presetWith } from '@soulnet/model/presets';
 import { dropStyle, paraAt } from '@soulnet/model/runs';
-import { feedF, morph, hasAnim, paintFeedList } from './render/feed.js';
-import { setStage, slotP, setFeedTick, setFeedAnimated } from './render/anim.js';
+import { feedF, morph, hasAnim, paintFondo } from './render/feed.js';
+import { setStage, slotP, setFeedTick, clearFeedTick, setFeedAnimated } from './render/anim.js';
 import { galPlay } from './render/gallery.js';
+import { spacePosts } from './render/gap.js';
 import { PostCard, AroundBehind, SampleSlot } from './components/Post.jsx';
 import Gallery from './components/Gallery.jsx';
 import { SoloCtx } from './components/Layers.jsx';
@@ -19,12 +26,18 @@ import Handles from './components/Handles.jsx';
 import RichText from './editor/RichText.jsx';
 import { Control } from './editor/Controls.jsx';
 import { ScopeRow, NewMenu, TsBar, DataSheet } from './editor/Panel.jsx';
-import { TOOLS, T_TEXTO, T_GALERIA, T_ELEMENTOS, T_ANIM, BYS, fixedAnim } from './editor/tools.js';
+import { TOOLS, T_ESTILOS, T_TEXTO, T_GALERIA, T_ELEMENTOS, T_ANIM, BYS, fixedAnim } from './editor/tools.js';
 import { readImage } from './editor/images.js';
 import { readMedia, idbGet } from './editor/media.js';
 
 const STORE_KEY = 'soulnet-demo-v2';
 const MINE_META = { name: 'Vos', handle: '@tu.usuario', time: 'ahora', likes: 0, comments: 0 };
+
+// el documento inicial que llega de la aplicación: { s, runs, assets, gallery, media }
+function fromDoc(d) {
+  const runs = cleanRuns(d.runs) || DEFAULT_RUNS.map((r) => ({ ...r }));
+  return { s: clean(d.s), runs, assets: { ...(d.assets || {}) }, gallery: cleanGallery(d.gallery, runs), media: { ...(d.media || {}) } };
+}
 
 function loadSaved() {
   const out = { s: clean(null), runs: DEFAULT_RUNS.map((r) => ({ ...r })), assets: {}, gallery: null };
@@ -55,10 +68,20 @@ const ICON = {
   galeria: <svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="13" rx="2" /><path d="M7 3.5h11.5a2 2 0 0 1 2 2V17" /><path d="m3 16 4-4 3.5 3.5 2-2L17 18" /></svg>,
 };
 const EYE = <svg className="ey" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>;
+const TRASH = <svg className="tr" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></svg>;
+const vkey = (v) => (v ? v.styleId + ':' + v.number : null);
 const LOCK = <svg className="lk" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>;
 
-export default function App() {
-  const init = useMemo(loadSaved, []);
+// preview: los posts de la vista previa, con null en el lugar de tu post (cada uno puede traer `indent` y `line`, como en
+// las respuestas). reply: es una respuesta. lib: { styles, load(styleId, n) } (tus estilos, para Mis estilos).
+// onClose(doc) recibe el documento tal como está (el texto y la galería que se pusieron para probar pasan al post).
+export default function App({ doc, preview, me, title, primaryLabel, busy, onPrimary, onClose, reply, lib }) {
+  const appMode = !!onClose;
+  const init = useMemo(() => (doc ? fromDoc(doc) : loadSaved()), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // la feed de la vista previa: los posts de tu feed (o los de ejemplo) con tu post en el medio
+  const FEED = useMemo(() => (preview && preview.includes(null) ? preview : SAMPLE), [preview]);
+  const MINE = FEED.indexOf(null);
+  const mineMeta = useMemo(() => ({ ...MINE_META, ...(me || {}) }), [me]);
 
   // ---------- documento: { text, style, images, gallery } ----------
   const [s, setS] = useState(init.s);
@@ -66,7 +89,7 @@ export default function App() {
   const [assets, setAssets] = useState(init.assets);
   const [gallery, setGallery] = useState(init.gallery);
   // archivos de la galería ya cargados: id -> url (no son parte del post)
-  const [media, setMedia] = useState({});
+  const [media, setMedia] = useState(init.media || {});
   const sRef = useRef(s);
   const assetsRef = useRef(assets);
   const runsRef = useRef(runs);
@@ -75,6 +98,10 @@ export default function App() {
 
   // ---------- interfaz ----------
   const [tool, setTool] = useState(0);
+  // la versión de la que se parte: cambia en Estilos → Mis estilos y vuelve con deshacer
+  const [base, setBase] = useState(() => (doc && doc.base) || null);
+  const baseRef = useRef(base);
+  const vcache = useRef(new Map(base ? [[vkey(base), base]] : []));
   const [lastSub, setLastSub] = useState({});
   const [editTS, setEditTS] = useState('base');
   // el elemento elegido se recuerda por su id (la lista se reordena al meter o sacar elementos de otros)
@@ -102,8 +129,8 @@ export default function App() {
   const galInRef = useRef(null);
   const textRef = useRef(null);
   const slotEls = useRef([]);
-  const slotRefFns = useMemo(() => SAMPLE.map((_, i) => (el) => { slotEls.current[i] = el; }), []);
-  const weights = useRef(SAMPLE.map(() => 0));
+  const slotRefFns = useMemo(() => FEED.map((_, i) => (el) => { slotEls.current[i] = el; }), [FEED]);
+  const weights = useRef(FEED.map(() => 0));
 
   // ---------- selección ----------
   const layer = selId ? byId(s, selId) || null : null;
@@ -160,7 +187,7 @@ export default function App() {
 
   const ts = s.textStyles.find((t) => t.id === editTS) || TSDEF;
   const tsMode = tool === T_TEXTO && editTS !== 'base' && s.textStyles.some((t) => t.id === editTS) ? 'extra' : 'base';
-  const variant = tool === T_TEXTO ? tsMode : tool === T_ELEMENTOS && layer ? layer.kind : tool === T_GALERIA ? (gallery ? 'main' : 'empty') : 'main';
+  const variant = tool === T_ESTILOS ? (lib ? 'mine' : 'main') : tool === T_TEXTO ? tsMode : tool === T_ELEMENTOS && layer ? layer.kind : tool === T_GALERIA ? (gallery ? 'main' : 'empty') : 'main';
   const subList = TOOLS[tool].lists[variant] || TOOLS[tool].lists.main || TOOLS[tool].lists.fig;
   const subKey = TOOLS[tool].id + ':' + variant;
   const sub = subList.some(([id]) => id === lastSub[subKey]) ? lastSub[subKey] : subList[0][0];
@@ -169,11 +196,47 @@ export default function App() {
   const feedEdit = bgEdit && layer.space === 'feed';
   const aroundEdit = bgEdit && layer.space === 'around';
 
+  // ---------- lo que mantiene su forma: su alto se resuelve para el tamaño real del post y de la pantalla ----------
+  const [boxes, setBoxes] = useState({ post: null, screen: null });
+  useEffect(() => {
+    const read = () => {
+      const c = mineCardRef.current;
+      const f = fbgRef.current;
+      setBoxes((b) => {
+        const post = c ? { W: c.offsetWidth, H: c.offsetHeight } : null;
+        const screen = f ? { W: f.clientWidth, H: f.clientHeight } : null;
+        const same = (x, y) => (x && y ? x.W === y.W && x.H === y.H : x === y);
+        return same(b.post, post) && same(b.screen, screen) ? b : { post, screen };
+      });
+    };
+    const ro = new ResizeObserver(read);
+    if (mineCardRef.current) ro.observe(mineCardRef.current);
+    if (fbgRef.current) ro.observe(fbgRef.current);
+    read();
+    return () => ro.disconnect();
+  }, []);
+  const rk = useMemo(() => resolveKeep(s, boxes.post, boxes.screen), [s, boxes]);
+  const keepRef = useRef(rk);
+  keepRef.current = rk;
+  // "Mantener la forma": al prenderla o apagarla el elemento se ve igual (su alto se pasa a la otra medida)
+  const setKeep = (on) => {
+    const l = byId(sRef.current, selId);
+    if (!l || !!l.keep === on) return;
+    const R = (rk.ref && rk.ref.get(l.id)) || (() => {
+      const c = l.space === 'feed' ? boxes.screen : boxes.post;
+      return c || { W: 1, H: 1 };
+    })();
+    const h = on ? (l.h * R.H) / R.W : (l.h * R.W) / R.H;
+    const patch = { keep: on, h: +Math.min(3, Math.max(0.02, h)).toFixed(3) };
+    if (!on) patch.keep = undefined;
+    patchLayer(l.id, patch, true);
+  };
+
   // ---------- historial (el estilo y la galería) ----------
   const hist = useRef({ list: [], i: -1 });
   const commit = useCallback((c = sRef.current) => {
     const h = hist.current;
-    const j = JSON.stringify({ s: c, g: galRef.current });
+    const j = JSON.stringify({ s: c, g: galRef.current, b: vkey(baseRef.current) });
     if (h.list[h.i] === j) return;
     h.list = h.list.slice(0, h.i + 1);
     h.list.push(j);
@@ -194,6 +257,9 @@ export default function App() {
     const g = cleanGallery(o.g, runsRef.current);
     galRef.current = g;
     setGallery(g);
+    const b = o.b ? vcache.current.get(o.b) || null : null;
+    baseRef.current = b;
+    setBase(b);
     setHistTick((x) => x + 1);
   };
   const canUndo = hist.current.i > 0;
@@ -246,6 +312,36 @@ export default function App() {
   const doSurprise = () => {
     const c = apply(surprise(sRef.current), true);
     setSelId(firstPost(c));
+  };
+
+
+  // Estilos → Mis estilos: partir de otra versión de uno de tus estilos. Reemplaza el estilo que se está armando (se
+  // puede deshacer); al guardar se crea una versión nueva de ese estilo. Sus imágenes se renombran para no pisar las que
+  // ya están.
+  const pickVersion = async (styleId, n) => {
+    try {
+      const v = await lib.load(styleId, n);
+      vcache.current.set(vkey(v), v);
+      const cur = assetsRef.current;
+      let nx = Math.max(0, ...Object.keys(cur).map((k) => +k.slice(1) || 0)) + 1;
+      const map = {};
+      const add = {};
+      for (const [id, url] of Object.entries(v.images || {})) {
+        const same = Object.keys(cur).find((k) => cur[k] === url);
+        if (same) map[id] = same;
+        else { map[id] = 'a' + nx++; add[map[id]] = url; }
+      }
+      if (Object.keys(add).length) {
+        const na = { ...cur, ...add };
+        assetsRef.current = na;
+        setAssets(na);
+      }
+      const d = clean(v.data);
+      baseRef.current = v;
+      setBase(v);
+      const c = apply({ ...d, layers: d.layers.map((l) => (l.kind === 'image' && map[l.src] ? { ...l, src: map[l.src] } : l)) }, true);
+      setSelId(firstPost(c));
+    } catch (e) { showToast((e && e.message) || 'No se pudo cargar esa versión.'); }
   };
 
   // ---------- estilos de texto ----------
@@ -397,6 +493,19 @@ export default function App() {
     setSelId(next);
   };
 
+  // Eliminar: enseguida, sin preguntar, con un aviso para deshacer. Un post siempre tiene al menos un elemento.
+  const delSel = () => {
+    const cur = sRef.current;
+    const l = selId && byId(cur, selId);
+    if (!l) return;
+    if (cur.layers.length <= 1) { showToast('Un post siempre tiene al menos un elemento.'); return; }
+    const name = elNames(cur).get(l.id);
+    layerOp('del');
+    showToast(`Se eliminó ${name}.`, true);
+  };
+  const delRef = useRef(delSel);
+  delRef.current = delSel;
+
   // animaciones agregadas por el usuario (hasta 4); las fijas de Fondo y Alrededor no se guardan
   const addAnim = () => {
     const l = byId(sRef.current, selId);
@@ -443,10 +552,10 @@ export default function App() {
     setGallery(g);
     if (now) commit();
   };
-  const showToast = (msg) => setToast({ msg, k: Date.now() });
+  const showToast = (msg, undo) => setToast({ msg, undo: !!undo, k: Date.now() });
   useEffect(() => {
     if (!toast) return undefined;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.undo ? 7000 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
   // abrir el selector del dispositivo; `at`: después de qué párrafo va una galería nueva (null = abajo del texto)
@@ -527,6 +636,7 @@ export default function App() {
   // ---------- persistencia (en el navegador, por ahora) ----------
   useEffect(() => {
     runsRef.current = runs;
+    if (appMode) return;
     const data = { s, runs, assets: usedAssets(s, assets), g: gallery };
     try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch {
       try { localStorage.setItem(STORE_KEY, JSON.stringify({ s, runs, g: gallery })); } catch { /* sin espacio */ }
@@ -536,35 +646,37 @@ export default function App() {
   // ---------- feed: centro, fondo que se transforma, enfoque y opacidad de lo de alrededor ----------
   const center = useCallback(() => {
     const st = stageRef.current;
-    const el = slotEls.current[MINE_INDEX];
+    const el = slotEls.current[live.current.MINE];
     if (st && el) st.scrollTop = Math.max(0, el.offsetTop - (st.clientHeight - el.offsetHeight) / 2);
   }, []);
 
   const live = useRef({});
-  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets };
+  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets, FEED, MINE };
   const paintFeed = useCallback(() => {
     const st = stageRef.current;
     const fb = fbgRef.current;
     const slots = slotEls.current;
-    if (!st || !fb || slots.length < SAMPLE.length || slots.some((x) => !x)) return;
     const L = live.current;
-    const styleOf = (i) => (SAMPLE[i] ? SAMPLE[i].s : sRef.current);
+    const { FEED: FP, MINE: MI } = L;
+    if (!st || !fb || slots.length < FP.length || slots.slice(0, FP.length).some((x) => !x)) return;
+    const styleOf = (i) => (FP[i] ? FP[i].s : sRef.current);
     const w = slots.map(() => 0);
     let ls = null;
     if (L.feedEdit || L.soloId) {
       // mientras se edita un elemento de Fondo (o con "Mostrar solo"), se muestra fijo el de tu post
-      w[MINE_INDEX] = 1;
-      ls = feedF(sRef.current, slotP(slots[MINE_INDEX]), true);
+      w[MI] = 1;
+      ls = feedF(sRef.current, slotP(slots[MI]), true, null, { W: fb.clientWidth, H: fb.clientHeight });
     } else {
       // el fondo queda quieto mientras el centro de la pantalla está sobre un post; solo cambia entre uno y otro
       const vh = st.clientHeight;
       const c = st.scrollTop + vh / 2;
-      const rs = slots.map((el) => {
+      const rs = slots.slice(0, FP.length).map((el) => {
         const t = el.offsetTop;
         const h = el.offsetHeight;
         return { t, b: t + h, m: Math.min(0.12 * vh, h * 0.25) };
       });
-      const F = (i) => feedF(styleOf(i), slotP(slots[i]), i === MINE_INDEX);
+      const scr = { W: fb.clientWidth, H: fb.clientHeight };
+      const F = (i) => feedF(styleOf(i), slotP(slots[i]), i === MI, i === MI ? null : FP[i].assets || {}, scr);
       for (let i = 0; i < rs.length - 1 && !ls; i++) {
         const a = rs[i].b - rs[i].m;
         const b = rs[i + 1].t + rs[i + 1].m;
@@ -579,9 +691,9 @@ export default function App() {
       if (!ls) { w[rs.length - 1] = 1; ls = F(rs.length - 1); }
     }
     // mientras se edita un elemento alrededor de tu post, se ve siempre
-    if (L.aroundEdit) w[MINE_INDEX] = 1;
+    if (L.aroundEdit) w[MI] = 1;
     weights.current = w;
-    slots.forEach((el, k) => {
+    slots.slice(0, FP.length).forEach((el, k) => {
       el.style.setProperty('--aw', w[k].toFixed(3));
       // enfoque: el post al centro se ve entero; a medida que se aleja del centro se desvanece (hasta 25%)
       const d = Math.abs(slotP(el));
@@ -593,7 +705,7 @@ export default function App() {
       const ml = f.mine && L.soloDim && byId(sRef.current, f.id);
       return ml ? L.soloDim(ml) : { dim: !!L.soloId, anc: false };
     };
-    paintFeedList(fb, ls, fb.clientWidth, fb.clientHeight, { assets: L.assets, t: performance.now() / 1000, dim });
+    paintFondo(fb, ls, fb.clientWidth, fb.clientHeight, { assets: L.assets, t: performance.now() / 1000, dim });
     // los videos de la galería se reproducen solo con su post al centro
     galPlay(feedRef.current);
   }, []);
@@ -603,27 +715,40 @@ export default function App() {
     queued.current = true;
     requestAnimationFrame(() => { queued.current = false; paintFeed(); });
   }, [paintFeed]);
-  useEffect(() => { setFeedTick(paintFeed); return () => setFeedTick(null); }, [paintFeed]);
+  useEffect(() => { setFeedTick(paintFeed); return () => clearFeedTick(paintFeed); }, [paintFeed]);
   useLayoutEffect(() => { setStage(stageRef.current); }, []);
-  useLayoutEffect(() => { sched(); }, [s, runs, assets, feedEdit, aroundEdit, soloId, sched]);
+  // se pinta enseguida: durante una transición entre vistas el navegador no da cuadros hasta capturar la vista nueva
+  useLayoutEffect(() => { paintFeed(); }, [s, runs, assets, feedEdit, aroundEdit, soloId, paintFeed]);
   useEffect(() => { if (feedEdit || soloId) center(); }, [feedEdit, soloId, center]);
 
-  // espacio al final para que el último post pueda quedar al centro, y un 40% de pantalla más para apreciarlo
+  // espacio al final para que el último post pueda quedar al centro, y un 40% de pantalla más para apreciarlo; y entre
+  // posts, 64 px más lo que sobresalga lo de Alrededor (se recalcula cuando cambia un estilo o el ancho de la pantalla)
+  const fitRef = useRef(() => {});
   useEffect(() => {
     const st = stageRef.current;
     const fit = () => {
-      const last = slotEls.current[slotEls.current.length - 1];
+      const FP = live.current.FEED;
+      spacePosts(FP.map((p, i) => {
+        const el = slotEls.current[i];
+        return { el, card: el && el.querySelector('.post'), s: p ? p.s : sRef.current };
+      }), { head: true });
+      const last = slotEls.current[FP.length - 1];
       if (last) feedRef.current.style.paddingBottom = Math.max(40, st.clientHeight / 2 - last.offsetHeight / 2) + st.clientHeight * 0.4 + 'px';
-      sched();
+      paintFeed();
     };
+    fitRef.current = fit;
     const ro = new ResizeObserver(fit);
     ro.observe(st);
     ro.observe(feedRef.current);
+    fit();
+    center();
     requestAnimationFrame(() => { fit(); center(); });
     // las tipografías cambian el alto de los posts al cargar
     document.fonts?.ready.then(() => { fit(); center(); });
     return () => ro.disconnect();
   }, [sched, center]);
+
+  useLayoutEffect(() => { fitRef.current(); }, [s]);
 
   // el teclado del celular achica la pantalla visible: el editor se ajusta para que la barra de estilos quede arriba
   useEffect(() => {
@@ -644,13 +769,14 @@ export default function App() {
   // Dentro de un contenedor, primero lo de adentro (solo dentro de su núcleo; en un texto, toda su caja) y después él.
   // El grupo no se toca: solo lo que tiene dentro, que no está recortado. Con "Mostrar solo", solo lo aislado.
   const hitLayer = (cx, cy, withFeed) => {
-    const cur = sRef.current;
+    // con los altos de lo que mantiene su forma ya resueltos (lo que se ve)
+    const cur = keepRef.current.s;
     const pr = mineCardRef.current.getBoundingClientRect();
     const fr = fbgRef.current.getBoundingClientRect();
     const px = (cx - pr.left) / pr.width;
     const py = (cy - pr.top) / pr.height;
     const inCard = px >= 0 && px <= 1 && py >= 0 && py <= 1;
-    const aroundOn = weights.current[MINE_INDEX] > 0.5;
+    const aroundOn = weights.current[MINE] > 0.5;
     const inS = soloId ? inSoloOf(soloId) : () => true;
     const anc = (l) => !!soloId && l.id !== soloId && inSub(cur, l, soloId);
     const hit = (list, x, y) => {
@@ -790,13 +916,22 @@ export default function App() {
   // ---------- teclado ----------
   const goRef = useRef(go);
   goRef.current = go;
+  const delKeyOn = useRef(false);
+  delKeyOn.current = tool === T_ELEMENTOS && !!layer && !editing && !pop && !sheet;
   useEffect(() => {
     const key = (e) => {
       if (e.key === 'Escape') {
         if (document.querySelector('.pop')) { closeNew(); return; }
         if (document.querySelector('.sheet')) { setSheet(false); return; }
       }
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.target.isContentEditable || /^(text|textarea)$/.test(e.target.type)) return;
+      const typing = e.target.isContentEditable || /^(text|textarea|search|number)$/.test(e.target.type);
+      // Supr o Retroceso eliminan el elemento elegido (si no se está escribiendo)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !e.ctrlKey && !e.metaKey && delKeyOn.current) {
+        e.preventDefault();
+        delRef.current();
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || typing) return;
       e.preventDefault();
       goRef.current(e.shiftKey ? 1 : -1);
     };
@@ -827,22 +962,30 @@ export default function App() {
     setTool(T_TEXTO);
   };
 
+  // el documento tal como está: lo que se guarda (estilo) o se publica (post)
+  const docNow = () => ({ s: sRef.current, assets: usedAssets(sRef.current, assetsRef.current), runs: runsRef.current, gallery: galRef.current, media: mediaRef.current, base: baseRef.current });
+
   // ---------- render ----------
-  const contrast = postContrast(s, runs);
+  const contrast = postContrast(rk.s, runs);
   const ctx = {
     s, layer, ts, assets, names, anim, animSel, fixed, rd, wr, commit: () => commit(), setLayer, setMany, setFont, applyPreset, applyPal,
     moveTo, layerOp, pickImage, deleteTS, doSurprise, setAnim: setAnimK, delAnim,
-    runs, gallery, media, galSel, setGalSel, galOp, setGalAt, pickGal,
+    runs, gallery, media, galSel, setGalSel, galOp, setGalAt, pickGal, lib, base, pickVersion, setKeep,
   };
   const mineGal = gallery && (
     <Gallery items={gallery.items} s={s} srcOf={(id) => media[id] || null} index={galSel} onIndex={setGalSel} noFocusTap={tool === T_TEXTO} />
   );
   const cls = ['app', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', elTab && noSel && 'nosel', soloId && 'solo'].filter(Boolean).join(' ');
   const handleProps = {
-    s, selId: noSel ? null : selId, getS: () => sRef.current,
+    s: rk.s, selId: noSel ? null : selId, getS: () => keepRef.current.s,
     visible: (l) => rowVisible(l) && (!soloId || inSolo(l)),
     onSelect: selectLayer,
-    onMove: (id, patch) => patchLayer(id, patch, false),
+    // lo que se arrastra está en el alto resuelto: lo que mantiene su forma guarda su alto en fracciones del ancho
+    onMove: (id, patch) => {
+      const l = byId(sRef.current, id);
+      const R = keepRef.current.ref && keepRef.current.ref.get(id);
+      patchLayer(id, l && l.keep && 'h' in patch ? { ...patch, h: storedH(l, patch.h, R) } : patch, false);
+    },
     onEnd: () => commit(),
     onNudge: (id, dx, dy) => { selectLayer(id); const l = byId(sRef.current, id); patchLayer(id, { x: l.x + dx, y: l.y + dy }, true); },
   };
@@ -869,19 +1012,34 @@ export default function App() {
       <button key="add" type="button" className="sub addan" disabled={animList.length >= MAX_ANIMS} onClick={addAnim}>+ Animación</button>,
     ];
   } else {
+    // Eliminar: la última de la fila de cualquier elemento elegido, en rojo
+    const only = s.layers.length <= 1;
+    const delBtn = tool === T_ELEMENTOS && layer && (
+      <button key="del" type="button" className="sub del" aria-disabled={only ? 'true' : 'false'}
+        aria-label={only ? 'Eliminar: un post siempre tiene al menos un elemento' : `Eliminar ${names.get(layer.id)}`} onClick={delSel}>
+        {TRASH}<span>Eliminar</span>
+      </button>
+    );
     subs = [soloBtn, ...subList.map(([id, label]) => (
       <button key={id} type="button" className="sub" aria-pressed={id === sub ? 'true' : 'false'} onClick={() => openSub(id)}>{label}</button>
-    ))];
+    )), delBtn];
   }
   const paneKey = subKey + '/' + sub + '/' + (elTab ? (layer ? layer.id : '-') + '/' + animSel : tool === T_TEXTO ? editTS : '');
 
   return (
     <div className={cls} ref={appRef}>
       <header className="hdr">
-        <div className="brand">
-          <svg viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#16181a" /><path d="M7 15.5c0 2.6 2.6 4 6 4s6-1.3 6-3.8c0-5-11.4-2.3-11.4-7.2 0-2.3 2.4-3.5 5.4-3.5 2.8 0 5 1.2 5.4 3.4" fill="none" stroke="#ffd23f" strokeWidth="2.4" strokeLinecap="round" /></svg>
-          Editar post
-        </div>
+        {appMode ? (
+          <>
+            {!editing && <button className="cancel" type="button" onClick={() => onClose(docNow())}>Cancelar</button>}
+            <div className="brand ttl">{lib ? (base ? `${base.styleName} · v${base.number}` : 'Nuevo estilo') : title}</div>
+          </>
+        ) : (
+          <div className="brand">
+            <svg viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#16181a" /><path d="M7 15.5c0 2.6 2.6 4 6 4s6-1.3 6-3.8c0-5-11.4-2.3-11.4-7.2 0-2.3 2.4-3.5 5.4-3.5 2.8 0 5 1.2 5.4 3.4" fill="none" stroke="#ffd23f" strokeWidth="2.4" strokeLinecap="round" /></svg>
+            Editar post
+          </div>
+        )}
         {editing ? (
           <button className="done" type="button" onClick={() => textRef.current.blur()}>Listo</button>
         ) : (
@@ -889,6 +1047,7 @@ export default function App() {
             <button className="ib" type="button" aria-label="Deshacer" disabled={!canUndo} onClick={() => go(-1)}><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button>
             <button className="ib" type="button" aria-label="Rehacer" disabled={!canRedo} onClick={() => go(1)}><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg></button>
             <button className="ib" type="button" aria-label="Ver tu post como datos" onClick={() => setSheet(true)}><svg viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h1" /><path d="M16 4h1a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-1" /></svg></button>
+            {appMode && <button className="done" type="button" disabled={busy} onClick={() => onPrimary(docNow())}>{busy ? '…' : primaryLabel}</button>}
           </div>
         )}
       </header>
@@ -896,17 +1055,17 @@ export default function App() {
       <div className="wrap">
         <div className="fbg" ref={fbgRef} aria-hidden="true" />
         <main className="stage" ref={stageRef} aria-label="Vista previa en el feed" onScroll={sched} onClick={onStageClick}>
-          <div className="feed" ref={feedRef}>
-            <p className="note">Así se ve tu post entre otros. Los demás son posts de ejemplo.</p>
-            {SAMPLE.map((p, i) => (p ? (
-              <SampleSlot key={i} post={p} slotRef={slotRefFns[i]} />
+          <div className="feed" ref={feedRef} style={{ gap: 0 }}>
+            <p className="note">{reply ? 'Así se ve tu respuesta, debajo del post que respondés.' : FEED === SAMPLE ? 'Así se ve tu post entre otros. Los demás son posts de ejemplo.' : 'Así se ve tu post entre otros de tu feed.'}</p>
+            {FEED.map((p, i) => (p ? (
+              <SampleSlot key={i} post={p} slotRef={slotRefFns[i]} indent={p.indent} line={p.line} />
             ) : (
               <SoloCtx.Provider key={i} value={soloDim}>
                 <div className="slot mine" ref={slotRefFns[i]}>
                   <AroundBehind s={s} assets={assets} />
-                  <div className="mine-lbl">Tu post. En la pestaña Texto, tocá el texto para escribir.</div>
+                  <div className="mine-lbl">{reply ? 'Tu respuesta' : 'Tu post'}. En la pestaña Texto, tocá el texto para escribir.</div>
                   <PostCard
-                    id="mine" s={s} assets={assets} meta={MINE_META} cardRef={mineCardRef}
+                    id="mine" s={s} assets={assets} meta={mineMeta} cardRef={mineCardRef}
                     body={(
                       <RichText
                         ref={textRef} runs={runs} s={s} editable={tool === T_TEXTO} onRuns={onRuns} onFocusChange={onFocusChange} onCurStyle={setCurRun}
@@ -924,7 +1083,12 @@ export default function App() {
         {contrast < 3 && !soloId && (
           <div className="warn" role="status"><i /><span>{`Contraste ${contrast.toFixed(1)} a 1: cuesta leer tu post.`}</span></div>
         )}
-        {toast && <div className="toast" role="status" key={toast.k}>{toast.msg}</div>}
+        {toast && (
+          <div className={'toast' + (toast.undo ? ' act' : '')} role="status" key={toast.k}>
+            <span>{toast.msg}</span>
+            {toast.undo && <button type="button" onClick={() => { go(-1); setToast(null); }}>Deshacer</button>}
+          </div>
+        )}
       </div>
 
       <section className="ctl" ref={ctlRef} aria-label="Herramientas de estilo">

@@ -1,0 +1,188 @@
+// Piezas de la interfaz de la aplicación (CLAUDE.md, "Interfaz de la aplicación"): las barras de vidrio oscuro que
+// flotan arriba y abajo, el post con su pie (siempre las mismas acciones, en el mismo orden), hojas y muestras de estilo.
+// Todo lo que no pertenece al post va en la fuente de la aplicación (Inter).
+import { useEffect, useRef } from 'react';
+import { fontStack } from '@soulnet/model/constants';
+import { bgHex } from '@soulnet/model/color';
+import { PostCard, AroundBehind } from '../components/Post.jsx';
+import { FOOT } from '../components/icons.jsx';
+import { go, href, parse } from './router.js';
+import { markSectionNav } from './viewstate.js';
+import { fmtCount, handleOf } from './convert.js';
+import { setHero } from './vt.js';
+import { peek } from './store.js';
+
+const sv = (d, extra = {}) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...extra}>{d}</svg>
+);
+export const I = {
+  ...FOOT,
+  back: sv(<path d="M15 5l-7 7 7 7" />, { strokeWidth: 2 }),
+  close: sv(<path d="M6 6l12 12M18 6 6 18" />, { strokeWidth: 2 }),
+  more: <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>,
+  home: (on) => sv(<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />, on ? { fill: 'currentColor' } : {}),
+  styles: (on) => sv(<><path d="m12 3 9 5-9 5-9-5z" fill={on ? 'currentColor' : 'none'} /><path d="m3 13 9 5 9-5" /></>),
+  plus: sv(<path d="M12 5v14M5 12h14" />, { strokeWidth: 2.2 }),
+  check: sv(<path d="m5 12 5 5 9-10" />, { strokeWidth: 2.2 }),
+};
+
+export const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+export function Avatar({ user, color = '#6b47ff', size = 28 }) {
+  return (
+    <span className="gav" aria-hidden="true" style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.42) }}>
+      {initials(user && user.displayName)}
+    </span>
+  );
+}
+
+// Barra superior: pastilla de vidrio. `left`/`right`: botones; `children`: el centro.
+export function TopBar({ left, right, children }) {
+  return (
+    <header className="gbar gtop">
+      <div className="gside">{left}</div>
+      <div className="gmid">{children}</div>
+      <div className="gside r">{right}</div>
+    </header>
+  );
+}
+
+export const BackBtn = ({ label = 'Volver', onClick }) => (
+  <button type="button" className="gib" aria-label={label} onClick={onClick || (() => (history.length > 1 ? history.back() : go('/')))}>{I.back}</button>
+);
+
+// Segmentos ("Para vos / Siguiendo", "Estilos / Fuentes", pestañas del perfil)
+export function Seg({ items, value, onChange, label, wide }) {
+  return (
+    <nav className={'gseg' + (wide ? ' wide' : '')} aria-label={label}>
+      {items.map(([id, name]) => (
+        <button key={id} type="button" aria-pressed={value === id ? 'true' : 'false'} onClick={() => onChange(id)}>{name}</button>
+      ))}
+    </nav>
+  );
+}
+
+// Barra inferior: Inicio, Mis estilos y Perfil y, aparte, a la derecha, el "+" para publicar. No hay sección para explorar.
+export function BottomNav({ me, at }) {
+  // cada sección arranca como se la dejó la última vez (viewstate.js)
+  const nav = (path) => () => { if (parse().path !== path) markSectionNav(); };
+  return (
+    <>
+      <nav className="gbar gnav" aria-label="Principal">
+        <a href={href('/')} onClick={nav('/')} aria-label="Inicio" aria-current={at === 'home' ? 'page' : undefined}>{I.home(at === 'home')}</a>
+        <a href={href('/estilos')} onClick={nav('/estilos')} aria-label="Mis estilos" aria-current={at === 'styles' ? 'page' : undefined}>{I.styles(at === 'styles')}</a>
+        <a href={href('/u/' + me.username)} onClick={nav('/u/' + me.username)} aria-label="Perfil" aria-current={at === 'me' ? 'page' : undefined}><Avatar user={me} /></a>
+      </nav>
+      <a className="gfab" href={href('/nuevo')} aria-label="Nuevo post">{I.plus}</a>
+    </>
+  );
+}
+
+// Pie del post: Respuestas (con la cantidad), Me gusta (con la cantidad), Estilo y Compartir. Teñido con el color del post.
+export function Actions({ p, onLike, onStyle, onShare }) {
+  return (
+    <div className="pa">
+      <a href={href('/post/' + p.id)} onClick={() => { setHero(p.id); peek.set(p.id, p); }} aria-label={p.replyCount === 0 ? 'Respuestas: ninguna todavía' : p.replyCount === 1 ? 'Ver la respuesta' : `Ver las ${p.replyCount} respuestas`}>{I.reply}<b>{fmtCount(p.replyCount)}</b></a>
+      <button type="button" aria-label="Me gusta" aria-pressed={p.likedByMe ? 'true' : 'false'} style={p.likedByMe ? { color: p.s.accent } : undefined} onClick={() => onLike(p)}>
+        {I.heart(p.likedByMe)}<b>{fmtCount(p.likeCount)}</b>
+      </button>
+      <button type="button" aria-label="Ver el estilo de este post" onClick={() => onStyle(p)}>{I.drop}<b>Estilo</b></button>
+      <button type="button" className="sq" aria-label="Compartir el enlace" onClick={() => onShare(p)}>{I.share}</button>
+    </div>
+  );
+}
+
+// El contenido de un lugar de la feed: un post con lo de Alrededor, o el aviso de que fue borrado.
+export function PostNode({ p, act }) {
+  if (p.deleted) {
+    return <div className="gone" role="note">Este post fue borrado.</div>;
+  }
+  return (
+    <>
+      <AroundBehind s={p.s} assets={p.assets} />
+      <PostCard
+        s={p.s} assets={p.assets} meta={p.meta} runs={p.runs} gallery={p.gallery} media={p.media}
+        onWho={() => go('/u/' + p.author.username)}
+        footer={<Actions p={p} {...act} />}
+      />
+    </>
+  );
+}
+
+// items de FeedView a partir de posts
+export const feedItems = (posts, act, extra = () => ({})) => posts.map((p) => ({
+  key: p.id, s: p.s, assets: p.assets, node: <PostNode p={p} act={act} />, ...extra(p),
+}));
+
+// Muestra de un estilo: "Aa" con su tipografía y sus colores.
+export function StyleTile({ s, size = 56, label = 'Aa', ring }) {
+  if (!s) return <span className="stile" style={{ width: size, height: size }} aria-hidden="true" />;
+  return (
+    <span className="stile" aria-hidden="true" style={{
+      width: size, height: size, background: bgHex(s), color: s.text, fontFamily: fontStack(s.font),
+      fontSize: Math.round(size * 0.4), fontWeight: s.bold ? 700 : 400, fontStyle: s.italic ? 'italic' : 'normal',
+      boxShadow: ring ? '0 0 0 2px #141418, 0 0 0 4px #ffffff' : `inset 0 0 0 2px ${s.accent}`,
+    }}>{label}</span>
+  );
+}
+
+// Hoja inferior oscura con fondo que se toca para cerrar. Escape también la cierra.
+// El foco va a la hoja una sola vez, al abrirse (si se volviera a enfocar en cada cambio, un campo de texto de la hoja
+// perdería el foco con cada letra), salvo que ya lo tenga algo de adentro (un campo con autoFocus).
+export function Sheet({ onClose, label, children, tall }) {
+  const ref = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const prev = document.activeElement;
+    if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus();
+    const key = (e) => { if (e.key === 'Escape') closeRef.current(); };
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('keydown', key); if (prev && prev.focus && prev.isConnected) prev.focus(); };
+  }, []);
+  return (
+    <div className="gsheet" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section className={'gsheet-in' + (tall ? ' tall' : '')} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} ref={ref}>
+        <button type="button" className="ghandle" aria-label="Cerrar" onClick={onClose}><i /></button>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+// Menú chico de "Más opciones"
+export function MoreMenu({ items, onClose }) {
+  const ref = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    ref.current?.querySelector('button')?.focus();
+    const out = (e) => { if (ref.current && !ref.current.contains(e.target)) closeRef.current(); };
+    const key = (e) => { if (e.key === 'Escape') closeRef.current(); };
+    document.addEventListener('pointerdown', out);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key); };
+  }, []);
+  return (
+    <div className="gmenu" role="menu" ref={ref}>
+      {items.map(([label, fn, danger]) => (
+        <button key={label} type="button" role="menuitem" className={danger ? 'danger' : ''} onClick={() => { onClose(); fn(); }}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+export const authorLine = (u, me) => (me && u.id === me.id ? 'vos' : handleOf(u));
+
+export function Loading({ text = 'Cargando…' }) {
+  return <p className="gload" role="status">{text}</p>;
+}
+
+export function ErrorNote({ error, onRetry }) {
+  return (
+    <div className="gerr" role="alert">
+      <p>{error.status === 0 ? 'No se pudo conectar con el servidor. ¿Está corriendo la API (npm run dev:api)?' : error.message}</p>
+      {onRetry && <button type="button" className="gbtn" onClick={onRetry}>Reintentar</button>}
+    </div>
+  );
+}

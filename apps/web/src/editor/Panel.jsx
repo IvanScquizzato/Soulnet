@@ -132,7 +132,7 @@ export function TsBar({ s, cur, onApply, onEdit, onGalHere, chipsRef }) {
           const id = t ? t.id : 'base';
           return <TsChip key={id} t={t} s={s} pressed={id === cur} onClick={() => onApply(id)} />;
         })}
-        <button type="button" className="tsc add" onClick={onEdit}>Editar estilos</button>
+        {onEdit && <button type="button" className="tsc add" onClick={onEdit}>Editar estilos</button>}
         <button type="button" className="tsc add" aria-label="Poner la galería después de este párrafo" onClick={onGalHere}>Galería acá</button>
       </div>
     </div>

@@ -4,6 +4,7 @@ import { clean, TSDEF } from './clean.js';
 import { PRESETS, presetWith, surprise } from './presets.js';
 import { samplePts, NPTS, inside } from './shapes.js';
 import { absBox } from './tree.js';
+import { resolveKeep, storedH } from './keep.js';
 
 const ids = (s) => s.layers.map((l) => l.id);
 const get = (s, id) => s.layers.find((l) => l.id === id);
@@ -222,5 +223,35 @@ describe('estilos completos y Sorpréndeme con elementos anidados', () => {
       expect(tx).not.toHaveProperty('in');
       expect(t.layers.some((l) => l.kind === 'tex' && l.in === tx.id)).toBe(true);
     }
+  });
+});
+
+describe('keep: elementos que mantienen su forma', () => {
+  const base = (o) => clean({ layers: [{ id: 'e1', kind: 'fig', space: 'post', shape: 'circle', x: 0.5, y: 0.5, w: 0.4, h: 0.2, color: '#ff0000', ...o }] });
+  it('clean() guarda keep solo si es true', () => {
+    expect(base({ keep: true }).layers[0].keep).toBe(true);
+    expect(base({ keep: 'sí' }).layers[0].keep).toBeUndefined();
+    expect(base({}).layers[0].keep).toBeUndefined();
+  });
+  it('resolveKeep pasa el alto (en fracciones del ancho) a fracciones del alto de la referencia', () => {
+    const s = base({ keep: true });
+    // post de 400 × 200: alto 0.2 del ancho = 80 px = 0.4 del alto
+    expect(resolveKeep(s, { W: 400, H: 200 }).s.layers[0].h).toBeCloseTo(0.4);
+    // si el post se alarga al doble, el elemento sigue midiendo 80 px de alto
+    expect(resolveKeep(s, { W: 400, H: 400 }).s.layers[0].h).toBeCloseTo(0.2);
+    // sin keep no cambia
+    expect(resolveKeep(base({}), { W: 400, H: 200 }).s.layers[0].h).toBe(0.2);
+    expect(storedH(s.layers[0], 0.4, { W: 400, H: 200 })).toBeCloseTo(0.2);
+  });
+  it('lo de adentro usa como referencia la caja ya resuelta de su contenedor', () => {
+    const s = clean({ layers: [
+      { id: 'e1', kind: 'group', space: 'post', keep: true, x: 0.5, y: 0.5, w: 0.5, h: 0.25 },
+      { id: 'e2', kind: 'fig', in: 'e1', keep: true, shape: 'circle', x: 0.5, y: 0.5, w: 0.5, h: 0.25, color: '#00ff00' },
+    ] });
+    const { s: r, ref } = resolveKeep(s, { W: 400, H: 200 });
+    // el grupo: 200 × 100 px; el círculo: 100 px de ancho y 50 px de alto = la mitad del alto del grupo
+    expect(r.layers[0].h).toBeCloseTo(0.5);
+    expect(ref.get('e2')).toEqual({ W: 200, H: 100 });
+    expect(r.layers[1].h).toBeCloseTo(0.5);
   });
 });

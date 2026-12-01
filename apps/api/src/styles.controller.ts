@@ -176,29 +176,36 @@ export class StylesController {
     return v as Prisma.StyleVersionGetPayload<{ select: S }>;
   }
 
-  private async style(id: string, me?: string) {
-    const s = await this.db.style.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        name: true,
-        createdAt: true,
-        originalAuthor: { select: userSelect },
-        versions: { where: visibleTo(me), orderBy: { number: 'asc' }, select: versionSelect },
-        _count: { select: { savedBy: true } },
-        savedBy: { where: { userId: me ?? '' }, select: { userId: true } },
-      },
-    });
-    if (!s || !s.versions.length) throw new NotFoundException('No existe ese estilo o no lo podés ver');
-    return {
-      id: s.id,
-      name: s.name,
-      createdAt: s.createdAt,
-      originalAuthor: userView(s.originalAuthor),
-      savedCount: s._count.savedBy, // cuántos usuarios lo tienen guardado
-      savedByMe: s.savedBy.length > 0,
-      versions: s.versions.map(versionView),
-    };
+  private style(id: string, me?: string) {
+    return styleSummary(this.db, id, me);
   }
 }
 
+// Un estilo con sus versiones visibles para `me`, y los datos de la última (para dibujar su muestra).
+export async function styleSummary(db: PrismaService, id: string, me?: string) {
+  const s = await db.style.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      name: true,
+      createdAt: true,
+      originalAuthor: { select: userSelect },
+      versions: { where: visibleTo(me), orderBy: { number: 'asc' }, select: versionSelect },
+      _count: { select: { savedBy: true } },
+      savedBy: { where: { userId: me ?? '' }, select: { userId: true } },
+    },
+  });
+  if (!s || !s.versions.length) throw new NotFoundException('No existe ese estilo o no lo podés ver');
+  const last = s.versions[s.versions.length - 1];
+  const latest = await db.styleVersion.findUniqueOrThrow({ where: { id: last.id }, select: versionFullSelect });
+  return {
+    id: s.id,
+    name: s.name,
+    createdAt: s.createdAt,
+    originalAuthor: userView(s.originalAuthor),
+    savedCount: s._count.savedBy, // cuántos usuarios lo tienen guardado
+    savedByMe: s.savedBy.length > 0,
+    versions: s.versions.map(versionView),
+    latest: versionFullView(latest),
+  };
+}

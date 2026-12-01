@@ -104,6 +104,8 @@ export const RANGE = {
 export const HEX = /^#[0-9a-f]{6}$/i;
 export const TS_ID = /^t\d{1,6}$/;
 export const RUN_STYLE = /^(base|t\d{1,6})$/;
+// la fuente propia de un fragmento (`f`): el id de una fuente del catálogo (las 13 familias u otra agregada por un usuario)
+export const FONT_REF = /^[A-Za-z0-9_-]{1,40}$/;
 export const ASSET_ID = /^a\d{1,6}$/;
 export const IMGURL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 export const MAX_IMG = 4e6;

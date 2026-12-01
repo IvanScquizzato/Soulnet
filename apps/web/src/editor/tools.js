@@ -15,7 +15,9 @@ const sizeRanges = [
   { t: 'range', bl: 1, k: 'w', label: 'Ancho', min: 0.05, max: 2, step: 0.01, f: pct },
   { t: 'range', bl: 1, k: 'h', label: 'Alto', min: 0.05, max: 2, step: 0.01, f: pct },
 ];
-const shapeCtl = [{ t: 'shapes', ih: 'shape' }, ...sizeRanges];
+// mantener la forma: el alto sigue al ancho, así el elemento no se estira si el post se alarga
+const keepCtl = { t: 'keep' };
+const shapeCtl = [{ t: 'shapes', ih: 'shape' }, ...sizeRanges, keepCtl];
 const trans = (hint) => [
   { t: 'range', bl: 1, ih: 'soft', k: 'soft', label: 'Distancia de transición', min: 0, max: 1, step: 0.01, f: pct },
   { t: 'hint', text: hint },
@@ -36,6 +38,13 @@ export const TOOLS = [
         ['paletas', 'Solo colores', [{ t: 'palettes' }]],
         ['azar', 'Sorpréndeme', [{ t: 'azar' }]],
       ],
+      // con tus estilos a mano: Mis estilos va primera (elegir el estilo y la versión que se modifica)
+      mine: [
+        ['mis', 'Mis estilos', [{ t: 'mystyles' }]],
+        ['completos', 'Estilos completos', [{ t: 'presets' }]],
+        ['paletas', 'Solo colores', [{ t: 'palettes' }]],
+        ['azar', 'Sorpréndeme', [{ t: 'azar' }]],
+      ],
     },
   },
   {
@@ -44,6 +53,7 @@ export const TOOLS = [
       // Base
       base: [
         ['tipo', 'Tipografía', [{ t: 'fonts' }]],
+        ['tnombre', 'Tipografía del nombre', [{ t: 'fonts', nm: 1 }, { t: 'hint', text: 'La del nombre visible en el encabezado de tu post. Su color es el de acento.' }]],
         ['tam', 'Tamaño', [{ t: 'range', k: 'size', label: 'Tamaño de letra', min: 12, max: 40, step: 1, f: px }]],
         ['color', 'Color', [{ t: 'swatch', targets: [['text', 'Texto'], ['accent', 'Acento']], hint: 'El acento tiñe tu nombre, el avatar y los efectos.' }]],
         ['estilo', 'Estilo', [{ t: 'toggles', items: [['bold', 'Negrita'], ['italic', 'Itálica'], ['upper', 'Mayúsculas']] }, { t: 'seg', k: 'align', o: ALIGN }]],
@@ -120,7 +130,7 @@ export const TOOLS = [
         space,
         ['cont', 'Texto', [{ t: 'eltext' }]],
         ['testilo', 'Estilo', [{ t: 'elts', ih: 'ts' }, { t: 'seg', bl: 1, k: 'align', o: ALIGN }]],
-        ['caja', 'Caja', sizeRanges],
+        ['caja', 'Caja', [...sizeRanges, keepCtl]],
         order,
       ],
       image: [
@@ -137,7 +147,7 @@ export const TOOLS = [
         ['gforma', 'Forma', [{ t: 'shapes', ih: 'shape' }, { t: 'hint', text: 'La toman las figuras, texturas e imágenes del grupo que tienen la forma "Del grupo". El grupo en sí no recorta.' }]],
         ['gtrans', 'Transición', [{ t: 'range', bl: 1, ih: 'soft', k: 'soft', label: 'Distancia de transición', min: 0, max: 1, step: 0.01, f: pct }, { t: 'hint', text: 'La toman los elementos del grupo que tienen la transición "Del grupo".' }]],
         ['gtexto', 'Estilo de texto', [{ t: 'elts', ih: 'ts' }, { t: 'hint', text: 'Lo toman los campos de texto del grupo que tienen el estilo "Del grupo".' }]],
-        ['caja', 'Caja', [...sizeRanges, { t: 'hint', text: 'Lo de adentro se mueve y se escala con la caja del grupo.' }]],
+        ['caja', 'Caja', [...sizeRanges, keepCtl, { t: 'hint', text: 'Lo de adentro se mueve y se escala con la caja del grupo.' }]],
         order,
       ],
     },

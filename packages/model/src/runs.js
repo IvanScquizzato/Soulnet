@@ -1,5 +1,14 @@
-// Operaciones puras sobre el texto (lista de fragmentos { t, s }).
+// Operaciones puras sobre el texto (lista de fragmentos { t, s, f? }).
+// Por carácter se maneja una clave: el estilo de texto (`s`) y, si tiene, la fuente propia (`s@f`).
 import { MAX_LEN } from './constants.js';
+
+export const runKey = (r) => (r.f ? r.s + '@' + r.f : r.s);
+export function fromKey(k) {
+  const i = k.indexOf('@');
+  return i < 0 ? { s: k } : { s: k.slice(0, i), f: k.slice(i + 1) };
+}
+// la clave con otra fuente propia (null: la del estilo de texto)
+export const withFont = (k, f) => fromKey(k).s + (f ? '@' + f : '');
 
 export const runsLen = (r) => r.reduce((n, x) => n + x.t.length, 0);
 
@@ -9,7 +18,8 @@ export function flat(runs) {
   const st = [];
   for (const r of runs) {
     t += r.t;
-    for (let i = 0; i < r.t.length; i++) st.push(r.s);
+    const k = runKey(r);
+    for (let i = 0; i < r.t.length; i++) st.push(k);
   }
   return [t, st];
 }
@@ -18,16 +28,21 @@ export function group(t, st) {
   const out = [];
   for (let i = 0; i < t.length; i++) {
     const l = out[out.length - 1];
-    if (l && l.s === st[i]) l.t += t[i];
-    else out.push({ t: t[i], s: st[i] });
+    if (l && l.k === st[i]) l.t += t[i];
+    else out.push({ t: t[i], k: st[i] });
   }
-  return out;
+  return unkey(out);
 }
 
 // El cursor pertenece al fragmento del carácter anterior: así seguir escribiendo continúa ese estilo.
 export function styleAt(runs, p) {
   const [, st] = flat(runs);
   return st.length ? st[Math.max(0, p - 1)] : 'base';
+}
+
+// lo que devuelve group: fragmentos { t, s, f? }
+function unkey(out) {
+  return out.map(({ t, k }) => ({ t, ...fromKey(k) }));
 }
 
 export function applyRange(runs, a, b, s) {
@@ -49,10 +64,17 @@ export function insertAt(runs, a, b, str, s) {
   };
 }
 
-// Al eliminar un estilo de texto, lo que lo usaba vuelve a Base.
+// Una fuente propia (o ninguna: null) en [a, b), sin cambiar el estilo de texto de cada carácter.
+export function applyFont(runs, a, b, f) {
+  const [t, st] = flat(runs);
+  for (let i = a; i < b; i++) st[i] = withFont(st[i], f);
+  return group(t, st);
+}
+
+// Al eliminar un estilo de texto, lo que lo usaba vuelve a Base (con su fuente propia, si tenía).
 export function dropStyle(runs, id) {
   const [t, st] = flat(runs);
-  return group(t, st.map((x) => (x === id ? 'base' : x)));
+  return group(t, st.map((x) => { const r = fromKey(x); return r.s === id ? withFont('base', r.f) : x; }));
 }
 
 // En qué carácter del texto va la galería: justo después del salto de línea que cierra el párrafo número `at`.

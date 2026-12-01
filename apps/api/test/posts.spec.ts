@@ -23,6 +23,12 @@ describe('publicar', () => {
     expect(p).toMatchObject({ deleted: false, likeCount: 0, likedByMe: false, replyCount: 0, gallery: null });
   });
 
+  it('un fragmento puede tener su propia fuente, si existe en el catálogo', async () => {
+    const { a, v } = await setup();
+    const p = await newPost(c, a, v, { text: [{ t: 'uno ', s: 'base', f: 'inter' }, { t: 'dos', s: 'base', f: 'no-existe' }] });
+    expect(p.text).toEqual([{ t: 'uno ', s: 'base', f: 'inter' }, { t: 'dos', s: 'base' }]);
+  });
+
   it('necesita texto y una versión que el usuario pueda ver', async () => {
     const { a, b, v } = await setup();
     expect((await as(c, a).post('/posts', { styleVersionId: v, text: [] })).status).toBe(400);

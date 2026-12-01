@@ -46,8 +46,14 @@ export class PostsController {
   @Post()
   async create(@Me() me: string, @Body(new Zod(CreatePost)) b: z.infer<typeof CreatePost>) {
     // texto y galería pasan por el modelo compartido (principio 2)
-    const text = cleanRuns(b.text);
+    let text = cleanRuns(b.text) as { t: string; s: string; f?: string }[] | null;
     if (!text || !text.length) throw new BadRequestException('El post necesita texto');
+    // la fuente propia de un fragmento tiene que existir en el catálogo; si no, el fragmento usa la de su estilo
+    const fids = [...new Set(text.map((r) => r.f).filter((f): f is string => !!f))];
+    if (fids.length) {
+      const ok = new Set((await this.db.font.findMany({ where: { id: { in: fids } }, select: { id: true } })).map((f) => f.id));
+      text = cleanRuns(text.map((r) => (r.f && !ok.has(r.f) ? { t: r.t, s: r.s } : r))) as typeof text;
+    }
     const gallery = cleanGallery(b.gallery, text) as { at: number; items: GalleryItem[] } | null;
 
     const version = await this.db.styleVersion.findFirst({

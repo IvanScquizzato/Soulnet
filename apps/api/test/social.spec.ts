@@ -153,3 +153,57 @@ describe('feed', () => {
     expect((await as(c, a).get('/feed')).body.items).toEqual([]);
   });
 });
+
+describe('feed "Siguiendo"', () => {
+  it('muestra los posts de quienes sigo, del más nuevo al más viejo, sin respuestas', async () => {
+    const a = await user(c, 'ana');
+    const b = await user(c, 'beto');
+    const d = await user(c, 'dani');
+    const sb = await newStyle(c, b);
+    const sd = await newStyle(c, d);
+    const p1 = await newPost(c, b, sb.versions[0].id);
+    await newPost(c, d, sd.versions[0].id); // de alguien que no sigo
+    const p2 = await newPost(c, b, sb.versions[0].id);
+    await newPost(c, b, sb.versions[0].id, { replyToId: p1.id });
+    await as(c, a).put('/users/beto/follow');
+    const r1 = await as(c, a).get('/feed/following?limit=1');
+    expect(r1.body.items.map((p: any) => p.id)).toEqual([p2.id]);
+    const r2 = await as(c, a).get(`/feed/following?limit=1&cursor=${r1.body.next}`);
+    expect(r2.body.items.map((p: any) => p.id)).toEqual([p1.id]);
+    expect(r2.body.next).toBeNull();
+  });
+});
+
+describe('perfil: respuestas, me gusta y estilos', () => {
+  it('lista las respuestas, los posts que le gustaron y los estilos guardados de un usuario', async () => {
+    const a = await user(c, 'ana');
+    const b = await user(c, 'beto');
+    const s = await newStyle(c, a);
+    const p = await newPost(c, a, s.versions[0].id);
+    const r = await newPost(c, b, s.versions[0].id, { replyToId: p.id });
+    expect((await as(c).get('/users/beto/replies')).body.items.map((x: any) => x.id)).toEqual([r.id]);
+    expect((await as(c).get('/users/ana/replies')).body.items).toEqual([]);
+
+    await as(c, b).put(`/posts/${p.id}/like`);
+    await as(c, b).put(`/posts/${r.id}/like`);
+    const l1 = await as(c).get('/users/beto/likes?limit=1');
+    expect(l1.body.items.map((x: any) => x.id)).toEqual([r.id]);
+    const l2 = await as(c).get(`/users/beto/likes?limit=1&cursor=${l1.body.next}`);
+    expect(l2.body.items.map((x: any) => x.id)).toEqual([p.id]);
+    expect(l2.body.next).toBeNull();
+
+    // ana tiene su estilo guardado; la versión ya es pública (publicó un post con ella)
+    const st = (await as(c).get('/users/ana/styles')).body;
+    expect(st.map((x: any) => x.id)).toEqual([s.id]);
+    expect(st[0].latest).toMatchObject({ number: 1, postCount: 2, styleName: 'Mi estilo' });
+    expect(st[0].latest.data.font).toBe('vt323');
+  });
+
+  it('no muestra estilos sin ninguna versión visible para quien pregunta', async () => {
+    await user(c, 'ana');
+    const a = (await as(c).get('/users/ana')).body.id;
+    await newStyle(c, a); // versión 1 privada
+    expect((await as(c).get('/users/ana/styles')).body).toEqual([]);
+    expect((await as(c, a).get('/users/ana/styles')).body).toHaveLength(1);
+  });
+});

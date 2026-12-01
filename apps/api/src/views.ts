@@ -49,6 +49,10 @@ export const versionSelect = {
   publishedAt: true,
   createdAt: true,
   author: { select: userSelect },
+  // el estilo al que pertenece (para la hoja de Estilo del pie del post)
+  style: { select: { name: true, originalAuthor: { select: userSelect } } },
+  // cuántos posts usan esta versión (métrica; los borrados no cuentan)
+  _count: { select: { posts: { where: { deletedAt: null } } } },
 } satisfies Prisma.StyleVersionSelect;
 
 type VersionRow = Prisma.StyleVersionGetPayload<{ select: typeof versionSelect }>;
@@ -58,7 +62,10 @@ export const versionView = (v: VersionRow) => ({
   styleId: v.styleId,
   number: v.number,
   name: v.name,
+  styleName: v.style.name,
+  originalAuthor: userView(v.style.originalAuthor),
   author: userView(v.author),
+  postCount: v._count.posts,
   basedOnId: v.basedOnId,
   isPublic: v.isPublic,
   publishedAt: v.publishedAt,

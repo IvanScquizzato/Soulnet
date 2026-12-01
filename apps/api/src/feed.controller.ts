@@ -5,7 +5,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { Me } from './auth.js';
 import { PrismaService } from './prisma.service.js';
 import { postSelect, postView } from './views.js';
-import { Page, PageQuery, Zod } from './zod.js';
+import { Page, PageQuery, Zod, page } from './zod.js';
 
 @Controller('feed')
 export class FeedController {
@@ -26,5 +26,20 @@ export class FeedController {
       items: items.map((r) => postView(r.post)),
       next: rows.length > q.limit ? String(items[items.length - 1].position) : null,
     };
+  }
+
+  // "Siguiendo": los posts (sin respuestas) de quienes sigo, del más nuevo al más viejo.
+  // TODO(producto): CLAUDE.md deja pendiente el algoritmo de la feed; mientras tanto, orden cronológico.
+  @Get('following')
+  async following(@Me() me: string, @Query(new Zod(PageQuery)) q: Page) {
+    const rows = await this.db.post.findMany({
+      where: { replyToId: null, author: { followers: { some: { followerId: me } } } },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: q.limit + 1,
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      select: postSelect(me),
+    });
+    const r = page(rows, q.limit);
+    return { items: r.items.map(postView), next: r.next };
   }
 }
