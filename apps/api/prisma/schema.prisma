@@ -56,6 +56,11 @@ model Post {
   replyToId      String?
   replyTo        Post?        @relation("Replies", fields: [replyToId], references: [id])
   replies        Post[]       @relation("Replies")
+  // Una cita: el post que este cita. Solo a uno publicado antes y no borrado al citarlo, nunca a sí mismo (restricción
+  // CHECK en la migración), así que tampoco puede haber ciclos. Si el citado se borra después, la cita se conserva.
+  quoteId        String?
+  quote          Post?        @relation("Quotes", fields: [quoteId], references: [id])
+  quotedBy       Post[]       @relation("Quotes")
   styleVersionId String
   styleVersion   StyleVersion @relation(fields: [styleVersionId], references: [id])
   text           Json // lista de fragmentos { t, s }, limpia con cleanRuns()
@@ -69,6 +74,7 @@ model Post {
 
   @@index([authorId, publishedAt])
   @@index([replyToId, publishedAt])
+  @@index([quoteId])
   @@index([styleVersionId])
 }
 

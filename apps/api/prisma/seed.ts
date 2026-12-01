@@ -25,7 +25,7 @@ async function main() {
     const username = p.handle.replace(/^@/, '').replace(/[^a-z0-9_]/gi, '_').toLowerCase();
     let u = await db.user.findUnique({ where: { username } });
     if (!u) u = await db.user.create({ data: { username, displayName: p.name, feed: { create: {} } } });
-    let post = await db.post.findFirst({ where: { authorId: u.id, replyToId: null } });
+    let post = await db.post.findFirst({ where: { authorId: u.id, replyToId: null, quoteId: null } });
     if (!post) {
       const at = new Date(Date.now() - (minutes -= 90) * 60_000 - 90 * 60_000);
       const style = await db.style.create({
@@ -70,6 +70,15 @@ async function main() {
     const v = await db.post.findUniqueOrThrow({ where: { id: martu.post }, select: { styleVersionId: true } });
     await db.post.create({
       data: { authorId: martu.id, replyToId: lu.post, styleVersionId: v.styleVersionId, text: [{ t: 'eso es sospechoso. revisá los tests.', s: 'base' }] },
+    });
+  }
+
+  // una cita: el tercero cita el post del primero, con su propio estilo
+  const third = users[2];
+  if (lu && third && !(await db.post.findFirst({ where: { quoteId: lu.post } }))) {
+    const v = await db.post.findUniqueOrThrow({ where: { id: third.post }, select: { styleVersionId: true } });
+    await db.post.create({
+      data: { authorId: third.id, quoteId: lu.post, styleVersionId: v.styleVersionId, text: [{ t: 'esto lo tienen que ver todos', s: 'base' }] },
     });
   }
 

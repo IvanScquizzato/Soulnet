@@ -22,7 +22,9 @@ function Slide({ it, src }) {
 
 // `index` / `onIndex`: qué elemento se ve (opcional; si no, lo maneja la galería). `noFocusTap`: en la pestaña Texto,
 // tocar la galería no abre el teclado ni mueve el cursor.
-export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap }) {
+// `still`: en la mini de una cita la galería no se desliza: muestra su primer elemento con su indicador, y los videos
+// muestran su primer cuadro (no se reproducen ni tienen botón de sonido). `maxH`: su caja se acota a ese alto (px).
+export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap, still, maxH }) {
   const [own, setOwn] = useState(0);
   const n = items.length;
   const i = Math.max(0, Math.min(n - 1, index ?? own));
@@ -60,6 +62,7 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap })
   // el ícono del sonido y el botón de reproducir siguen al video que se ve
   useEffect(() => {
     const el = root.current;
+    if (!el) return undefined; // la galería quieta de una cita
     const up = () => tick((x) => x + 1);
     el.addEventListener('play', up, true);
     el.addEventListener('pause', up, true);
@@ -72,7 +75,7 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap })
   }, []);
 
   const onDown = (e) => {
-    if (n < 2 || e.button > 0) return;
+    if (still || n < 2 || e.button > 0) return;
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), on: false, dx: 0 };
   };
   const onMove = (e) => {
@@ -148,6 +151,18 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap })
     return <i key={it.id} className={c} />;
   });
   const css = galCss(s, items);
+  if (still) {
+    return (
+      <div className="gal" data-still="1" data-i="0" data-dots={s.galDots} data-many={n > 1 ? '1' : undefined} aria-hidden="true"
+        style={maxH ? { ...css.box, aspectRatio: 'auto', height: maxH + 'px' } : css.box}>
+        <div className="gv" style={css.clip}>
+          <div className="gt">{items.slice(0, 1).map((it) => <Slide key={it.id} it={it} src={srcOf(it.id)} />)}</div>
+        </div>
+        <div className="gd">{dots}</div>
+        <div className="gc">{`1/${n}`}</div>
+      </div>
+    );
+  }
   return (
     <div
       ref={root} className="gal" contentEditable={false} suppressContentEditableWarning tabIndex={0} role="group" aria-roledescription="galería"

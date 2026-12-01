@@ -2,6 +2,8 @@
 // Arriba de todo queda el post respondido y un rótulo con la cantidad de respuestas. Una respuesta a una respuesta va
 // con más sangría, unida a la anterior por una línea. Debajo del post respondido, un botón para responder: responder no
 // lleva a otra pantalla, los pasos para publicar se abren ahí mismo, con tu respuesta justo debajo del post que respondés.
+// `first` (?first=<id>): la respuesta que va primera, con las suyas debajo (se llega tocando "Responde a" en las
+// respuestas de un perfil).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import FeedView from '../FeedView.jsx';
 import { api } from '../api.js';
@@ -39,16 +41,16 @@ async function loadTree(id) {
   return out;
 }
 
-export default function Thread({ id }) {
+export default function Thread({ id, first = null }) {
   const app = useApp();
   const { me } = app;
   const fv = useRef(null);
   // al volver a esta entrada del historial: lo que ya se había cargado y dónde estaba (viewstate.js); se actualiza por
   // detrás, sin que la transición tenga que esperar
-  const saved = useViewState(() => ({ thread: { id, posts, depths, at: fv.current && fv.current.snap() } }));
-  const back = saved && saved.thread && saved.thread.id === id ? saved.thread : null;
-  // si se llegó tocando el post, se ve enseguida (mientras cargan sus respuestas)
-  const [posts, setPosts, act] = usePostList(back ? back.posts : peek.has(id) ? [peek.get(id)] : []);
+  const saved = useViewState(() => ({ thread: { id, first, posts, depths, at: fv.current && fv.current.snap() } }));
+  const back = saved && saved.thread && saved.thread.id === id && saved.thread.first === first ? saved.thread : null;
+  // si se llegó tocando el post (o el "Responde a" de una respuesta), se ve enseguida, mientras cargan sus respuestas
+  const [posts, setPosts, act] = usePostList(back ? back.posts : peek.has(id) ? [peek.get(id), ...(first && peek.has(first) ? [peek.get(first)] : [])] : []);
   const [depths, setDepths] = useState(back ? back.depths : { [id]: -1 });
   // dónde se vuelve: adonde estaba al volver a esta entrada, o al cerrar una respuesta sin publicarla
   const at = useRef(back ? back.at : null);
@@ -65,6 +67,19 @@ export default function Thread({ id }) {
     try {
       const top = toPost(await api.post(id));
       let tree = await loadTree(id);
+      // la respuesta elegida va primera, con las suyas (las que siguen con más nivel) enseguida debajo
+      if (first) {
+        const i = tree.findIndex((t) => t.p.id === first);
+        if (i >= 0) {
+          let j = i + 1;
+          while (j < tree.length && tree[j].depth > tree[i].depth) j++;
+          tree = [...tree.slice(i, j), ...tree.slice(0, i), ...tree.slice(j)];
+        } else {
+          // no entró entre las que se cargan de una vez: se pide aparte
+          const f = toPost(await api.post(first));
+          if (f.replyToId === id) tree = [{ p: f, depth: 0 }, ...tree];
+        }
+      }
       if (fresh) tree = [{ p: toPost(fresh), depth: 0 }, ...tree.filter((t) => t.p.id !== fresh.id)];
       const d = { [top.id]: -1 };
       for (const t of tree) d[t.p.id] = t.depth;
@@ -75,7 +90,7 @@ export default function Thread({ id }) {
     } catch (e) {
       setState({ loading: false, error: e });
     }
-  }, [id, setPosts, fresh]);
+  }, [id, first, setPosts, fresh]);
   useEffect(() => { load(); }, [load]);
 
   const top = posts[0];
@@ -137,7 +152,7 @@ export default function Thread({ id }) {
         items={items}
         restore={at.current}
         waiting={state.loading && !posts.length}
-        focusKey={fresh && !state.loading ? fresh.id : null}
+        focusKey={fresh && !state.loading ? fresh.id : first}
         centerFirst
         head={(
           <>

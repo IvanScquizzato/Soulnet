@@ -220,7 +220,7 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 .sub.solo .ey{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2}
 .sub.solo[aria-pressed=true]{border-style:solid}
 .solo .sdim{opacity:.12!important;transition:opacity .2s}
-.solo .slot:not(.mine),.solo .note,.solo .mine-lbl,.solo #mine>.ph,.solo #mine>.pb,.solo #mine>.pf,.solo #mine>.pa,.solo #mine>.bdr{opacity:.12;transition:opacity .2s}
+.solo .slot:not(.mine),.solo .note,.solo .mine-lbl,.solo #mine>.ph,.solo #mine>.pb,.solo #mine>.pf,.solo #mine>.pa,.solo #mine>.qt,.solo #mine>.bdr{opacity:.12;transition:opacity .2s}
 .solo #mine{box-shadow:none!important}.solo .mine::before{opacity:.3}
 
 /* Sorpréndeme y animaciones */
@@ -285,3 +285,17 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 .vrow{margin-top:-2px}
 .vchip{flex:none;height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:var(--soft);font-size:14px;font-weight:500;white-space:nowrap}
 .vchip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+/* cita: el post citado en miniatura, al final del contenido del post que cita (en la capa del contenido, como el texto).
+   La mini se arma con el ancho de un post y se achica entera (.qin); el "×" para quitarla no se achica. */
+.post>.qt,.post>.qline{position:relative;z-index:3;margin-top:12px}
+.qt{display:block}
+.qin{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+.qtap{cursor:pointer;border-radius:8px;-webkit-tap-highlight-color:transparent}
+.qtap:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+.qx{position:absolute;z-index:8;top:0;right:0;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;background:none;cursor:pointer;pointer-events:auto}
+.qx u{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:rgba(16,16,20,.82);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.35)}
+.qx svg{width:15px;height:15px}
+.qt.qgone{padding:14px 44px;border-radius:14px;background:rgba(16,16,20,.78);border:1px dashed rgba(255,255,255,.3);color:var(--mutew,rgba(255,255,255,.68));font:500 14px var(--ui);letter-spacing:0;text-transform:none;font-style:normal;text-shadow:none;text-align:center}
+/* "Cita un post de @usuario": al final de la mini, en la fuente de la aplicación */
+.qline{font:500 14px var(--ui);letter-spacing:0;text-transform:none;font-style:normal;text-shadow:none;opacity:.72}

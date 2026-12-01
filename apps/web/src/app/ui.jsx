@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { fontStack } from '@soulnet/model/constants';
 import { bgHex } from '@soulnet/model/color';
 import { PostCard, AroundBehind } from '../components/Post.jsx';
+import Quote from '../components/Quote.jsx';
 import { FOOT } from '../components/icons.jsx';
 import { go, href, parse } from './router.js';
 import { markSectionNav } from './viewstate.js';
@@ -78,11 +79,15 @@ export function BottomNav({ me, at }) {
   );
 }
 
-// Pie del post: Respuestas (con la cantidad), Me gusta (con la cantidad), Estilo y Compartir. Teñido con el color del post.
+// Pie del post: Respuestas (con la cantidad), Citar (con la cantidad de posts que lo citan), Me gusta (con la cantidad),
+// Estilo y Compartir. Teñido con el color del post.
+// Citar abre Nuevo post en el paso de escribir, con la cita al final (el post se pasa por `peek`, así se ve enseguida).
 export function Actions({ p, onLike, onStyle, onShare }) {
+  const q = p.quoteCount || 0;
   return (
     <div className="pa">
       <a href={href('/post/' + p.id)} onClick={() => { setHero(p.id); peek.set(p.id, p); }} aria-label={p.replyCount === 0 ? 'Respuestas: ninguna todavía' : p.replyCount === 1 ? 'Ver la respuesta' : `Ver las ${p.replyCount} respuestas`}>{I.reply}<b>{fmtCount(p.replyCount)}</b></a>
+      <a href={href('/nuevo?quote=' + encodeURIComponent(p.id))} onClick={() => peek.set(p.id, p)} aria-label={`Citar este post (${q === 0 ? 'nadie lo citó todavía' : q === 1 ? 'lo cita 1 post' : `lo citan ${q} posts`})`}>{I.quote}<b>{fmtCount(q)}</b></a>
       <button type="button" aria-label="Me gusta" aria-pressed={p.likedByMe ? 'true' : 'false'} style={p.likedByMe ? { color: p.s.accent } : undefined} onClick={() => onLike(p)}>
         {I.heart(p.likedByMe)}<b>{fmtCount(p.likeCount)}</b>
       </button>
@@ -90,6 +95,13 @@ export function Actions({ p, onLike, onStyle, onShare }) {
       <button type="button" className="sq" aria-label="Compartir el enlace" onClick={() => onShare(p)}>{I.share}</button>
     </div>
   );
+}
+
+// Tocar la cita abre el post citado: la mini viaja y crece desde su lugar hasta arriba de sus respuestas.
+export function openQuote(q, card) {
+  setHero(q.id, card);
+  peek.set(q.id, q);
+  go('/post/' + q.id);
 }
 
 // El contenido de un lugar de la feed: un post con lo de Alrededor, o el aviso de que fue borrado.
@@ -103,6 +115,7 @@ export function PostNode({ p, act }) {
       <PostCard
         s={p.s} assets={p.assets} meta={p.meta} runs={p.runs} gallery={p.gallery} media={p.media}
         onWho={() => go('/u/' + p.author.username)}
+        quote={p.quote ? <Quote q={p.quote} onOpen={act.noOpen ? null : openQuote} /> : null}
         footer={<Actions p={p} {...act} />}
       />
     </>
@@ -114,21 +127,31 @@ export const feedItems = (posts, act, extra = () => ({})) => posts.map((p) => ({
   key: p.id, s: p.s, assets: p.assets, node: <PostNode p={p} act={act} />, ...extra(p),
 }));
 
-// sangría por nivel de una respuesta (unida a la anterior por una línea)
+// sangría por nivel de una respuesta (unida a la anterior por una línea), en las respuestas de un post
 export const REPLY_INDENT = 22;
 
-// Las respuestas de un perfil: cada una debajo del post al que responde, con el mismo diseño que en las respuestas de
-// un post (más sangría y unida a él por una línea). Si varias seguidas responden al mismo post, se muestra una sola vez.
-// El post respondido puede repetirse más abajo, así que su key es otra (pid sigue siendo su id).
-export const replyItems = (posts, act) => posts.flatMap((p, i) => {
-  const out = [];
-  const to = p.replyTo;
-  if (to && !(i > 0 && posts[i - 1].replyToId === p.replyToId)) {
-    out.push({ key: 'to:' + p.id, pid: to.id, s: to.s, assets: to.assets, node: <PostNode p={to} act={act} /> });
-  }
-  out.push({ key: p.id, s: p.s, assets: p.assets, node: <PostNode p={p} act={act} />, indent: to ? REPLY_INDENT : 0, line: !!to });
-  return out;
-});
+// "Responde a @usuario", arriba de cada respuesta de un perfil. Tocarlo lleva a las respuestas del post al que responde,
+// con esta respuesta como primera (y viaja hasta su lugar nuevo). `to`: ese post (viene con la respuesta).
+// TODO(producto): pedido del usuario, todavía no está en CLAUDE.md (que dice que el perfil usa la sangría y la línea).
+export function ReplyTo({ p, to }) {
+  const who = !to ? 'un post' : to.deleted ? 'un post borrado' : handleOf(to.author);
+  const open = () => {
+    if (to) peek.set(to.id, to);
+    peek.set(p.id, p);
+    setHero(p.id);
+    go(`/post/${encodeURIComponent(p.replyToId)}?first=${encodeURIComponent(p.id)}`);
+  };
+  return (
+    <button type="button" className="grto" onClick={open} aria-label={`Responde a ${who}. Ver las respuestas de ese post, empezando por esta.`}>
+      Responde a <b>{who}</b>
+    </button>
+  );
+}
+
+// Las respuestas de un perfil: cada una con "Responde a @usuario" arriba (sin el post al que responde).
+export const replyItems = (posts, act) => posts.map((p) => ({
+  key: p.id, s: p.s, assets: p.assets, node: <PostNode p={p} act={act} />, before: <ReplyTo p={p} to={p.replyTo} />,
+}));
 
 // Muestra de un estilo: "Aa" con su tipografía y sus colores.
 export function StyleTile({ s, size = 56, label = 'Aa', ring }) {

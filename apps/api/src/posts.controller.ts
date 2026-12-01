@@ -2,6 +2,8 @@
 // - Al publicar se elige una versión de estilo entre las que el usuario puede ver; si es una versión privada suya,
 //   pasa a ser pública.
 // - Una respuesta es un post con "replyToId"; se ve debajo del post que responde, no en la feed.
+// - Un post puede citar a otro ("quoteId"): solo a uno publicado antes y que no esté borrado. Si el citado se borra
+//   después, la cita se conserva (y muestra que fue borrado).
 // - Borrar un post solo lo marca como borrado: se conservan todos sus datos y sus respuestas.
 import {
   BadRequestException,
@@ -35,6 +37,8 @@ const CreatePost = z.object({
   // fotos y videos de la galería: id del modelo ("m1"…) → id del Archivo subido
   media: z.record(z.string(), z.string().max(40)).optional(),
   replyToId: z.string().max(40).optional(),
+  // el post que cita (publicado antes, no borrado y que no sea él mismo)
+  quoteId: z.string().max(40).optional(),
 });
 
 type GalleryItem = { id: string; type: 'image' | 'video'; ar: number; dur?: number };
@@ -65,6 +69,15 @@ export class PostsController {
     if (b.replyToId && !(await this.db.post.findUnique({ where: { id: b.replyToId }, select: { id: true } })))
       throw new BadRequestException('El post al que respondés no existe');
 
+    // la fecha del post nuevo se fija acá, para comparar con la del citado
+    const now = new Date();
+    if (b.quoteId) {
+      const q = await this.db.post.findUnique({ where: { id: b.quoteId }, select: { deletedAt: true, publishedAt: true } });
+      if (!q) throw new BadRequestException('El post que citás no existe');
+      if (q.deletedAt) throw new BadRequestException('No se puede citar un post borrado');
+      if (q.publishedAt >= now) throw new BadRequestException('Solo se puede citar un post publicado antes');
+    }
+
     const links: { mediaId: string; fileId: string; position: number }[] = [];
     if (gallery) {
       const media = b.media ?? {};
@@ -87,6 +100,8 @@ export class PostsController {
         data: {
           authorId: me,
           replyToId: b.replyToId,
+          quoteId: b.quoteId,
+          publishedAt: now,
           styleVersionId: version.id,
           text: text as Prisma.InputJsonValue,
           gallery: gallery ? (gallery as Prisma.InputJsonValue) : Prisma.JsonNull,

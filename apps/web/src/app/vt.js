@@ -16,17 +16,24 @@ if (typeof document !== 'undefined' && !canVT) document.documentElement.classLis
 const reduce = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let hero = null;
-// el post que se va a transformar en la vista siguiente (por su id)
-export const setHero = (id) => { hero = id; };
+let heroHint = null;
+// el post que se va a transformar en la vista siguiente (por su id). `el`: la tarjeta que se tocó, si no es la del post
+// en su lugar de la feed (la mini de una cita, que viaja y crece hasta arriba de las respuestas del citado)
+export const setHero = (id, el = null) => { heroHint = el || (id === hero ? heroHint : null); hero = id; };
 
 function heroEl() {
   if (!hero) return null;
   const vh = window.innerHeight;
-  for (const el of document.querySelectorAll(`.slot[data-pid="${CSS.escape(hero)}"] .post`)) {
+  // solo si se ve: si está fuera de la pantalla, no viaja desde ahí
+  const seen = (el) => {
     const r = el.getBoundingClientRect();
-    // solo si se ve: si está fuera de la pantalla, no viaja desde ahí
-    if (r.bottom > 0 && r.top < vh && r.height > 0) return el;
-  }
+    return r.bottom > 0 && r.top < vh && r.height > 0;
+  };
+  if (heroHint && heroHint.isConnected && seen(heroHint)) return heroHint;
+  const id = CSS.escape(hero);
+  for (const el of document.querySelectorAll(`.slot[data-pid="${id}"] .post`)) if (seen(el)) return el;
+  // si no está en la vista como post, la mini de una cita que lo muestra (al volver de sus respuestas)
+  for (const el of document.querySelectorAll(`.qt[data-qid="${id}"] .post`)) if (seen(el)) return el;
   return null;
 }
 const clearHero = () => {

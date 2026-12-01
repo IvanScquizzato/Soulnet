@@ -10,6 +10,7 @@ import { spacePosts } from '../render/gap.js';
 import { vtPreparing } from './vt.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
+const BOTTOM_BAR = 100; // lo que ocupa abajo la barra de navegación, con su margen (px)
 
 // items: [{ key, pid (id del post, si no es key), s (estilo limpio o null), assets, indent (px), line (unida a la anterior), before (nodo antes del post),
 //           node (el contenido del post) }]
@@ -190,7 +191,12 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
         // lo que hay entre el borde de arriba del contenido y el primer post (la cabecera, su margen, un rótulo)
         const feed = feedRef.current;
         const off = first.getBoundingClientRect().top - feed.getBoundingClientRect().top - (parseFloat(getComputedStyle(feed).paddingTop) || 0);
-        feed.style.paddingTop = Math.max(padTop + safe, c - first.offsetHeight / 2 - off) + 'px';
+        // si no hay nada arriba, también lo que sobresale lo de Alrededor del primer post por arriba, así no queda
+        // debajo de la barra (con algo arriba, ya lo cuenta su margen: ver spacePosts). Como mucho, hasta donde el post
+        // todavía entra entero arriba de la barra de abajo (lo que sobresale suele ser una transición que se desvanece).
+        const room = Math.max(0, st.clientHeight - padTop - safe - first.offsetHeight - BOTTOM_BAR);
+        const over = headEl.current && headEl.current.offsetHeight ? 0 : Math.min(ov[0].top, room);
+        feed.style.paddingTop = Math.max(padTop + safe + over, c - first.offsetHeight / 2 - off) + 'px';
       }
       const f = focus.current;
       const k = f ? itemsRef.current.findIndex((it) => it.key === f.key) : -1;

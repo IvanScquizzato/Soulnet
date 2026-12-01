@@ -83,7 +83,8 @@ export function useRoute() {
       arrive(sectionOf(next), isNew);
       // el post que viaja: al avanzar, el de las respuestas a las que se entra; al volver, el de las que se dejan.
       // Si no hay un post de por medio, ninguno (si quedara marcado el de antes, flotaría sobre la vista que se va).
-      const pid = (r) => (r.parts[0] === 'post' && r.parts[1]) || null;
+      // (si se llega desde "Responde a", viaja la respuesta que se tocó, que queda primera)
+      const pid = (r) => (r.parts[0] === 'post' && r.parts[1] && (r.query.first || r.parts[1])) || null;
       setHero(dir === 'back' || dir === 'down' ? pid(cur.current) : pid(next));
       cur.current = next;
       vt(() => setR(next), dir);

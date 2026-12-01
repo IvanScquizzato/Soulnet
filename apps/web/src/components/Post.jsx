@@ -6,6 +6,7 @@ import { cleanGallery } from '@soulnet/model/clean';
 import { galPos, splitRuns } from '@soulnet/model/runs';
 import { LayerList } from './Layers.jsx';
 import Gallery from './Gallery.jsx';
+import Quote from './Quote.jsx';
 import { StillActions } from './icons.jsx';
 import { fontFamilyOf } from '../render/fontreg.js';
 import { resolveKeep } from '@soulnet/model/keep';
@@ -60,12 +61,14 @@ function Body({ s, runs, gallery, media }) {
 }
 
 // La tarjeta del post. `body` reemplaza el texto (tu post usa el editor); `overlay` va encima de todo;
-// `footer` reemplaza el pie (en la aplicación, las acciones del post).
+// `footer` reemplaza el pie (en la aplicación, las acciones del post). `quote`: lo que va al final del contenido, después
+// del texto y de la galería y antes del pie (la cita de otro post). `mini`: la tarjeta de la mini de una cita, sin lo de
+// Alrededor y sin pie.
 // Lo que no pertenece al post (el @usuario, la fecha, el pie y las iniciales del avatar) va en la fuente de la
 // aplicación; el nombre visible usa la tipografía del nombre (`nameFont`).
 // Orden de pintado dentro de la tarjeta: elementos del post, capa del borde, contenido (texto y galería) y lo de
 // Alrededor que va delante.
-export function PostCard({ s, assets, meta, runs, gallery, media, body, overlay, footer, onWho, cardRef, id }) {
+export function PostCard({ s, assets, meta, runs, gallery, media, body, overlay, footer, onWho, cardRef, id, quote, mini }) {
   const initials = meta.name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const nameFont = fontStack(s.nameFont && s.nameFont !== 'base' ? s.nameFont : s.font);
   const inset = `-${s.border}px`;
@@ -82,9 +85,11 @@ export function PostCard({ s, assets, meta, runs, gallery, media, body, overlay,
         <LayerList list={roots(rs, 'post')} s={rs} assets={assets} />
       </div>
       <div className="bdr" style={borderCss(s)} />
-      <div className="aw af" style={{ inset }}>
-        <LayerList list={aroundOf(rs, true)} s={rs} assets={assets} />
-      </div>
+      {!mini && (
+        <div className="aw af" style={{ inset }}>
+          <LayerList list={aroundOf(rs, true)} s={rs} assets={assets} />
+        </div>
+      )}
       {(() => {
         const inner = (
           <>
@@ -102,7 +107,8 @@ export function PostCard({ s, assets, meta, runs, gallery, media, body, overlay,
           : <div className="ph" style={st}>{inner}</div>;
       })()}
       {body || <Body s={s} runs={runs} gallery={gallery} media={media} />}
-      {footer || <StillActions replies={meta.comments || 0} likes={meta.likes || 0} />}
+      {quote}
+      {!mini && (footer || <StillActions replies={meta.comments || 0} quotes={meta.quotes || 0} likes={meta.likes || 0} />)}
       {overlay}
     </article>
   );
@@ -127,7 +133,7 @@ export const SampleSlot = memo(function SampleSlot({ post, slotRef, indent = 0, 
   return (
     <div className={'slot' + (line ? ' tl' : '')} ref={slotRef} style={indent ? { marginLeft: indent } : undefined}>
       <AroundBehind s={post.s} assets={post.assets || null} />
-      <PostCard s={post.s} meta={post} runs={post.runs} gallery={gallery} media={post.media} assets={post.assets || null} />
+      <PostCard s={post.s} meta={post} runs={post.runs} gallery={gallery} media={post.media} assets={post.assets || null} quote={post.quote ? <Quote q={post.quote} /> : null} />
     </div>
   );
 });

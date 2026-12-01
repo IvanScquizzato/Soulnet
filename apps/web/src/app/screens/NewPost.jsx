@@ -5,6 +5,9 @@
 // 2. Escribir: el texto del post, con una tipografía a elegir entre las del estilo (primero) y tus fuentes guardadas,
 //    y debajo, agregar fotos o videos. Nada más: no hay pestañas ni botón "Listo". Se publica directamente, y se puede
 //    volver al paso 1 sin perder lo escrito.
+// Citar (`?quote=<id>`, desde el pie de un post): arranca en el paso 2 con el último estilo y la última versión que usaste
+// (si no tenés ningún estilo, eligiendo), y tu post muestra la cita al final, con un "×" para quitarla. Atrás lleva a
+// elegir el estilo, con lo escrito y con la cita.
 // Cada paso tiene su entrada en el historial (Atrás del sistema vuelve al paso anterior). Al publicar, los pasos se
 // sacan del historial: Atrás nunca vuelve a un formulario ya completado.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -21,10 +24,11 @@ import { readMedia } from '../../editor/media.js';
 import Editor from '../../App.jsx';
 import FeedView from '../FeedView.jsx';
 import { api } from '../api.js';
-import { styleOf, handleOf, asSample } from '../convert.js';
+import { styleOf, handleOf, asSample, toPost } from '../convert.js';
 import { useApp, lastStyle, setLastStyle } from '../ctx.js';
 import { replace } from '../router.js';
-import { clearCache, feedPreview } from '../store.js';
+import { clearCache, feedPreview, peek } from '../store.js';
+import Quote from '../../components/Quote.jsx';
 import { ensureFile } from '../upload.js';
 import SaveSheet, { nextName, saveStyleDoc, loadVersion } from '../SaveSheet.jsx';
 import { TopBar, BackBtn, StyleTile, I, Loading, ErrorNote, PostNode } from '../ui.jsx';
@@ -32,7 +36,7 @@ import { vt } from '../vt.js';
 import { bgHex } from '@soulnet/model/color';
 
 const EMPTY = { runs: [], gallery: null, media: {} };
-const NOACT = { onLike: () => {}, onStyle: () => {}, onShare: () => {} };
+const NOACT = { onLike: () => {}, onStyle: () => {}, onShare: () => {}, noOpen: true };
 const keepFocus = (e) => e.preventDefault(); // tocar la barra no cierra el teclado ni pierde la selección
 let staleSeen = null;
 
@@ -55,6 +59,12 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
   // la versión de la que parte la pantalla de creación ("+" en las versiones) o null ("Nuevo": un estilo nuevo)
   const [createBase, setCreateBase] = useState(null);
   const [busy, setBusy] = useState(false);
+  // el post que se cita (o null): llega desde el pie del post (ya cargado) o se pide a la API
+  const quoteId = !reply && query.quote ? query.quote : null;
+  const [quote, setQuote] = useState(() => {
+    const q = quoteId && peek.get(quoteId);
+    return q && !q.deleted ? q : null;
+  });
   const textRef = useRef(null);
   const fileRef = useRef(null);
   const galAtReq = useRef(null);
@@ -123,19 +133,28 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
     (async () => {
       try {
         const ls = lastStyle();
-        const list = await loadStyles([query.style, reply && ls ? ls.styleId : null]);
+        const list = await loadStyles([query.style, (reply || quoteId) && ls ? ls.styleId : null]);
         if (off) return;
         const want = query.style ? { id: query.style, n: +query.v || 0 } : ls ? { id: ls.styleId, n: ls.n } : null;
         const st = (want && list.find((x) => x.id === want.id)) || list[0];
         if (st) {
           const n = want && want.id === st.id && st.versions.some((v) => v.number === want.n) ? want.n : st.latest.number;
           setSel({ id: st.id, n });
-          // una respuesta arranca escribiendo, con el último estilo que usaste
-          if (reply) goStep('write');
+          // una respuesta o una cita arranca escribiendo, con el último estilo que usaste
+          if (reply || quoteId) goStep('write');
         }
       } catch (e) { if (!off) setErr(e); }
     })();
     api.myFonts().then((l) => { if (!off) { registerFonts(l); setFonts(l); } }).catch(() => {});
+    // el post que se cita, si no llegó ya cargado (por ejemplo, al recargar la página)
+    if (quoteId && !quote) {
+      api.post(quoteId).then((raw) => {
+        if (off) return;
+        const q = toPost(raw);
+        if (q.deleted) app.toast('Ese post fue borrado: no se puede citar.');
+        else setQuote(q);
+      }).catch((e) => { if (!off) app.toast(e.message); });
+    }
     return () => { off = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -216,7 +235,8 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
         }
       }
       const p = await api.createPost({
-        styleVersionId: v.id, text: draft.runs, gallery: draft.gallery, media, ...(reply ? { replyToId: reply.top.id } : {}),
+        styleVersionId: v.id, text: draft.runs, gallery: draft.gallery, media,
+        ...(reply ? { replyToId: reply.top.id } : {}), ...(quote ? { quoteId: quote.id } : {}),
       });
       setLastStyle({ styleId: v.styleId, n: v.number, name: v.styleName, bg: bgHex(s), accent: s.accent });
       clearCache();
@@ -258,13 +278,15 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
 
   // ---------- la vista previa ----------
   const meta = { name: me.displayName, handle: '@' + me.username, time: 'ahora' };
+  // la cita, al final de tu post: el "×" la quita y el post pasa a ser un post común. Tocarla no hace nada.
+  const quoteNode = quote && <Quote q={quote} onRemove={() => setQuote(null)} keepFocus={step === 'write'} />;
   const mineNode = (body, tap) => (
     <div className={tap ? 'np-tap' : 'np-mine'} {...(tap ? {
       role: 'button', tabIndex: 0, 'aria-label': 'Escribir el post con este estilo', onClick: tap,
       onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(); } },
     } : {})}>
       <AroundBehind s={s} assets={assets} />
-      <PostCard s={s} assets={assets} meta={meta} body={body} footer={<StillActions />} />
+      <PostCard s={s} assets={assets} meta={meta} body={body} footer={<StillActions />} quote={quoteNode} />
     </div>
   );
   const galEl = draft.gallery && s && (
@@ -301,7 +323,7 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
     return (
       <>
         <Editor
-          preview={preview} reply={!!reply} me={meta}
+          preview={preview} reply={!!reply} me={meta} quote={quote} onRemoveQuote={() => setQuote(null)}
           doc={{
             ...(createBase ? styleOf(createBase) : { s: clean(null), assets: {} }),
             runs: draft.runs.length ? draft.runs : [{ t: '', s: 'base' }], gallery: draft.gallery, media: draft.media, base: createBase,

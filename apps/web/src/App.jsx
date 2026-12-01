@@ -20,6 +20,7 @@ import { setStage, slotP, setFeedTick, clearFeedTick, setFeedAnimated } from './
 import { galPlay } from './render/gallery.js';
 import { spacePosts } from './render/gap.js';
 import { PostCard, AroundBehind, SampleSlot } from './components/Post.jsx';
+import Quote from './components/Quote.jsx';
 import Gallery from './components/Gallery.jsx';
 import { SoloCtx } from './components/Layers.jsx';
 import Handles from './components/Handles.jsx';
@@ -75,7 +76,9 @@ const LOCK = <svg className="lk" viewBox="0 0 24 24" aria-hidden="true"><rect x=
 // preview: los posts de la vista previa, con null en el lugar de tu post (cada uno puede traer `indent` y `line`, como en
 // las respuestas). reply: es una respuesta. lib: { styles, load(styleId, n) } (tus estilos, para Mis estilos).
 // onClose(doc) recibe el documento tal como está (el texto y la galería que se pusieron para probar pasan al post).
-export default function App({ doc, preview, me, title, primaryLabel, busy, onPrimary, onClose, reply, lib }) {
+// quote: el post que tu post cita (se ve al final, con un "×" que llama a onRemoveQuote); un toque sobre la cita elige
+// el elemento del post que está debajo.
+export default function App({ doc, preview, me, title, primaryLabel, busy, onPrimary, onClose, reply, lib, quote, onRemoveQuote }) {
   const appMode = !!onClose;
   const init = useMemo(() => (doc ? fromDoc(doc) : loadSaved()), []); // eslint-disable-line react-hooks/exhaustive-deps
   // la feed de la vista previa: los posts de tu feed (o los de ejemplo) con tu post en el medio
@@ -1072,6 +1075,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
                         gal={mineGal} galAt={gallery ? gallery.at : null} onRedraw={sched}
                       />
                     )}
+                    quote={quote ? <Quote q={quote} onRemove={onRemoveQuote} /> : null}
                     overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" isFeed={false} {...handleProps} />}
                   />
                 </div>

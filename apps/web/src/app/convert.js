@@ -48,12 +48,15 @@ export function toPost(p) {
     media,
     version: p.style,
     likeCount: p.likeCount,
+    quoteCount: p.quoteCount || 0,
     likedByMe: p.likedByMe,
+    // el post que cita (con su estilo, su texto y su galería) y, si el citado cita a otro, el @usuario de ese otro
+    quote: p.quote ? { ...toPost(p.quote), quotesUser: p.quote.quotesUser || null } : null,
   };
 }
 
 // Para la vista previa del editor: los posts de la feed con la forma de los posts de ejemplo.
 export const asSample = (p) => ({
-  s: p.s, runs: p.runs, gallery: p.gallery, media: p.media, assets: p.assets,
-  name: p.meta.name, handle: p.meta.handle, time: p.meta.time, likes: p.likeCount, comments: p.replyCount,
+  s: p.s, runs: p.runs, gallery: p.gallery, media: p.media, assets: p.assets, quote: p.quote,
+  name: p.meta.name, handle: p.meta.handle, time: p.meta.time, likes: p.likeCount, comments: p.replyCount, quotes: p.quoteCount,
 });

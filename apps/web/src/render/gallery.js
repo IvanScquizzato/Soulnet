@@ -20,7 +20,7 @@ export const reduceMotion = typeof matchMedia === 'function' ? matchMedia('(pref
 // Los videos se reproducen solos, sin sonido y en bucle, mientras su post está centrado (|p| < 0.15) y son los que
 // se ven en la galería; se pausan al salir. Con "reducir movimiento" no se reproducen solos (salvo que se toque play).
 export function galPlay(root = document) {
-  root.querySelectorAll('.gal').forEach((el) => {
+  root.querySelectorAll('.gal:not([data-still])').forEach((el) => {
     const slot = el.closest('.slot');
     const on = !!slot && Math.abs(slotP(slot)) < 0.15;
     const i = +el.dataset.i || 0;

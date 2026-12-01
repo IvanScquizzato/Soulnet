@@ -92,10 +92,12 @@ export const versionFullView = (v: VersionFullRow) => ({
 
 // ---------- Posts ----------
 
-export const postSelect = (me?: string) =>
+// Lo de un post en sí (sin su cita).
+const postBaseSelect = (me?: string) =>
   ({
     id: true,
     replyToId: true,
+    quoteId: true,
     publishedAt: true,
     deletedAt: true,
     text: true,
@@ -103,16 +105,26 @@ export const postSelect = (me?: string) =>
     author: { select: userSelect },
     styleVersion: { select: versionFullSelect },
     galleryFiles: { select: { mediaId: true, fileId: true } },
-    _count: { select: { likes: true, replies: true } },
+    // las citas que cuentan son las de posts no borrados
+    _count: { select: { likes: true, replies: true, quotedBy: { where: { deletedAt: null } } } },
     likes: { where: { userId: me ?? '' }, select: { userId: true } },
   }) satisfies Prisma.PostSelect;
 
+// Un post y, si cita a otro, el citado (con su versión de estilo, su texto y su galería). Del post que cite el citado,
+// solo el @usuario de su autor (la mini no muestra su propia cita).
+export const postSelect = (me?: string) =>
+  ({
+    ...postBaseSelect(me),
+    quote: { select: { ...postBaseSelect(me), quote: { select: { author: { select: { username: true } } } } } },
+  }) satisfies Prisma.PostSelect;
+
+type PostBaseRow = Prisma.PostGetPayload<{ select: ReturnType<typeof postBaseSelect> }>;
 type PostRow = Prisma.PostGetPayload<{ select: ReturnType<typeof postSelect> }>;
 
 type GalleryJson = { at: number; items: { id: string; type: string; ar: number; dur?: number }[] } | null;
 
 // Un post borrado conserva todos sus datos, pero se muestra solo que fue borrado (y sus respuestas siguen).
-export const postView = (p: PostRow) => {
+const postBaseView = (p: PostBaseRow) => {
   const base = {
     id: p.id,
     author: userView(p.author),
@@ -126,10 +138,22 @@ export const postView = (p: PostRow) => {
   return {
     ...base,
     deleted: false as const,
+    quoteId: p.quoteId,
     text: p.text,
     style: versionFullView(p.styleVersion),
     gallery: g && { at: g.at, items: g.items.map((it) => ({ ...it, url: fileUrl(files[it.id]) })) },
     likeCount: p._count.likes,
+    quoteCount: p._count.quotedBy,
     likedByMe: p.likes.length > 0,
   };
+};
+
+// Si el post cita a otro, va con el citado (`quote`); si el citado cita a su vez a otro, solo el @usuario de ese otro
+// (`quote.quotesUser`). Un post borrado no muestra nada, tampoco su cita.
+export const postView = (p: PostRow) => {
+  const v = postBaseView(p);
+  if (v.deleted || !p.quote) return v;
+  const q = p.quote;
+  const qv = postBaseView(q);
+  return { ...v, quote: qv.deleted ? qv : { ...qv, quotesUser: q.quote ? q.quote.author.username : null } };
 };

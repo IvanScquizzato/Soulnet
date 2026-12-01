@@ -129,7 +129,7 @@ export default function Root() {
 
   let screen;
   const [a, b] = route.parts;
-  if (a === 'post' && b) screen = <Thread key={b} id={b} />;
+  if (a === 'post' && b) screen = <Thread key={b + '|' + (route.query.first || '')} id={b} first={route.query.first || null} />;
   else if (a === 'u' && b) screen = <Profile key={b} username={b} />;
   else if (a === 'estilos') screen = <MyStyles />;
   else if (a === 'nuevo') screen = <NewPost key={route.path + JSON.stringify(route.query)} query={route.query} />;

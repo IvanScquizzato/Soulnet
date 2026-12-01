@@ -135,3 +135,88 @@ describe('borrar', () => {
     await expect(c.db.post.delete({ where: { id: p.id } })).rejects.toThrow();
   });
 });
+
+describe('citas', () => {
+  it('un post cita a otro: se sirve con el citado (su versión de estilo, su texto y su galería)', async () => {
+    const { a, b, v } = await setup();
+    const img = await upload(c, a, 'image', 'image/png', png(), { width: 2, height: 1 });
+    const p = await newPost(c, a, v, { text: [{ t: 'Uno\nDos', s: 'base' }], gallery: { at: 1, items: [{ id: 'm1', type: 'image', ar: 2 }] }, media: { m1: img } });
+    const q = await newPost(c, b, v, { text: [{ t: 'mirá esto', s: 'base' }], quoteId: p.id });
+    expect(q.quoteId).toBe(p.id);
+    expect(q.quote).toMatchObject({ id: p.id, deleted: false, text: [{ t: 'Uno\nDos', s: 'base' }], quotesUser: null });
+    expect(q.quote.style).toMatchObject({ id: v });
+    expect(q.quote.style.data.font).toBe('vt323');
+    expect(q.quote.gallery.items[0].url).toBe(`http://api.test/files/${img}`);
+    // un post que cita no es una respuesta: no cuenta como respuesta y aparece en el perfil
+    expect((await as(c).get(`/posts/${p.id}`)).body).toMatchObject({ replyCount: 0, quoteCount: 1 });
+    expect((await as(c).get('/users/beto/posts')).body.items.map((x: any) => x.id)).toEqual([q.id]);
+    // un post que no cita no trae cita
+    expect(p.quoteId).toBeNull();
+    expect(p.quote).toBeUndefined();
+  });
+
+  it('se puede citar una respuesta y un post propio', async () => {
+    const { a, b, v } = await setup();
+    const p = await newPost(c, a, v);
+    const r = await newPost(c, b, v, { replyToId: p.id });
+    expect((await newPost(c, a, v, { quoteId: r.id })).quote.id).toBe(r.id);
+    expect((await newPost(c, a, v, { quoteId: p.id })).quote.id).toBe(p.id);
+  });
+
+  it('no se puede citar un post que no existe, que está borrado o que se publicó después', async () => {
+    const { a, b, v } = await setup();
+    const quote = (quoteId: string) => as(c, b).post('/posts', { styleVersionId: v, text: [{ t: 'x', s: 'base' }], quoteId });
+    await newPost(c, a, v); // la versión pasa a ser pública
+    expect((await quote('no-existe')).status).toBe(400);
+
+    const gone = await newPost(c, a, v);
+    await as(c, a).del(`/posts/${gone.id}`);
+    expect((await quote(gone.id)).status).toBe(400);
+
+    const later = await newPost(c, a, v);
+    await c.db.post.update({ where: { id: later.id }, data: { publishedAt: new Date(Date.now() + 60_000) } });
+    expect((await quote(later.id)).status).toBe(400);
+  });
+
+  it('un post no se puede citar a sí mismo', async () => {
+    const { a, v } = await setup();
+    const p = await newPost(c, a, v);
+    await expect(c.db.post.update({ where: { id: p.id }, data: { quoteId: p.id } })).rejects.toThrow();
+  });
+
+  it('la cantidad de citas no cuenta los posts borrados', async () => {
+    const { a, b, v } = await setup();
+    const p = await newPost(c, a, v);
+    const q1 = await newPost(c, b, v, { quoteId: p.id });
+    await newPost(c, a, v, { quoteId: p.id });
+    expect((await as(c).get(`/posts/${p.id}`)).body.quoteCount).toBe(2);
+    await as(c, b).del(`/posts/${q1.id}`);
+    expect((await as(c).get(`/posts/${p.id}`)).body.quoteCount).toBe(1);
+    // el post borrado no muestra nada, tampoco su cita
+    const g = (await as(c).get(`/posts/${q1.id}`)).body;
+    expect(g.deleted).toBe(true);
+    expect(g.quote).toBeUndefined();
+  });
+
+  it('si el citado se borra después, la cita se conserva y muestra que fue borrado', async () => {
+    const { a, b, v } = await setup();
+    const p = await newPost(c, a, v);
+    const q = await newPost(c, b, v, { quoteId: p.id });
+    await as(c, a).del(`/posts/${p.id}`);
+    const g = (await as(c).get(`/posts/${q.id}`)).body;
+    expect(g.quoteId).toBe(p.id);
+    expect(g.quote).toMatchObject({ id: p.id, deleted: true });
+    expect(g.quote.text).toBeUndefined();
+    // y ya no se puede citar
+    expect((await as(c, b).post('/posts', { styleVersionId: v, text: [{ t: 'x', s: 'base' }], quoteId: p.id })).status).toBe(400);
+  });
+
+  it('si el citado cita a otro post, de ese otro solo viene el @usuario', async () => {
+    const { a, b, v } = await setup();
+    const p1 = await newPost(c, a, v);
+    const p2 = await newPost(c, b, v, { quoteId: p1.id });
+    const p3 = await newPost(c, a, v, { quoteId: p2.id });
+    expect(p3.quote).toMatchObject({ id: p2.id, quoteId: p1.id, quotesUser: 'ana' });
+    expect(p3.quote.quote).toBeUndefined();
+  });
+});
