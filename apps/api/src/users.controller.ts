@@ -80,7 +80,8 @@ export class UsersController {
     return { items: r.items.map(postView), next: r.next };
   }
 
-  // Respuestas del usuario (posts que responden a otro), de la más nueva a la más vieja.
+  // Respuestas del usuario (posts que responden a otro), de la más nueva a la más vieja, cada una con el post al que
+  // responde (replyTo), para mostrarlo arriba de la respuesta.
   @Public()
   @Get('users/:username/replies')
   async replies(@Param('username') name: string, @Query(new Zod(PageQuery)) q: Page, @Me() me?: string) {
@@ -90,10 +91,10 @@ export class UsersController {
       orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
       take: q.limit + 1,
       ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
-      select: postSelect(me),
+      select: { ...postSelect(me), replyTo: { select: postSelect(me) } },
     });
     const r = page(rows, q.limit);
-    return { items: r.items.map(postView), next: r.next };
+    return { items: r.items.map((p) => ({ ...postView(p), replyTo: p.replyTo && postView(p.replyTo) })), next: r.next };
   }
 
   // Posts a los que el usuario les dio me gusta, del me gusta más nuevo al más viejo.

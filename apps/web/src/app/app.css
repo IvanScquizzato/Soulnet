@@ -16,8 +16,9 @@ code{font:12px ui-monospace,Menlo,monospace;background:rgba(255,255,255,.12);pad
 .fv .fbg{background:var(--neutral)}
 .fvl{padding-left:18px;padding-right:18px}
 .fi{position:relative}
-/* una respuesta a una respuesta: más sangría, unida a la anterior por una línea */
-.fi.tl::before{content:'';position:absolute;left:calc(var(--ind) - 15px);top:calc(-1 * var(--gap));width:11px;height:calc(var(--gap) + 34px);border-left:2px solid rgba(255,255,255,.55);border-bottom:2px solid rgba(255,255,255,.55);border-bottom-left-radius:12px;pointer-events:none;filter:drop-shadow(0 0 1px rgba(0,0,0,.6))}
+/* una respuesta a una respuesta: más sangría, unida a la anterior por una línea. La línea va por delante de todo lo
+   de la feed (los posts, lo de Alrededor que va delante de ellos y su pie), y debajo de las barras */
+.fi.tl::before{content:'';position:absolute;z-index:7;left:calc(var(--ind) - 15px);top:calc(-1 * var(--gap));width:11px;height:calc(var(--gap) + 34px);border-left:2px solid rgba(255,255,255,.55);border-bottom:2px solid rgba(255,255,255,.55);border-bottom-left-radius:12px;pointer-events:none;filter:drop-shadow(0 0 1px rgba(0,0,0,.6))}
 /* un post borrado: solo el mensaje, en la fuente y con los colores de la aplicación */
 .gone{padding:22px 20px;border-radius:18px;background:rgba(16,16,20,.78);border:1px dashed rgba(255,255,255,.3);color:var(--mutew);font:500 15px var(--ui);text-align:center}
 

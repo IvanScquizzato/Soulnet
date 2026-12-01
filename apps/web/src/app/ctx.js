@@ -10,7 +10,11 @@ export const useApp = () => useContext(AppCtx);
 export function usePostList(initial = []) {
   const app = useApp();
   const [posts, setPosts] = useState(initial);
-  const patch = useCallback((id, f) => setPosts((list) => list.map((p) => (p.id === id ? { ...p, ...f(p) } : p))), []);
+  // también el post al que responde, si vino con la respuesta (puede estar en la lista solo por eso)
+  const patch = useCallback((id, f) => setPosts((list) => list.map((p) => {
+    const q = p.id === id ? { ...p, ...f(p) } : p;
+    return q.replyTo && q.replyTo.id === id ? { ...q, replyTo: { ...q.replyTo, ...f(q.replyTo) } } : q;
+  })), []);
   const act = useMemo(() => ({
     onLike: async (p) => {
       const on = !p.likedByMe;

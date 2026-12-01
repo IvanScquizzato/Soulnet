@@ -11,7 +11,7 @@ import { vtPreparing } from './vt.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
 
-// items: [{ key, s (estilo limpio o null), assets, indent (px), line (unida a la anterior), before (nodo antes del post),
+// items: [{ key, pid (id del post, si no es key), s (estilo limpio o null), assets, indent (px), line (unida a la anterior), before (nodo antes del post),
 //           node (el contenido del post) }]
 // head: lo que va arriba, antes de los posts (no cuenta como post). El espacio entre posts lo calcula spacePosts:
 // 64 px más lo que sobresalga lo de Alrededor.
@@ -240,7 +240,7 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
           {items.map((it, i) => (
             <div key={it.key} className={'fi' + (it.line ? ' tl' : '') + entryOf(it.key)} style={{ paddingLeft: it.indent || 0, '--ind': (it.indent || 0) + 'px' }}>
               {it.before}
-              <div className={'slot' + (it.s ? '' : ' gone-slot')} data-pid={it.key} ref={(el) => { slotEls.current[i] = el; }}>{it.node}</div>
+              <div className={'slot' + (it.s ? '' : ' gone-slot')} data-pid={it.pid || it.key} ref={(el) => { slotEls.current[i] = el; }}>{it.node}</div>
             </div>
           ))}
           {tail && <div ref={tailRef}>{tail}</div>}

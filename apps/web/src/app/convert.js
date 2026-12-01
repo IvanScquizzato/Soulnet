@@ -32,6 +32,8 @@ export function toPost(p) {
     id: p.id, author: p.author, replyToId: p.replyToId, replyCount: p.replyCount, publishedAt: p.publishedAt,
     meta: { name: p.author.displayName, handle: handleOf(p.author), time: timeAgo(p.publishedAt) },
   };
+  // el post al que responde, si vino con la respuesta (las respuestas de un perfil)
+  if (p.replyTo) base.replyTo = toPost(p.replyTo);
   if (p.deleted) return { ...base, deleted: true, s: null };
   const runs = cleanRuns(p.text) || [];
   const media = {};

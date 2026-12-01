@@ -12,9 +12,9 @@ import NewPost from './NewPost.jsx';
 import { vt, setHero } from '../vt.js';
 import { peek } from '../store.js';
 import { useViewState } from '../viewstate.js';
-import { TopBar, BackBtn, I, PostNode, Avatar, MoreMenu, Loading, ErrorNote, Sheet } from '../ui.jsx';
+import { TopBar, BackBtn, I, PostNode, Avatar, MoreMenu, Loading, ErrorNote, Sheet, REPLY_INDENT } from '../ui.jsx';
 
-const INDENT = 22; // sangría por nivel
+const INDENT = REPLY_INDENT; // sangría por nivel
 const MAX_INDENT = 4; // más allá, no se corre más (el celular es angosto)
 const MAX_DEPTH = 8; // niveles que se cargan de una vez
 const MAX_POSTS = 200;

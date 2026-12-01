@@ -114,6 +114,22 @@ export const feedItems = (posts, act, extra = () => ({})) => posts.map((p) => ({
   key: p.id, s: p.s, assets: p.assets, node: <PostNode p={p} act={act} />, ...extra(p),
 }));
 
+// sangría por nivel de una respuesta (unida a la anterior por una línea)
+export const REPLY_INDENT = 22;
+
+// Las respuestas de un perfil: cada una debajo del post al que responde, con el mismo diseño que en las respuestas de
+// un post (más sangría y unida a él por una línea). Si varias seguidas responden al mismo post, se muestra una sola vez.
+// El post respondido puede repetirse más abajo, así que su key es otra (pid sigue siendo su id).
+export const replyItems = (posts, act) => posts.flatMap((p, i) => {
+  const out = [];
+  const to = p.replyTo;
+  if (to && !(i > 0 && posts[i - 1].replyToId === p.replyToId)) {
+    out.push({ key: 'to:' + p.id, pid: to.id, s: to.s, assets: to.assets, node: <PostNode p={to} act={act} /> });
+  }
+  out.push({ key: p.id, s: p.s, assets: p.assets, node: <PostNode p={p} act={act} />, indent: to ? REPLY_INDENT : 0, line: !!to });
+  return out;
+});
+
 // Muestra de un estilo: "Aa" con su tipografía y sus colores.
 export function StyleTile({ s, size = 56, label = 'Aa', ring }) {
   if (!s) return <span className="stile" style={{ width: size, height: size }} aria-hidden="true" />;

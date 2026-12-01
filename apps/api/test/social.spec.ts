@@ -181,7 +181,10 @@ describe('perfil: respuestas, me gusta y estilos', () => {
     const s = await newStyle(c, a);
     const p = await newPost(c, a, s.versions[0].id);
     const r = await newPost(c, b, s.versions[0].id, { replyToId: p.id });
-    expect((await as(c).get('/users/beto/replies')).body.items.map((x: any) => x.id)).toEqual([r.id]);
+    const rs = (await as(c).get('/users/beto/replies')).body.items;
+    expect(rs.map((x: any) => x.id)).toEqual([r.id]);
+    // cada respuesta trae el post al que responde
+    expect(rs[0].replyTo).toMatchObject({ id: p.id, author: { username: 'ana' }, deleted: false });
     expect((await as(c).get('/users/ana/replies')).body.items).toEqual([]);
 
     await as(c, b).put(`/posts/${p.id}/like`);

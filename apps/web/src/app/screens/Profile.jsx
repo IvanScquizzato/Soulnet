@@ -8,7 +8,7 @@ import { toPost, handleOf, joinedAt, fmtCount, styleOf } from '../convert.js';
 import { useApp, usePostList } from '../ctx.js';
 import { go } from '../router.js';
 import { useViewState } from '../viewstate.js';
-import { TopBar, BackBtn, Seg, BottomNav, Avatar, I, MoreMenu, StyleTile, feedItems, Loading, ErrorNote, authorLine } from '../ui.jsx';
+import { TopBar, BackBtn, Seg, BottomNav, Avatar, I, MoreMenu, StyleTile, feedItems, replyItems, Loading, ErrorNote, authorLine } from '../ui.jsx';
 
 const TABS = [['posts', 'Posts'], ['resp', 'Respuestas'], ['estilos', 'Estilos'], ['megusta', 'Me gusta']];
 const LOAD = { posts: api.userPosts, resp: api.userReplies, megusta: api.userLikes };
@@ -141,7 +141,7 @@ export default function Profile({ username }) {
         ref={fv}
         key={tab}
         restore={at.current}
-        items={tab === 'estilos' ? [] : feedItems(posts, act)}
+        items={tab === 'estilos' ? [] : tab === 'resp' ? replyItems(posts, act) : feedItems(posts, act)}
         waiting={list.loading}
         head={head}
         onNearEnd={() => { if (list.next) load(tab, list.next); }}

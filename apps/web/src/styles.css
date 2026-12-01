@@ -279,7 +279,7 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 /* barra superior de la pantalla de creación en la aplicación */
 .cancel{height:44px;padding:0 10px;border:0;border-radius:22px;background:none;color:var(--ink);font-weight:600;font-size:15px}
 /* vista previa de una respuesta: las respuestas a respuestas, unidas a la anterior por una línea */
-.slot.tl::before{content:'';position:absolute;left:-15px;top:calc(-1 * var(--gap));width:11px;height:calc(var(--gap) + 34px);border-left:2px solid rgba(255,255,255,.55);border-bottom:2px solid rgba(255,255,255,.55);border-bottom-left-radius:12px;pointer-events:none;filter:drop-shadow(0 0 1px rgba(0,0,0,.6))}
+.slot.tl::before{content:'';position:absolute;z-index:7;left:-15px;top:calc(-1 * var(--gap));width:11px;height:calc(var(--gap) + 34px);border-left:2px solid rgba(255,255,255,.55);border-bottom:2px solid rgba(255,255,255,.55);border-bottom-left-radius:12px;pointer-events:none;filter:drop-shadow(0 0 1px rgba(0,0,0,.6))}
 
 /* Estilos → Mis estilos: las versiones del estilo elegido */
 .vrow{margin-top:-2px}
