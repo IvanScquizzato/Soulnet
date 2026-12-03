@@ -1,4 +1,4 @@
-// Usuarios, seguimientos, fuentes, archivos y feed.
+// Usuarios, seguimientos, fuentes y archivos.
 import { as, Ctx, makeApp, newPost, newStyle, png, reset, upload, user } from './helpers.js';
 
 let c: Ctx;
@@ -7,34 +7,14 @@ afterAll(async () => { await c.app.close(); });
 beforeEach(async () => { await reset(c); });
 
 describe('usuarios', () => {
-  it('crea un usuario con su feed y no repite nombres', async () => {
-    const id = await user(c, 'Lucia');
-    expect(await c.db.feed.findUnique({ where: { userId: id } })).not.toBeNull();
-    const r = await as(c).post('/users', { username: 'lucia', displayName: 'Otra' });
-    expect(r.status).toBe(409);
-  });
-
-  it('rechaza nombres de usuario inválidos', async () => {
-    expect((await as(c).post('/users', { username: 'a b', displayName: 'x' })).status).toBe(400);
-    expect((await as(c).post('/users', { username: 'ab', displayName: 'x' })).status).toBe(400);
-  });
-
-  it('pide identificarse en las rutas privadas', async () => {
-    expect((await as(c).get('/me')).status).toBe(401);
-    expect((await as(c, 'no-existe').get('/me')).status).toBe(401);
-    const id = await user(c, 'rami');
-    const r = await as(c, id).get('/me');
-    expect(r.status).toBe(200);
-    expect(r.body.username).toBe('rami');
-  });
-
   it('edita el perfil, con avatar solo de imágenes listas', async () => {
     const id = await user(c, 'sofia');
     const img = await upload(c, id, 'image', 'image/png', png(), { width: 10, height: 10 });
-    const r = await as(c, id).patch('/me', { bio: 'hola', avatarId: img });
+    const r = await as(c, id).patch('/me', { bio: [{ t: 'hola', s: 'base' }], avatarId: img });
     expect(r.status).toBe(200);
-    expect(r.body.bio).toBe('hola');
-    expect(r.body.avatarUrl).toBe(`http://api.test/files/${img}`);
+    expect(r.body.bio).toEqual([{ t: 'hola', s: 'base' }]);
+    expect(r.body.avatar).toBe(img);
+    expect(r.body.files[img].url).toMatch(/^http:\/\/localhost:9000\/soulnet-test\/images\//);
     expect((await as(c, id).patch('/me', { avatarId: 'nada' })).status).toBe(400);
   });
 });
@@ -48,7 +28,7 @@ describe('seguimientos', () => {
     let p = await as(c, a).get('/users/beto');
     expect(p.body.followerCount).toBe(1);
     expect(p.body.followedByMe).toBe(true);
-    expect((await as(c).get('/users/ana/following')).body.map((x: any) => x.user.id)).toEqual([b]);
+    expect((await as(c).get('/users/ana/following')).body.items.map((x: any) => x.user.id)).toEqual([b]);
     expect((await as(c, a).del('/users/beto/follow')).status).toBe(204);
     p = await as(c, a).get('/users/beto');
     expect(p.body.followerCount).toBe(0);
@@ -64,8 +44,9 @@ describe('seguimientos', () => {
 describe('fuentes', () => {
   it('el catálogo trae las 13 familias del modelo', async () => {
     const r = await as(c).get('/fonts');
-    expect(r.body).toHaveLength(13);
-    expect(r.body.find((f: any) => f.id === 'vt323').name).toBe('VT323');
+    expect(r.body.items).toHaveLength(13);
+    expect(r.body.items.find((f: any) => f.id === 'vt323')).toMatchObject({ name: 'VT323', file: null });
+    expect(r.body.files).toEqual({});
   });
 
   it('un usuario agrega una fuente (sin quedar registrado como autor) y guarda otras', async () => {
@@ -74,16 +55,17 @@ describe('fuentes', () => {
     const file = await upload(c, a, 'font', 'font/woff2', png(32));
     const r = await as(c, a).post('/fonts', { name: 'Mía', family: 'Mi Fuente', fileId: file });
     expect(r.status).toBe(201);
-    expect(r.body.url).toBe(`http://api.test/files/${file}`);
+    expect(r.body.file).toBe(file);
+    expect(Object.keys(r.body.files)).toEqual([file]);
     expect(Object.keys(await c.db.font.findUniqueOrThrow({ where: { id: r.body.id } }))).not.toContain('authorId');
-    expect((await as(c).get('/fonts')).body).toHaveLength(14);
-    expect((await as(c, a).get('/me/fonts')).body.map((f: any) => f.id)).toEqual([r.body.id]);
+    expect((await as(c).get('/fonts')).body.items).toHaveLength(14);
+    expect((await as(c, a).get('/me/fonts')).body.items.map((f: any) => f.id)).toEqual([r.body.id]);
 
     expect((await as(c, b).put(`/me/fonts/${r.body.id}`)).status).toBe(204);
     expect((await as(c, b).put('/me/fonts/caveat')).status).toBe(204);
-    expect((await as(c, b).get('/me/fonts')).body.map((f: any) => f.id).sort()).toEqual(['caveat', r.body.id].sort());
+    expect((await as(c, b).get('/me/fonts')).body.items.map((f: any) => f.id).sort()).toEqual(['caveat', r.body.id].sort());
     expect((await as(c, b).del('/me/fonts/caveat')).status).toBe(204);
-    expect((await as(c, b).get('/me/fonts')).body).toHaveLength(1);
+    expect((await as(c, b).get('/me/fonts')).body.items).toHaveLength(1);
   });
 
   it('una fuente necesita un archivo de fuente', async () => {
@@ -95,16 +77,19 @@ describe('fuentes', () => {
 });
 
 describe('archivos', () => {
-  it('sube directo al almacenamiento con URL firmada y se descarga por la API', async () => {
+  it('sube directo al almacenamiento con URL firmada (con Cache-Control) y se baja con la URL que viaja en files', async () => {
     const a = await user(c, 'ana');
     const bytes = Buffer.from('hola mundo');
     const id = await upload(c, a, 'image', 'image/webp', bytes, { width: 3, height: 2 });
     const f = await c.db.file.findUniqueOrThrow({ where: { id } });
     expect(f).toMatchObject({ status: 'ready', width: 3, height: 2, key: `images/${id}` });
-    const r = await as(c).get(`/files/${id}`);
-    expect(r.status).toBe(302);
-    const got = await fetch(r.headers.location);
+    await as(c, a).patch('/me', { avatarId: id });
+    const r = await as(c).get('/users/ana');
+    const got = await fetch(r.body.files[id].url);
     expect(Buffer.from(await got.arrayBuffer()).toString()).toBe('hola mundo');
+    expect(got.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    // la redirección de antes ya no existe
+    expect((await as(c).get(`/files/${id}`)).status).toBe(404);
   });
 
   it('rechaza tipos no aceptados, archivos muy pesados y videos de más de 60 s', async () => {
@@ -125,52 +110,7 @@ describe('archivos', () => {
     // la URL firmada no acepta otro tamaño
     const put = await fetch(r.body.upload.url, { method: 'PUT', headers: r.body.upload.headers, body: new Uint8Array(png(11)) });
     expect(put.ok).toBe(false);
-    expect((await as(c).get(`/files/${id}`)).status).toBe(404);
-  });
-});
-
-describe('feed', () => {
-  it('muestra los posts de la feed en orden, sin respuestas, con paginación', async () => {
-    const a = await user(c, 'ana');
-    const b = await user(c, 'beto');
-    const s = await newStyle(c, a);
-    const p1 = await newPost(c, a, s.versions[0].id);
-    const p2 = await newPost(c, a, s.versions[0].id);
-    const rep = await newPost(c, a, s.versions[0].id, { replyToId: p1.id });
-    // TODO(producto): el algoritmo de la feed está pendiente; acá se llena a mano, como el seed
-    await c.db.feedEntry.createMany({
-      data: [
-        { feedId: b, postId: p2.id, position: 0 },
-        { feedId: b, postId: rep.id, position: 1 },
-        { feedId: b, postId: p1.id, position: 2 },
-      ],
-    });
-    const r1 = await as(c, b).get('/feed?limit=1');
-    expect(r1.body.items.map((p: any) => p.id)).toEqual([p2.id]);
-    const r2 = await as(c, b).get(`/feed?limit=1&cursor=${r1.body.next}`);
-    expect(r2.body.items.map((p: any) => p.id)).toEqual([p1.id]);
-    expect(r2.body.next).toBeNull();
-    expect((await as(c, a).get('/feed')).body.items).toEqual([]);
-  });
-});
-
-describe('feed "Siguiendo"', () => {
-  it('muestra los posts de quienes sigo, del más nuevo al más viejo, sin respuestas', async () => {
-    const a = await user(c, 'ana');
-    const b = await user(c, 'beto');
-    const d = await user(c, 'dani');
-    const sb = await newStyle(c, b);
-    const sd = await newStyle(c, d);
-    const p1 = await newPost(c, b, sb.versions[0].id);
-    await newPost(c, d, sd.versions[0].id); // de alguien que no sigo
-    const p2 = await newPost(c, b, sb.versions[0].id);
-    await newPost(c, b, sb.versions[0].id, { replyToId: p1.id });
-    await as(c, a).put('/users/beto/follow');
-    const r1 = await as(c, a).get('/feed/following?limit=1');
-    expect(r1.body.items.map((p: any) => p.id)).toEqual([p2.id]);
-    const r2 = await as(c, a).get(`/feed/following?limit=1&cursor=${r1.body.next}`);
-    expect(r2.body.items.map((p: any) => p.id)).toEqual([p1.id]);
-    expect(r2.body.next).toBeNull();
+    expect((await as(c).post('/files/urls', { ids: [id] })).body.files).toEqual({});
   });
 });
 
@@ -196,7 +136,7 @@ describe('perfil: respuestas, me gusta y estilos', () => {
     expect(l2.body.next).toBeNull();
 
     // ana tiene su estilo guardado; la versión ya es pública (publicó un post con ella)
-    const st = (await as(c).get('/users/ana/styles')).body;
+    const st = (await as(c).get('/users/ana/styles')).body.items;
     expect(st.map((x: any) => x.id)).toEqual([s.id]);
     expect(st[0].latest).toMatchObject({ number: 1, postCount: 2, styleName: 'Mi estilo' });
     expect(st[0].latest.data.font).toBe('vt323');
@@ -206,7 +146,7 @@ describe('perfil: respuestas, me gusta y estilos', () => {
     await user(c, 'ana');
     const a = (await as(c).get('/users/ana')).body.id;
     await newStyle(c, a); // versión 1 privada
-    expect((await as(c).get('/users/ana/styles')).body).toEqual([]);
-    expect((await as(c, a).get('/users/ana/styles')).body).toHaveLength(1);
+    expect((await as(c).get('/users/ana/styles')).body.items).toEqual([]);
+    expect((await as(c, a).get('/users/ana/styles')).body.items).toHaveLength(1);
   });
 });

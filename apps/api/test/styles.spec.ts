@@ -13,7 +13,7 @@ describe('crear un estilo', () => {
     expect(s).toMatchObject({ name: 'Mi estilo', savedCount: 1, savedByMe: true, originalAuthor: { id: a } });
     expect(s.versions).toHaveLength(1);
     expect(s.versions[0]).toMatchObject({ number: 1, isPublic: false, author: { id: a }, basedOnId: null });
-    expect((await as(c, a).get('/me/styles')).body.map((x: any) => x.style.id)).toEqual([s.id]);
+    expect((await as(c, a).get('/me/styles')).body.items.map((x: any) => x.style.id)).toEqual([s.id]);
   });
 
   it('los datos pasan por clean(): sin claves extra, con rangos y valores por defecto', async () => {
@@ -35,7 +35,8 @@ describe('crear un estilo', () => {
     const layers = [{ kind: 'image', space: 'post', src: 'a1', x: 0.5, y: 0.5, w: 0.5, h: 0.5 }];
     const s = await newStyle(c, a, { data: styleData({ layers }), images: { a1: img, a2: img, malo: img } });
     const v = (await as(c, a).get(`/styles/${s.id}/versions/1`)).body;
-    expect(v.images).toEqual({ a1: `http://api.test/files/${img}` });
+    expect(v.images).toEqual({ a1: img });
+    expect(Object.keys(v.files)).toEqual([img]);
     const r = await as(c, a).post('/styles', { name: 'x', data: styleData({ layers }), images: { a1: 'no-existe' } });
     expect(r.status).toBe(400);
     const vid = await upload(c, a, 'video', 'video/mp4', png(), { width: 2, height: 2, duration: 1 });
@@ -112,10 +113,11 @@ describe('modificar un estilo', () => {
     const s = await newStyle(c, a);
     const p = await newPost(c, a, s.versions[0].id);
     expect((await as(c, a).del(`/me/styles/${s.id}`)).status).toBe(204);
-    expect((await as(c, a).get('/me/styles')).body).toEqual([]);
+    expect((await as(c, a).get('/me/styles')).body.items).toEqual([]);
     const st = (await as(c, a).get(`/styles/${s.id}`)).body;
     expect(st.savedCount).toBe(0);
-    expect((await as(c).get(`/posts/${p.id}`)).body.style.styleId).toBe(s.id);
+    const g = (await as(c).get(`/posts/${p.id}`)).body;
+    expect(g.versions[g.post.styleVersion].styleId).toBe(s.id);
   });
 
   it('una versión no se modifica ni se borra nunca, y una pública no vuelve a ser privada (en la base)', async () => {

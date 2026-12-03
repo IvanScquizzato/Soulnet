@@ -23,8 +23,10 @@ import RichText from '../../editor/RichText.jsx';
 import { readMedia } from '../../editor/media.js';
 import Editor from '../../App.jsx';
 import FeedView from '../FeedView.jsx';
-import { api } from '../api.js';
+import { api, authCode } from '../api.js';
+import { keepDraft } from '../enter.js';
 import { styleOf, handleOf, asSample, toPost } from '../convert.js';
+import { ref } from '../files.js';
 import { useApp, lastStyle, setLastStyle } from '../ctx.js';
 import { replace } from '../router.js';
 import { clearCache, feedPreview, peek } from '../store.js';
@@ -40,18 +42,30 @@ const NOACT = { onLike: () => {}, onStyle: () => {}, onShare: () => {}, noOpen: 
 const keepFocus = (e) => e.preventDefault(); // tocar la barra no cierra el teclado ni pierde la selección
 let staleSeen = null;
 
+// Con un post se publican solo versiones de post: las de perfil se usan en el perfil (o se convierten desde Mis estilos).
+// Un estilo que solo tiene versiones de perfil no aparece.
+const postStyles = (list) => list
+  .map((st) => ({ ...st, versions: st.versions.filter((v) => v.type === 'post') }))
+  .filter((st) => st.versions.length && st.latest.type === 'post');
+
 // reply: { top (el post que se responde), replies: [{ p, indent, line }] } o null. onExit: se cerró (respuestas).
 // onDone(post): se publicó la respuesta.
 export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
   const app = useApp();
-  const { me } = app;
+  // lo que se estaba escribiendo antes de salir a entrar con Google o Apple (enter.js), si era acá
+  const [kept] = useState(() => (app.draft && (reply ? app.draft.replyTo === reply.top.id : !app.draft.replyTo) ? app.draft : null));
+  // si la sesión vence mientras se escribe, se sigue escribiendo; al publicar se pide entrar
+  const meLast = useRef(app.me || (kept && kept.me));
+  if (app.me) meLast.current = app.me;
+  const me = meLast.current || { displayName: '', username: '' };
   const k = useMemo(() => Math.random().toString(36).slice(2), []);
   const [step, setStep] = useState('choose'); // 'choose' | 'write' | 'create'
-  const [styles, setStyles] = useState(null);
+  const [styles, setStyles] = useState(kept ? [kept.style] : null);
+  const [lib, setLib] = useState(null); // todos tus estilos, para la pantalla de creación
   const [err, setErr] = useState(null);
-  const [sel, setSel] = useState(null); // { id, n }
-  const [full, setFull] = useState({}); // `${id}:${n}` -> versión con sus datos
-  const [draft, setDraft] = useState(EMPTY);
+  const [sel, setSel] = useState(kept ? kept.sel : null); // { id, n }
+  const [full, setFull] = useState(kept ? { [`${kept.sel.id}:${kept.sel.n}`]: kept.version } : {}); // `${id}:${n}` -> versión con sus datos
+  const [draft, setDraft] = useState(kept ? kept.draft : EMPTY);
   const [fonts, setFonts] = useState([]);
   const [cur, setCur] = useState('base');
   const [galIdx, setGalIdx] = useState(0);
@@ -62,6 +76,7 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
   // el post que se cita (o null): llega desde el pie del post (ya cargado) o se pide a la API
   const quoteId = !reply && query.quote ? query.quote : null;
   const [quote, setQuote] = useState(() => {
+    if (kept) return kept.quote;
     const q = quoteId && peek.get(quoteId);
     return q && !q.deleted ? q : null;
   });
@@ -125,16 +140,29 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
       for (const st of list) o[`${st.id}:${st.latest.number}`] = st.latest;
       return o;
     });
-    setStyles(list);
-    return list;
+    setLib(list);
+    const posts = postStyles(list);
+    setStyles(posts);
+    return posts;
   };
+  // se piden al abrir y, si faltaban porque la sesión había vencido, al volver a entrar
+  const loaded = useRef(!!kept);
   useEffect(() => {
+    if (kept && app.me) loadStyles([kept.sel.id]).catch(() => { /* queda el que se estaba usando */ });
+    if (kept) {
+      if (!(history.state && history.state.k === k && history.state.pf === 'write')) goStep('write');
+      app.resumed(pendingPublish()); // si no se llegó a entrar, se vuelve a pedir
+      return undefined;
+    }
+    if (loaded.current) return undefined;
     let off = false;
     (async () => {
       try {
         const ls = lastStyle();
         const list = await loadStyles([query.style, (reply || quoteId) && ls ? ls.styleId : null]);
         if (off) return;
+        loaded.current = true;
+        setErr(null);
         const want = query.style ? { id: query.style, n: +query.v || 0 } : ls ? { id: ls.styleId, n: ls.n } : null;
         const st = (want && list.find((x) => x.id === want.id)) || list[0];
         if (st) {
@@ -143,11 +171,16 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
           // una respuesta o una cita arranca escribiendo, con el último estilo que usaste
           if (reply || quoteId) goStep('write');
         }
-      } catch (e) { if (!off) setErr(e); }
+      } catch (e) {
+        if (off) return;
+        // la sesión venció: se pide entrar y se sigue acá; si no, se cierra
+        if (authCode(e)) app.fail(e, { do: reply ? 'reply' : 'stay', id: reply && reply.top.id, why: quoteId ? 'citar este post' : reply ? 'responder' : 'publicar', onCancel: () => history.back() });
+        else setErr(e);
+      }
     })();
     api.myFonts().then((l) => { if (!off) { registerFonts(l); setFonts(l); } }).catch(() => {});
     // el post que se cita, si no llegó ya cargado (por ejemplo, al recargar la página)
-    if (quoteId && !quote) {
+    if (quoteId && !quote && !kept) {
       api.post(quoteId).then((raw) => {
         if (off) return;
         const q = toPost(raw);
@@ -156,7 +189,7 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
       }).catch((e) => { if (!off) app.toast(e.message); });
     }
     return () => { off = true; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [app.epoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // los datos de la versión elegida
   const key = sel && `${sel.id}:${sel.n}`;
@@ -221,9 +254,19 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
     });
   };
 
+  // si la sesión venció, se pide entrar y se publica después; lo escrito no se pierde, tampoco si hay que salir a la
+  // página de Google o Apple
+  const pendingPublish = () => ({
+    do: 'publish', why: reply ? 'responder' : 'publicar',
+    keep: () => keepDraft({ draft, sel, style: st, version: v, quote, replyTo: reply ? reply.top.id : null, me: { displayName: me.displayName, username: me.username } }),
+  });
+  const sending = useRef(false); // un post se publica una sola vez (`busy` recién cambia al volver a dibujar)
   const publish = async () => {
-    if (!v) return;
+    if (!v || sending.current) return;
     if (!draft.runs.some((r) => r.t.trim())) { app.toast('Escribí algo antes de publicar.'); return; }
+    const pending = pendingPublish();
+    if (!app.gate(pending)) return;
+    sending.current = true;
     setBusy(true);
     try {
       // las fotos y videos se suben directo al almacenamiento; el post guarda solo sus ids
@@ -246,11 +289,21 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
       if (reply) exit(() => onDone(p));
       else exit(() => replace('/post/' + p.id));
     } catch (e) {
-      app.toast(e.message || 'No se pudo publicar.');
+      sending.current = false;
+      app.fail(e, pending);
     } finally {
       setBusy(false);
     }
   };
+  // se entró para publicar
+  const taken = useRef(null);
+  useEffect(() => {
+    const a = app.intent;
+    if (!a || a.do !== 'publish' || taken.current === a || !app.me || step !== 'write' || !v) return;
+    taken.current = a;
+    app.setIntent(null);
+    publish();
+  }); // (se mira en cada cambio: depende de lo que ya se cargó)
 
   // ---------- crear un estilo o una versión nueva ----------
   const openCreate = (b) => { setCreateBase(b); goStep('create'); };
@@ -270,14 +323,14 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
       history.replaceState({ pf: 'write', k, d: depth() }, '', location.href);
       toStep('write', false);
     } catch (e) {
-      app.toast(e.message || 'No se pudo guardar.');
+      app.fail(e, { do: 'retry', why: 'guardar este estilo', run: () => saveNew(doc, name, vname) });
     } finally {
       setBusy(false);
     }
   };
 
   // ---------- la vista previa ----------
-  const meta = { name: me.displayName, handle: '@' + me.username, time: 'ahora' };
+  const meta = { name: me.displayName, handle: '@' + me.username, time: 'ahora', avatar: ref(me.avatar) };
   // la cita, al final de tu post: el "×" la quita y el post pasa a ser un post común. Tocarla no hace nada.
   const quoteNode = quote && <Quote q={quote} onRemove={() => setQuote(null)} keepFocus={step === 'write'} />;
   const mineNode = (body, tap) => (
@@ -328,13 +381,13 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
             ...(createBase ? styleOf(createBase) : { s: clean(null), assets: {} }),
             runs: draft.runs.length ? draft.runs : [{ t: '', s: 'base' }], gallery: draft.gallery, media: draft.media, base: createBase,
           }}
-          lib={{ styles, load: loadVersion }}
+          lib={{ styles: lib, load: loadVersion }}
           primaryLabel="Guardar" busy={busy}
           onPrimary={(doc) => setSheet({ doc })}
           // al cancelar se vuelve a elegir el estilo, con lo que se haya escrito
           onClose={(doc) => { setDraft(draftOf(doc)); history.back(); }}
         />
-        {sheet && <SaveSheet base={sheet.doc.base} initial={sheet.doc.base ? '' : nextName(styles)} busy={busy} onSave={(n, vn) => saveNew(sheet.doc, n, vn)} onClose={() => setSheet(null)} />}
+        {sheet && <SaveSheet base={sheet.doc.base} initial={sheet.doc.base ? '' : nextName(lib)} busy={busy} onSave={(n, vn) => saveNew(sheet.doc, n, vn)} onClose={() => setSheet(null)} />}
       </>
     );
   }

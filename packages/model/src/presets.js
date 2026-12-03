@@ -1,6 +1,6 @@
 // Estilos completos, paletas, Sorpréndeme y posts de ejemplo de la feed.
 import { clean, DEF } from './clean.js';
-import { FONTS } from './constants.js';
+import { ENUM, FONTS } from './constants.js';
 import { kidsOf, roots, absBox } from './tree.js';
 
 const full = (c) => [{ shape: 'rect', color: c, x: 0.5, y: 0.5, w: 1, h: 1, soft: 0 }];
@@ -259,7 +259,8 @@ export function presetWith(ps, mine, runs) {
   const map = {};
   const same = (a, b) => JSON.stringify({ ...a, id: 0, name: '' }) === JSON.stringify({ ...b, id: 0, name: '' });
   let mx = Math.max(0, ...[...out.map((t) => t.id), ...runs.map((r) => r.s)].map((x) => +String(x).slice(1) || 0));
-  for (const id of new Set(ps.layers.map((l) => l.ts).filter((x) => x && x !== 'base'))) {
+  // (en un perfil, también el estilo de texto del nombre)
+  for (const id of new Set([...ps.layers.map((l) => l.ts), ps.nameTs].filter((x) => x && x !== 'base'))) {
     const t = ps.textStyles.find((x) => x.id === id);
     if (!t) continue;
     const m = out.find((c) => same(c, t));
@@ -271,7 +272,12 @@ export function presetWith(ps, mine, runs) {
     out.push({ ...t, id: nid, name: nm });
     map[id] = nid;
   }
-  return { ...ps, layers: ps.layers.map((l) => (l.ts && map[l.ts] ? { ...l, ts: map[l.ts] } : l)), textStyles: out };
+  return {
+    ...ps,
+    ...(map[ps.nameTs] ? { nameTs: map[ps.nameTs] } : {}),
+    layers: ps.layers.map((l) => (l.ts && map[l.ts] ? { ...l, ts: map[l.ts] } : l)),
+    textStyles: out,
+  };
 }
 
 // ---------- paletas ----------
@@ -289,14 +295,14 @@ export const PALS = [
 
 // Una paleta pinta la primera figura del post con su color principal, las demás figuras (post y alrededor, también las
 // que están dentro de otras) y los grupos con el secundario, y las texturas con su color de textura.
-// No toca el Fondo, ni textos ni imágenes.
+// No toca el Fondo, ni textos ni imágenes. En un perfil, la primera figura de las pestañas también lleva el principal.
 export function palColors(layers, p) {
-  let k = 0;
+  const k = { post: 0, tabs: 0 };
   return layers.map((l) => {
     if (l.space === 'feed' || l.kind === 'text' || l.kind === 'image') return l.color;
     if (l.kind === 'tex') return p.texColor;
     if (l.kind === 'group') return p.bg2;
-    return l.space === 'post' && k++ === 0 ? p.bg1 : p.bg2;
+    return l.space in k && k[l.space]++ === 0 ? p.bg1 : p.bg2;
   });
 }
 export function withPalette(s, p) {
@@ -312,17 +318,19 @@ export function palOn(s, p) {
 // Clave para saber qué estilo completo está aplicado: no cuentan los estilos de texto (ni a cuál apuntan los textos).
 export const look = (s) => {
   const { textStyles, ...r } = s;
-  return JSON.stringify(r, (k, v) => (k === 'ts' ? undefined : v));
+  return JSON.stringify(r, (k, v) => (k === 'ts' || k === 'nameTs' ? undefined : v));
 };
 
 // Sorpréndeme: cambia tipografía, colores, marco y las figuras y texturas del post (con lo que tienen dentro).
 // Se conservan los textos, las imágenes (con lo que tienen dentro), los grupos, los estilos de texto y lo de Fondo y
 // Alrededor; si el contenedor de un texto o una imagen se reemplaza, queda suelto en el post, en su mismo lugar.
+// En un perfil, además, la disposición, la forma del avatar y la del botón, el indicador y las figuras y texturas de las pestañas.
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 export function surprise(s) {
   const f = pick(FONTS);
   const pal = pick(PALS)[1];
   const { bg1, bg2, texColor, ...prest } = pal;
+  const profile = s.type === 'profile';
   const layers = full(bg1);
   const k = pick([0, 1, 1, 2]);
   for (let i = 0; i < k; i++) {
@@ -338,7 +346,8 @@ export function surprise(s) {
     kidsOf(s, l).forEach(mark);
   };
   roots(s, 'post').forEach(mark);
-  const keep = s.layers.filter((l) => l.space === 'post' && !gone.has(l.id)).map((l) => {
+  if (profile) roots(s, 'tabs').forEach(mark);
+  const keep = s.layers.filter((l) => (l.space === 'post' || l.space === 'tabs') && !gone.has(l.id)).map((l) => {
     if (l.in && gone.has(l.in)) {
       const o = { ...l, ...absBox(s, l) };
       delete o.in;
@@ -346,10 +355,23 @@ export function surprise(s) {
     }
     return { ...l };
   });
+  const tabs = [];
+  if (profile) {
+    tabs.push(...full(bg1));
+    if (Math.random() < 0.4) tabs.push({ shape: pick(['circle', 'hex', 'diamond']), color: bg2, x: pick([0, 1]), y: 0.5, w: pick([0.3, 0.5]), h: pick([1, 1.6]), soft: pick([0.3, 0.5]) });
+    if (Math.random() < 0.3) tabs.push({ kind: 'tex', tex: pick(['dots', 'grid', 'stripes', 'checker']), color: texColor, alpha: pick([0.1, 0.18]), scale: pick([10, 14]) });
+  }
   return {
     ...s,
     ...prest,
-    layers: [...s.layers.filter((l) => l.space !== 'post'), ...layers.map((l) => ({ ...l, space: 'post' })), ...keep],
+    ...(profile ? {
+      layout: pick(ENUM.layout), avShape: pick(['circle', 'circle', ...ENUM.avShape]), followShape: pick(ENUM.followShape),
+      tabMark: pick(ENUM.tabMark), tabMarkRadius: pick([0, 8, 22]),
+    } : {}),
+    layers: [
+      ...s.layers.filter((l) => l.space !== 'post' && l.space !== 'tabs'),
+      ...layers.map((l) => ({ ...l, space: 'post' })), ...tabs.map((l) => ({ ...l, space: 'tabs' })), ...keep,
+    ],
     font: f[0],
     size: f[4] + pick([-1, 0, 0, 2]),
     bold: Math.random() < 0.2,

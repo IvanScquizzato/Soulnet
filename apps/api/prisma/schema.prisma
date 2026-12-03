@@ -13,16 +13,101 @@ datasource db {
   provider = "postgresql"
 }
 
+// ---------- Cuentas ----------
+// Cómo se entra (docs/cuentas.md). Las tablas de Better Auth, con otros nombres para no chocar con las del dominio
+// (los nombres de cada campo se configuran en src/auth.config.ts). El email nunca es público.
+
+// La cuenta: `user` de Better Auth. Tiene 0 o 1 usuario (0 mientras no eligió su @usuario).
+model Account {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  name          String   @default("") // el nombre que da el proveedor (con email, vacío)
+  image         String? // la imagen que da el proveedor (no se usa como avatar)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+
+  user      User?
+  sessions  Session[]
+  providers AccountProvider[]
+}
+
+// El vínculo con Google o Apple: `account` de Better Auth. No se guardan los tokens del proveedor (no se usan).
+model AccountProvider {
+  id                    String    @id @default(cuid())
+  ownerId               String // la cuenta (`userId` de Better Auth)
+  account               Account   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  providerId            String // "google" o "apple"
+  idInProvider          String // `accountId` de Better Auth
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String? // lo pide Better Auth; siempre vacío (no hay contraseñas)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now()) @updatedAt
+
+  @@unique([providerId, idInProvider])
+  @@index([ownerId])
+}
+
+// Una por dispositivo. Dura 60 días y se renueva con el uso.
+model Session {
+  id        String   @id @default(cuid())
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([accountId])
+}
+
+// Los códigos por email (guardados con un hash) y el estado de cada ida a Google o Apple.
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([identifier])
+}
+
+// Cada código enviado, para los límites por email y por IP. Se borran después de una hora.
+model CodeSend {
+  id     String   @id @default(cuid())
+  email  String
+  ip     String
+  sentAt DateTime @default(now())
+
+  @@index([email, sentAt])
+  @@index([ip, sentAt])
+}
+
 // ---------- Social ----------
 
+// El perfil público.
 model User {
-  id          String   @id @default(cuid())
-  username    String   @unique // nombreDeUsuario
-  displayName String // nombreVisible
-  bio         String   @default("")
-  avatarId    String?
-  avatar      File?    @relation("Avatar", fields: [avatarId], references: [id])
-  createdAt   DateTime @default(now())
+  id               String        @id @default(cuid())
+  accountId        String        @unique
+  account          Account       @relation(fields: [accountId], references: [id])
+  username         String        @unique // nombreDeUsuario
+  displayName      String // nombreVisible
+  // texto con estilos (cleanRuns(), hasta 300 caracteres): usa los estilos de texto de la versión de perfil puesta
+  bio              Json          @default("[]")
+  avatarId         String?
+  avatar           File?         @relation("Avatar", fields: [avatarId], references: [id])
+  createdAt        DateTime      @default(now())
+  // la versión de perfil puesta (perfil): de tipo profile y pública. Sin ninguna, el aspecto de la aplicación.
+  profileVersionId String?
+  profileVersion   StyleVersion? @relation("ProfileVersion", fields: [profileVersionId], references: [id])
 
   posts         Post[]
   following     Follow[]       @relation("Follower")
@@ -33,6 +118,8 @@ model User {
   stylesCreated Style[]        @relation("OriginalAuthor")
   versions      StyleVersion[] @relation("VersionAuthor")
   fonts         Font[]         @relation("SavedFonts") // fuentesGuardadas
+
+  @@index([profileVersionId])
 }
 
 // Único por seguidor + seguido; nadie se sigue a sí mismo (restricción CHECK en la migración).
@@ -48,30 +135,41 @@ model Follow {
 }
 
 model Post {
-  id             String       @id @default(cuid())
+  id             String        @id @default(cuid())
   authorId       String
-  author         User         @relation(fields: [authorId], references: [id])
+  author         User          @relation(fields: [authorId], references: [id])
   // Una respuesta es un post que apunta al que responde. Solo se fija al crearlo y siempre a un post anterior,
   // así que no puede haber ciclos.
   replyToId      String?
-  replyTo        Post?        @relation("Replies", fields: [replyToId], references: [id])
-  replies        Post[]       @relation("Replies")
+  replyTo        Post?         @relation("Replies", fields: [replyToId], references: [id])
+  replies        Post[]        @relation("Replies")
   // Una cita: el post que este cita. Solo a uno publicado antes y no borrado al citarlo, nunca a sí mismo (restricción
   // CHECK en la migración), así que tampoco puede haber ciclos. Si el citado se borra después, la cita se conserva.
   quoteId        String?
-  quote          Post?        @relation("Quotes", fields: [quoteId], references: [id])
-  quotedBy       Post[]       @relation("Quotes")
+  quote          Post?         @relation("Quotes", fields: [quoteId], references: [id])
+  quotedBy       Post[]        @relation("Quotes")
   styleVersionId String
-  styleVersion   StyleVersion @relation(fields: [styleVersionId], references: [id])
+  styleVersion   StyleVersion  @relation(fields: [styleVersionId], references: [id])
   text           Json // lista de fragmentos { t, s }, limpia con cleanRuns()
   gallery        Json? // { at, items } limpia con cleanGallery(), o null
   galleryFiles   GalleryItem[]
-  publishedAt    DateTime     @default(now())
+  publishedAt    DateTime      @default(now())
   deletedAt      DateTime? // borrado: se conservan todos los datos, solo se marca
+  // puntos: la suma, con pesos, de quienes interactuaron con él (docs/feed.md, "Puntos de un post"). Los recalcula el
+  // proceso programado para los posts de los últimos 30 días.
+  points         Float         @default(0)
+  // estiloDesde: el post desde el que el autor había guardado el estilo que usa este (docs/feed.md). No cambia.
+  styleFromId    String?
+  styleFrom      Post?         @relation("StyleFrom", fields: [styleFromId], references: [id])
+  styleUsedBy    Post[]        @relation("StyleFrom")
 
-  likes       Like[]
-  feedEntries FeedEntry[]
+  likes             Like[]
+  stylesSaved       SavedStyle[]
+  feedEntries       FeedEntry[]
+  globalFeedEntries GlobalFeedEntry[]
 
+  @@index([publishedAt])
+  @@index([styleFromId])
   @@index([authorId, publishedAt])
   @@index([replyToId, publishedAt])
   @@index([quoteId])
@@ -102,24 +200,61 @@ model Like {
   @@index([postId, createdAt])
 }
 
-// Una por usuario: la lista ordenada de posts que se le van a mostrar (sin respuestas).
-// TODO(producto): el algoritmo que la arma está pendiente en CLAUDE.md; hoy solo la llena el seed de desarrollo.
+// "Para vos" con cuenta (docs/feed.md): una por usuario, armada por lotes.
 model Feed {
-  userId    String      @id
-  user      User        @relation(fields: [userId], references: [id])
-  updatedAt DateTime    @updatedAt
-  entries   FeedEntry[]
+  userId     String      @id
+  user       User        @relation(fields: [userId], references: [id])
+  batch      Int         @default(0) // el número del último lote (0: todavía no se armó ninguno)
+  // La última feed va de este lote al último: los del medio siguieron al anterior al deslizar.
+  firstBatch Int         @default(0)
+  updatedAt  DateTime    @default(now()) // cuándo se armó el último
+  entries    FeedEntry[]
 }
 
-model FeedEntry {
-  feedId   String
-  postId   String
-  position Int
-  feed     Feed   @relation(fields: [feedId], references: [userId])
-  post     Post   @relation(fields: [postId], references: [id])
+// De dónde vino un post de la feed.
+enum FeedSource {
+  following // Seguidos
+  yourStyles // Tus estilos
+  popular // Populares
+  similar // Estética parecida
+  fresh // Nuevos
+}
 
-  @@id([feedId, postId])
-  @@index([feedId, position])
+// Un post en una posición de un lote. `shownAt`: cuándo se le mostró al usuario (en las 72 h siguientes solo
+// se repite con la última feed, después de los nuevos: entonces `sources` queda vacío).
+// El proceso programado borra los de más de 7 días.
+model FeedEntry {
+  feedId    String
+  batch     Int
+  position  Int
+  postId    String
+  sources   FeedSource[] @default([])
+  createdAt DateTime     @default(now())
+  shownAt   DateTime?
+  feed      Feed         @relation(fields: [feedId], references: [userId])
+  post      Post         @relation(fields: [postId], references: [id])
+
+  @@id([feedId, batch, position])
+  @@index([feedId, shownAt])
+  @@index([createdAt])
+}
+
+// "Para vos" sin cuenta (FeedGlobal): una instantánea, igual para todos, que arma el proceso programado. Se conservan
+// las de la última hora.
+model GlobalFeed {
+  id        Int               @id @default(autoincrement())
+  createdAt DateTime          @default(now())
+  entries   GlobalFeedEntry[]
+}
+
+model GlobalFeedEntry {
+  feedId   Int
+  position Int
+  postId   String
+  feed     GlobalFeed @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  post     Post       @relation(fields: [postId], references: [id])
+
+  @@id([feedId, position])
 }
 
 // ---------- Estilos ----------
@@ -136,23 +271,38 @@ model Style {
 }
 
 // Una versión no se modifica nunca (un trigger de la migración lo impide); solo puede pasar de privada a pública.
+enum VersionType {
+  post
+  profile
+}
+
 model StyleVersion {
-  id          String         @id @default(cuid())
-  styleId     String
-  style       Style          @relation(fields: [styleId], references: [id])
-  number      Int // desde 1 dentro del estilo
-  name        String? // nombre propio, opcional
-  authorId    String
-  author      User           @relation("VersionAuthor", fields: [authorId], references: [id])
-  basedOnId   String?
-  basedOn     StyleVersion?  @relation("BasedOn", fields: [basedOnId], references: [id])
-  derived     StyleVersion[] @relation("BasedOn")
-  data        Json // DatosDeEstilo, limpio con clean()
-  images      StyleImage[]
-  createdAt   DateTime       @default(now())
-  isPublic    Boolean        @default(false)
-  publishedAt DateTime?
-  posts       Post[]
+  id            String         @id @default(cuid())
+  // Clave corta, única y autoincremental: viaja como texto en base 36 ("2f") en los posts, en X-Known-Versions y en
+  // el caché del cliente (CLAUDE.md, "Versiones de estilo: se mandan una sola vez").
+  key           Int            @unique @default(autoincrement())
+  styleId       String
+  style         Style          @relation(fields: [styleId], references: [id])
+  number        Int // desde 1 dentro del estilo (una sola numeración para los dos tipos)
+  // de post o de perfil (docs/editor-de-perfil.md, "Versiones de perfil"): el mismo que dice `data`
+  type          VersionType    @default(post)
+  name          String? // nombre propio, opcional
+  authorId      String
+  author        User           @relation("VersionAuthor", fields: [authorId], references: [id])
+  basedOnId     String?
+  basedOn       StyleVersion?  @relation("BasedOn", fields: [basedOnId], references: [id])
+  derived       StyleVersion[] @relation("BasedOn")
+  data          Json // DatosDeEstilo, limpio con clean()
+  // Vector estético (styleVector() de @soulnet/model): se calcula al crear la versión. Las de perfil no tienen. `vectorVersion`: con qué fórmula
+  // (0: todavía sin calcular; `npm run db:vectors` calcula los que no estén con la actual).
+  vector        Float[]        @default([]) @db.Real
+  vectorVersion Int            @default(0)
+  images        StyleImage[]
+  createdAt     DateTime       @default(now())
+  isPublic      Boolean        @default(false)
+  publishedAt   DateTime?
+  posts         Post[]
+  profiles      User[]         @relation("ProfileVersion") // los usuarios que la tienen puesta
 
   @@unique([styleId, number])
   @@index([authorId])
@@ -171,14 +321,18 @@ model StyleImage {
 
 // Une usuarios y estilos: tener un estilo.
 model SavedStyle {
-  userId  String
-  styleId String
-  savedAt DateTime @default(now())
-  user    User     @relation(fields: [userId], references: [id])
-  style   Style    @relation(fields: [styleId], references: [id])
+  userId     String
+  styleId    String
+  savedAt    DateTime @default(now())
+  // desdePost: el post desde cuyo pie se guardó (vacío si se guardó desde otro lugar, si ya se tenía o si es propio)
+  fromPostId String?
+  fromPost   Post?    @relation(fields: [fromPostId], references: [id])
+  user       User     @relation(fields: [userId], references: [id])
+  style      Style    @relation(fields: [styleId], references: [id])
 
   @@id([userId, styleId])
   @@index([styleId])
+  @@index([fromPostId])
 }
 
 // Catálogo global de fuentes. Las 13 familias iniciales usan como id el del modelo ("inter", "space"…).

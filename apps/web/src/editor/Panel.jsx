@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fontStack } from '@soulnet/model/constants';
 import { tsColor } from '@soulnet/model/color';
 import { kidsOf, depthOf, elNames } from '@soulnet/model/tree';
-import { TsChip, ElDot } from './Controls.jsx';
-import { GROUP_LABEL } from './tools.js';
+import { TsChip } from './bits.jsx';
+import { ElDot } from './Controls.jsx';
+import { groupLabel } from './tools.js';
 
 // Fila de arriba del panel (sin rótulo): en Texto elige el estilo que se edita; en Elementos y Animaciones, el elemento.
 // El botón "+" queda fijo a la derecha (en Animaciones no se agregan elementos).
@@ -31,7 +32,7 @@ export function ScopeRow({ mode, s, assets, editTS, selId, expanded, visible, sh
       <TsChip key={t ? t.id : 'base'} t={t} s={s} pressed={(t ? t.id : 'base') === editTS} onClick={() => onPickTS(t ? t.id : 'base')} />
     ));
   } else {
-    // agrupados por ubicación, de atrás hacia adelante: Fondo, Alrededor, Post; lo de adentro va después de su contenedor
+    // agrupados por ubicación, de atrás hacia adelante: Fondo, Alrededor, Post (en un perfil, Tarjeta y Pestañas); lo de adentro va después de su contenedor
     const names = elNames(s);
     let last = null;
     items = [];
@@ -39,14 +40,14 @@ export function ScopeRow({ mode, s, assets, editTS, selId, expanded, visible, sh
       if (!visible(l)) continue;
       if (l.space !== last) {
         last = l.space;
-        items.push(<span key={'g' + l.space} className="grpl">{GROUP_LABEL[l.space]}</span>);
+        items.push(<span key={'g' + l.space} className="grpl">{groupLabel(s, l.space)}</span>);
       }
       const dep = depthOf(s, l);
       const nk = kidsOf(s, l).length;
       const name = names.get(l.id);
       items.push(
         <button key={l.id} type="button" className="tsc" aria-pressed={l.id === selId ? 'true' : 'false'}
-          aria-label={`${name}, ${l.in ? 'dentro de ' + names.get(l.in) : GROUP_LABEL[l.space]}${nk ? `, tiene ${nk} dentro` : ''}`}
+          aria-label={`${name}, ${l.in ? 'dentro de ' + names.get(l.in) : groupLabel(s, l.space)}${nk ? `, tiene ${nk} dentro` : ''}`}
           onClick={() => onPickLayer(l.id)}>
           {dep > 0 && <b className="dep" style={{ marginLeft: (dep - 1) * 6 }}>↳</b>}
           <ElDot l={l} s={s} assets={assets} />
@@ -57,7 +58,7 @@ export function ScopeRow({ mode, s, assets, editTS, selId, expanded, visible, sh
     }
   }
   return (
-    <div className="tsrow" aria-label={mode === 'ts' ? 'Estilo de texto que estás editando' : 'Elementos de tu post'}>
+    <div className="tsrow" aria-label={mode === 'ts' ? 'Estilo de texto que estás editando' : s.type === 'profile' ? 'Elementos de tu perfil' : 'Elementos de tu post'}>
       <div className="tsscroll" ref={sc}>{items}</div>
       {showAdd && (
         <button type="button" className="tsc add" aria-haspopup="menu" aria-expanded={popOpen ? 'true' : 'false'}
@@ -133,14 +134,14 @@ export function TsBar({ s, cur, onApply, onEdit, onGalHere, chipsRef }) {
           return <TsChip key={id} t={t} s={s} pressed={id === cur} onClick={() => onApply(id)} />;
         })}
         {onEdit && <button type="button" className="tsc add" onClick={onEdit}>Editar estilos</button>}
-        <button type="button" className="tsc add" aria-label="Poner la galería después de este párrafo" onClick={onGalHere}>Galería acá</button>
+        {onGalHere && <button type="button" className="tsc add" aria-label="Poner la galería después de este párrafo" onClick={onGalHere}>Galería acá</button>}
       </div>
     </div>
   );
 }
 
 // "Ver el estilo como datos".
-export function DataSheet({ data, onClose }) {
+export function DataSheet({ data, profile, onClose }) {
   const closeRef = useRef(null);
   const [copied, setCopied] = useState('Copiar');
   const json = JSON.stringify(data, null, 2);
@@ -157,12 +158,12 @@ export function DataSheet({ data, onClose }) {
     <div className="sheet" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="sheet-in" role="dialog" aria-modal="true" aria-labelledby="sh-t">
         <div className="sh-h">
-          <b id="sh-t">Tu post como datos</b>
+          <b id="sh-t">{profile ? 'Tu perfil como datos' : 'Tu post como datos'}</b>
           <button ref={closeRef} className="ib" type="button" aria-label="Cerrar" onClick={onClose}>
             <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
-        <p>Así se guarda tu post: el estilo son valores acotados de una lista conocida, nunca CSS libre. El texto solo guarda qué estilo usa cada fragmento, y las imágenes se guardan aparte: el estilo solo las nombra. La galería también va aparte: el post guarda solo los ids de sus fotos y videos.</p>
+        <p>Así se guarda {profile ? 'tu perfil' : 'tu post'}: el estilo son valores acotados de una lista conocida, nunca CSS libre. {profile ? 'La bio solo guarda' : 'El texto solo guarda'} qué estilo usa cada fragmento, y las imágenes se guardan aparte: el estilo solo las nombra.{profile ? ' Tu foto, tu nombre y tu bio son de tu perfil, no del estilo.' : ' La galería también va aparte: el post guarda solo los ids de sus fotos y videos.'}</p>
         <pre>{json}</pre>
         <button className="copy" type="button" onClick={copy}>{copied}</button>
       </div>

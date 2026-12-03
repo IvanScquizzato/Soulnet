@@ -31,6 +31,20 @@ export const idbGet = (id) => db().then((d) => new Promise((res) => {
   q.onerror = () => res(null);
 })).catch(() => null);
 
+export const idbClear = () => db().then((d) => new Promise((res, rej) => {
+  const tx = d.transaction('media', 'readwrite');
+  tx.objectStore('media').clear();
+  tx.oncomplete = res;
+  tx.onerror = () => rej(tx.error);
+})).catch(() => {});
+
+export const idbDelete = (id) => db().then((d) => new Promise((res, rej) => {
+  const tx = d.transaction('media', 'readwrite');
+  tx.objectStore('media').delete(id);
+  tx.oncomplete = res;
+  tx.onerror = () => rej(tx.error);
+})).catch(() => {});
+
 // Las fotos se achican a 1600 px de lado como máximo (mismo criterio de formato que las imágenes de decoración);
 // los GIF de menos de 8 MB se guardan tal cual, así siguen animados.
 export function shrinkImage(f) {

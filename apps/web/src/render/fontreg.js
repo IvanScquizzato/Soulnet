@@ -1,6 +1,7 @@
 // Las fuentes que puede usar un fragmento del texto (`f`): las 13 familias del modelo y las que agregaron los usuarios.
-// Las agregadas se cargan con @font-face desde su archivo la primera vez que se registran.
+// Las agregadas se cargan desde su archivo (con su URL firmada: ver app/files.js) la primera vez que se registran.
 import { FMAP, fontStack } from '@soulnet/model/constants';
+import { fresh, failed, src, ref } from '../app/files.js';
 
 const custom = new Map(); // id -> familia
 
@@ -11,10 +12,25 @@ export function registerFonts(list) {
     const family = String(f.family || '').replace(/[^\p{L}\p{N} _-]/gu, '');
     if (!family) continue;
     custom.set(f.id, family);
-    if (f.url) {
-      const st = document.createElement('style');
-      st.textContent = `@font-face{font-family:'${family}';src:url("${encodeURI(f.url)}");font-display:swap}`;
-      document.head.append(st);
+    if (f.file) loadFile(family, f.file);
+  }
+}
+
+// Carga el archivo de una fuente con una URL que no está por vencer. Si falla, pide la URL nueva y reintenta una vez;
+// si vuelve a fallar, el texto queda con la fuente de su estilo.
+async function loadFile(family, id) {
+  if (typeof FontFace === 'undefined') return;
+  let url = await fresh(id);
+  for (let k = 0; url && k < 2; k++) {
+    try {
+      const ff = new FontFace(family, `url("${encodeURI(url)}")`, { display: 'swap' });
+      await ff.load();
+      document.fonts.add(ff);
+      return;
+    } catch {
+      if (k) return;
+      await failed(id, url);
+      url = src(ref(id));
     }
   }
 }

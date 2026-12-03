@@ -106,7 +106,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:rgba(255,255,255,.12);pad
 .stile.new{background:none;border:1.5px dashed rgba(255,255,255,.45);color:#fff;box-sizing:border-box}
 .stile.new svg{width:24px;height:24px}
 
-/* páginas (Mis estilos, entrar) */
+/* páginas (Mis estilos) */
 .gpage-in{padding:calc(20px + var(--st)) 16px calc(120px + var(--sb));display:flex;flex-direction:column;gap:14px}
 .gpage-h{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:52px}
 .gpage-h h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.01em}
@@ -116,34 +116,67 @@ code{font:12px ui-monospace,Menlo,monospace;background:rgba(255,255,255,.12);pad
 .gstyle-t{display:flex;flex-direction:column;gap:2px;min-width:0}
 .gstyle-t b{font-size:15px;font-weight:700}
 .gstyle-t span{font-size:12.5px;color:var(--mutew)}
-.gstyle-h{display:flex;align-items:center;gap:12px;padding:0;border:0;background:none;color:#fff;text-align:left;cursor:pointer;width:100%}
-.gstyle-h .gstyle-t b{font-size:17px}
-.gvers{display:flex;flex-direction:column;gap:6px}
-.gver{min-height:52px;padding:8px 12px;border-radius:14px;background:rgba(255,255,255,.04);display:flex;align-items:center;gap:12px;border:0;color:#fff;text-align:left;width:100%;font-family:var(--ui)}
-button.gver{cursor:pointer}
-.gver[aria-pressed=true]{background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.7)}
-.gver>b{width:34px;flex:none;font-size:15px;font-weight:700}
-.gver-t{flex:1;display:flex;flex-direction:column;gap:1px;min-width:0}
-.gver-t span{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gver-t small{font-size:12px;color:var(--mutew)}
-.gtag{flex:none;height:24px;padding:0 9px;border-radius:12px;font-size:12px;font-weight:600;background:rgba(255,255,255,.12);color:rgba(255,255,255,.85);display:flex;align-items:center}
-.gtag.priv{background:#ffd84d;color:#1d1700}
 .gfonts{display:flex;flex-direction:column;gap:6px}
 .gfont{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;background:var(--card2)}
 .gfont-t{flex:1;display:flex;flex-direction:column;min-width:0}
 .gfont-t b{font-size:19px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gfont-t small{font-size:12px;color:var(--mutew)}
-.glogin .gpage-in{gap:16px;padding-top:calc(48px + var(--st))}
-.gquick{display:flex;flex-wrap:wrap;gap:6px}
+
+/* entrar: la hoja (sobre todo lo demás, menos los avisos) y "Elegí tu nombre" */
+.gav.none{box-sizing:border-box;border:2px solid currentColor;opacity:.8}
+.genter-pill{flex:none;margin:0 2px 0 4px;padding:0 14px}
+@media(max-width:389px){.gside:has(.genter-pill) .gseg button{padding:0 9px;font-size:13px}.gside:has(.genter-pill) .genter-pill{padding:0 11px;font-size:13px}.gtop:has(.genter-pill) .logo{font-size:23px;padding-left:10px}}
+.genter{z-index:50}
+.genter .gsheet-in{position:relative;touch-action:none;touch-action:pan-down;gap:12px}
+/* al arrastrarla o con el rebote, debajo de la hoja no se ve el fondo */
+.genter .gsheet-in{box-shadow:0 120px 0 var(--sheet)}
+.genter .ghandle{cursor:grab}
+.genter form{display:flex;flex-direction:column;gap:12px}
+.genter-x{position:absolute;top:10px;right:10px;z-index:1}
+.genter-back{position:absolute;top:10px;left:10px;z-index:1}
+.genter-h{display:flex;flex-direction:column;gap:6px;padding-right:40px;margin-bottom:4px}
+.genter-h.in{padding:8px 0 0}
+.genter-h.in h2{text-align:center;margin:-34px 40px 14px;font-size:17px;line-height:44px}
+.genter-h h2{margin:0;font-size:22px;font-weight:700;line-height:1.25;letter-spacing:-.01em}
+.genter-h b{color:#fff;font-weight:600;overflow-wrap:anywhere}
+.genter .gfield{margin:0}
+.gmethod svg{width:22px;height:22px}
+.gfail{margin:0;font-size:14px;line-height:1.4;color:#ff9c8a}
+.gterms{text-align:center}
+.gterms button{position:relative;padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+/* un objetivo táctil de 44 px sin separar los renglones */
+.gterms button::after{content:'';position:absolute;inset:-14px -4px}
+.gcode input{height:60px;text-align:center;font-size:28px;font-weight:600;letter-spacing:.35em;padding-left:calc(14px + .35em);font-variant-numeric:tabular-nums}
+.gcode-acts{display:grid;gap:8px}
+.gwait{display:flex;align-items:center;justify-content:center;gap:8px}
+.gdev{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px dashed rgba(255,255,255,.2)}
+.grow-x{display:flex;gap:6px;margin:0 -20px;padding:0 20px;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
+.grow-x::-webkit-scrollbar{display:none}
+.grow-x .gbtn{flex:none}
+.gspin{flex:none;width:18px;height:18px;box-sizing:border-box;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:.8s linear infinite g-spin}
+.gname{position:fixed;z-index:50;top:0;bottom:0;left:0;right:0;max-width:390px;margin:0 auto;background:var(--sheet);color:#fff;font:15px/1.45 var(--ui);outline:none}
+.gname button,.genter button{font-family:var(--ui)}
+.gname :focus-visible,.genter :focus-visible{outline:2px dashed #fff;outline-offset:3px}
+.gname:focus,.genter .gsheet-in:focus{outline:none}
+.gname .genter-x{top:calc(10px + var(--st))}
+.gname form{height:100%;display:flex;flex-direction:column}
+.gname-in{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:calc(64px + var(--st)) 20px 20px;display:flex;flex-direction:column;gap:14px}
+.gname h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.01em;line-height:1.2}
+.gname small{display:flex;align-items:center;gap:4px;min-height:20px;font-size:13px;color:var(--mutew)}
+.gname small svg{width:16px;height:16px}
+.gname small.ok{color:#7fe0a3}
+.gname small.no{color:#ff9c8a}
+.gname-b{padding:12px 20px calc(16px + var(--sb))}
 
 /* perfil */
 .gprof-top{display:flex;align-items:center;gap:14px}
+.gprof-top .gbtn{white-space:nowrap;flex:none}
 .gprof-name{display:flex;flex-direction:column;gap:2px;min-width:0}
 .gprof-name h1{margin:0;font-size:21px;font-weight:700;line-height:1.2}
 .gprof-name span{font-size:14px;color:rgba(255,255,255,.7)}
 .gfollow{margin-left:auto;height:44px;min-width:92px;padding:0 16px;border-radius:22px;font-size:14px;font-weight:700;background:#fff;color:#101014;border:0;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.4);cursor:pointer}
 .gfollow.on{background:transparent;color:#fff}
-.gbio{margin:0;font-size:15px;line-height:1.45;white-space:pre-wrap}
+.gbio{margin:0;font-size:15px;line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word}
 .gstats{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:rgba(255,255,255,.72)}
 .gstats b{color:#fff}
 
@@ -166,21 +199,32 @@ button.gver{cursor:pointer}
 
 /* hoja de Estilo */
 .ssh-top{display:flex;gap:14px;align-items:center}
+.ssh-prev{flex:none}
 .ssh-name{display:flex;flex-direction:column;gap:4px;min-width:0}
 .ssh-name h2{margin:0;font-size:22px;font-weight:700}
 .ssh-name span{font-size:14px;color:rgba(255,255,255,.72)}
 .ssh-name b{color:#fff}
-.ssh-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.gtile{padding:12px;border-radius:14px;background:rgba(255,255,255,.07);display:flex;flex-direction:column;gap:4px}
-.gtile span{font-size:12px;color:rgba(255,255,255,.62)}
-.gtile b{font-size:15px;font-weight:600}
-.gtile.wide{grid-column:span 2;font-size:14px;line-height:1.45;color:rgba(255,255,255,.85)}
-.gdots{display:flex;gap:6px;flex-wrap:wrap}
-.gdots u{width:20px;height:20px;border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
-.ssh-stats{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:rgba(255,255,255,.72)}
-.ssh-stats b{color:#fff}
-.ssh-vers{display:flex;flex-direction:column;gap:6px}
-.ssh-acts{display:flex;flex-direction:column;gap:10px;margin-top:auto}
+.ssh-name .ssh-stats{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:2px}
+.ssh-name .ssh-stats span{font-size:13px}
+/* el post de ejemplo: una pantalla en miniatura con el Fondo, el post al centro y lo de Alrededor */
+.ssh-demo{position:relative;flex:none;height:clamp(240px,calc(88dvh - 300px),460px);border-radius:20px;overflow:hidden;background:var(--neutral);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);isolation:isolate}
+.ssh-stage{position:absolute;left:0;top:0;transform-origin:0 0;display:grid;place-items:center;pointer-events:none}
+.ssh-stage>.fbg{background:var(--neutral)}
+.ssh-slot{position:relative}
+.ssh-demo.wait .ssh-stage{opacity:.6;transition:opacity .2s}
+/* las versiones: una fila que se desliza de costado, sin barra */
+.ssh-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px;flex:none;touch-action:pan-x}
+.ssh-chips::-webkit-scrollbar{display:none}
+.ssh-chips button{flex:none;white-space:nowrap}
+.ssh-acts{display:flex;gap:10px;margin-top:auto}
+.ssh-acts .gbtn{flex:1;min-width:0;padding-inline:10px}
+/* Mis estilos: la fila de tus estilos (de borde a borde) y el elegido, como en la hoja de Estilo */
+.gsrow{margin:0 -16px;padding:4px 16px}
+.gsview{gap:14px}
+.gsview .ssh-demo{height:clamp(220px,calc(100dvh - 620px),480px)}
+.gsview .grow2>:only-child{grid-column:1/-1;flex:1}
+.gsview .grow2 .gbtn{padding-inline:8px;font-size:14px}
+.gsview .ssh-chips{margin:0 -16px;padding:0 16px}
 
 /* editor dentro de la aplicación */
 .hdr .ttl{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto}
@@ -196,6 +240,8 @@ button.gver{cursor:pointer}
 /* perfil: más aire entre el nombre y las pestañas */
 .gprof-head{display:flex;flex-direction:column;gap:14px}
 .gprof-head>.gprof+.gseg{margin-top:10px}
+/* un perfil con versión de perfil: debajo de las pestañas, lo que sobresalga lo de Alrededor (FeedView.jsx) */
+.gprof-head:has(>.prf):not(:last-child){margin-bottom:calc(var(--prf-below,26px) - 14px)}
 /* páginas (Mis estilos, Entrar): el contenido se desliza y las barras quedan pegadas a la pantalla */
 .gpage{overflow:hidden}
 .gpage>.gpage-in{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain}
@@ -266,6 +312,9 @@ button.grto::after{content:'';position:absolute;inset:-6px 0}
    lo de abajo */
 html.vt-tabs .gprof-head{view-transition-name:prof-head}
 ::view-transition-group(prof-head){z-index:4}
+/* (se ve la cabecera nueva, viva: el indicador de la pestaña se desliza) */
+html.vt-tabs::view-transition-old(prof-head){animation:none;opacity:0}
+html.vt-tabs::view-transition-new(prof-head){animation:none;opacity:1}
 ::view-transition-group(aw-f),::view-transition-group(awn-f){z-index:5}
 /* el pie del post centrado: siempre encima de todo lo del post, también de lo de Alrededor que va delante */
 ::view-transition-group(pie),::view-transition-group(pien){z-index:6}
@@ -361,6 +410,7 @@ html.vtp-np-panel::view-transition-group(np-panel),html.vto-np-panel::view-trans
 @media (prefers-reduced-motion:no-preference){
   .gsheet{animation:.25s ease-out both g-fade}
   .gsheet-in{animation:.45s cubic-bezier(.25,1.3,.4,1) both g-sheet}
+  .gname{animation:.45s cubic-bezier(.22,1,.3,1) both g-sheet}
   .gtoast{animation:.38s cubic-bezier(.25,1.4,.4,1) both g-toast}
   .gmenu{animation:.22s cubic-bezier(.25,1.3,.4,1) both g-pop;transform-origin:top right}
   /* lo que llega tarde (después de que la vista ya se ve) entra con un fundido, en lugar de aparecer de golpe */
@@ -368,6 +418,7 @@ html.vtp-np-panel::view-transition-group(np-panel),html.vto-np-panel::view-trans
   /* sin View Transitions (por ejemplo, Firefox): cada vista entra con un fundido corto */
   .novt .scr{animation:.3s cubic-bezier(.22,.9,.24,1) both vt-in-r}
 }
+@keyframes g-spin{to{transform:rotate(1turn)}}
 @keyframes g-fade{from{opacity:0}}
 @keyframes vt-fade-out{to{opacity:0}}
 @keyframes g-late{from{opacity:0;transform:translateY(14px)}}

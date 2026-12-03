@@ -2,7 +2,9 @@
 // - Un estilo es un conjunto de versiones numeradas desde 1. Una versión no se modifica nunca.
 // - Modificar un estilo es crear una versión nueva del mismo estilo; puede hacerlo cualquiera que lo tenga guardado.
 // - Una versión nueva es privada (solo su autor la ve) hasta que su autor la hace pública: publicando un post con
-//   ella o desde POST /styles/:id/versions/:n/publish. Una versión pública no vuelve a ser privada.
+//   ella, poniéndola en su perfil o desde POST /styles/:id/versions/:n/publish. Una versión pública no vuelve a ser privada.
+// - Una versión es de post o de perfil (lo dicen sus datos: `type`); comparten la numeración y una se puede basar en otra
+//   del otro tipo (docs/editor-de-perfil.md).
 // - Nadie elimina un estilo: solo deja de tenerlo guardado.
 import {
   Body,
@@ -24,7 +26,9 @@ import { Me, Public } from './auth.js';
 import { readyFiles } from './files.controller.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
-import { postSelect, postView, userSelect, userView, versionFullSelect, versionFullView, versionSelect, versionView } from './views.js';
+import { vectorOf } from './style-vectors.js';
+import { Known, listResponse } from './versions.js';
+import { postSelect, postView, userSelect, userView, versionFullSelect, versionFullView, versionSelect, versionView, visibleTo } from './views.js';
 import { Page, PageQuery, Zod, page } from './zod.js';
 
 // TODO(producto): CLAUDE.md no define el largo máximo de los nombres; 40 es provisorio.
@@ -33,11 +37,12 @@ const name = z.string().trim().min(1).max(40);
 const images = z.record(z.string(), z.string().max(40)).optional();
 
 const CreateStyle = z.object({ name, data: z.unknown(), images, versionName: name.optional() });
+// el post desde cuyo pie se guarda (opcional)
+const SaveStyle = z.object({ fromPostId: z.string().max(40).optional() }).default({});
 const CreateVersion = z.object({ basedOn: z.number().int().min(1), data: z.unknown(), images, name: name.optional() });
 
-// Versiones que puede ver un usuario: las públicas y las privadas de las que es autor.
-export const visibleTo = (me?: string): Prisma.StyleVersionWhereInput =>
-  me ? { OR: [{ isPublic: true }, { authorId: me }] } : { isPublic: true };
+// Versiones que puede ver un usuario (vive en views.ts para que versions.ts la use sin un import circular).
+export { visibleTo };
 
 @Controller()
 export class StylesController {
@@ -53,7 +58,7 @@ export class StylesController {
         originalAuthorId: me,
         savedBy: { create: { userId: me } },
         versions: {
-          create: { number: 1, name: b.versionName, authorId: me, data: v.data, images: { create: v.images } },
+          create: { number: 1, name: b.versionName, authorId: me, ...v.row, images: { create: v.images } },
         },
       },
     });
@@ -74,17 +79,22 @@ export class StylesController {
       orderBy: { savedAt: 'desc' },
       select: { savedAt: true, styleId: true },
     });
-    return Promise.all(rows.map(async (r) => ({ savedAt: r.savedAt, style: await this.style(r.styleId, me) })));
+    return { items: await Promise.all(rows.map(async (r) => ({ savedAt: r.savedAt, style: await this.style(r.styleId, me) }))) };
   }
 
-  // Guardar un estilo (por ejemplo, copiar el del post de otro usuario): no se crea uno nuevo.
+  // Guardar un estilo (por ejemplo, copiar el del post de otro usuario): no se crea uno nuevo. Si se guarda desde el pie de
+  // un post, queda registrado cuál (le suma puntos: docs/feed.md). Si ya lo tenía, no cambia nada.
   @Put('me/styles/:id')
   @HttpCode(204)
-  async save(@Me() me: string, @Param('id') id: string) {
+  async save(@Me() me: string, @Param('id') id: string, @Body(new Zod(SaveStyle)) b: z.infer<typeof SaveStyle>) {
     await this.style(id, me); // tiene que existir y tener alguna versión que pueda ver
+    // tiene que ser un post de otro, no borrado y que use este estilo; si no, queda vacío
+    const from = b.fromPostId
+      ? await this.db.post.findFirst({ where: { id: b.fromPostId, deletedAt: null, authorId: { not: me }, styleVersion: { styleId: id } }, select: { id: true } })
+      : null;
     await this.db.savedStyle.upsert({
       where: { userId_styleId: { userId: me, styleId: id } },
-      create: { userId: me, styleId: id },
+      create: { userId: me, styleId: id, fromPostId: from?.id },
       update: {},
     });
   }
@@ -120,7 +130,7 @@ export class StylesController {
             name: b.name,
             authorId: me,
             basedOnId: base.id,
-            data: v.data,
+            ...v.row,
             images: { create: v.images },
           },
           select: versionFullSelect,
@@ -145,7 +155,7 @@ export class StylesController {
   // Qué posts usan una versión (métrica). Del más nuevo al más viejo.
   @Public()
   @Get('styles/:id/versions/:n/posts')
-  async posts(@Param('id') id: string, @Param('n', ParseIntPipe) n: number, @Query(new Zod(PageQuery)) q: Page, @Me() me?: string) {
+  async posts(@Param('id') id: string, @Param('n', ParseIntPipe) n: number, @Query(new Zod(PageQuery)) q: Page, @Known() known: Set<number>, @Me() me?: string) {
     const v = await this.findVersion(id, n, me, { id: true });
     const rows = await this.db.post.findMany({
       where: { styleVersionId: v.id },
@@ -155,7 +165,7 @@ export class StylesController {
       select: postSelect(me),
     });
     const r = page(rows, q.limit);
-    return { items: r.items.map(postView), next: r.next };
+    return listResponse(this.db, known, { items: r.items.map(postView), next: r.next });
   }
 
   // ---------- auxiliares ----------
@@ -167,7 +177,10 @@ export class StylesController {
     // solo se guardan las imágenes que algún elemento usa (si falta una, el cliente dibuja un recuadro gris)
     const pairs = Object.entries(imgs ?? {}).filter(([k]) => ASSET_ID.test(k) && used.has(k));
     await readyFiles(this.db, pairs.map(([, f]) => f), ['image']);
-    return { data: data as Prisma.InputJsonValue, images: pairs.map(([assetId, fileId]) => ({ assetId, fileId })) };
+    const type: 'post' | 'profile' = data.type === 'profile' ? 'profile' : 'post';
+    // la feed no usa las versiones de perfil: no tienen vector estético
+    const vector = type === 'post' ? vectorOf(data) : {};
+    return { row: { type, data: data as Prisma.InputJsonValue, ...vector }, images: pairs.map(([assetId, fileId]) => ({ assetId, fileId })) };
   }
 
   private async findVersion<S extends Prisma.StyleVersionSelect>(styleId: string, n: number, me: string | undefined, select: S) {
@@ -181,7 +194,8 @@ export class StylesController {
   }
 }
 
-// Un estilo con sus versiones visibles para `me`, y los datos de la última (para dibujar su muestra).
+// Un estilo con sus versiones visibles para `me`, y los datos de la última de post (o, si solo tiene de perfil, de la
+// última), para dibujar su muestra.
 export async function styleSummary(db: PrismaService, id: string, me?: string) {
   const s = await db.style.findUnique({
     where: { id },
@@ -196,7 +210,7 @@ export async function styleSummary(db: PrismaService, id: string, me?: string) {
     },
   });
   if (!s || !s.versions.length) throw new NotFoundException('No existe ese estilo o no lo podés ver');
-  const last = s.versions[s.versions.length - 1];
+  const last = s.versions.filter((v) => v.type === 'post').pop() ?? s.versions[s.versions.length - 1];
   const latest = await db.styleVersion.findUniqueOrThrow({ where: { id: last.id }, select: versionFullSelect });
   return {
     id: s.id,

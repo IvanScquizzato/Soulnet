@@ -9,7 +9,6 @@ import { z } from 'zod';
 import { Me, Public } from './auth.js';
 import { readyFiles } from './files.controller.js';
 import { PrismaService } from './prisma.service.js';
-import { fileUrl } from './views.js';
 import { Zod } from './zod.js';
 
 const CreateFont = z.object({
@@ -24,7 +23,7 @@ const fontView = (f: { id: string; name: string; family: string; fileId: string 
   id: f.id,
   name: f.name,
   family: f.family,
-  url: f.fileId ? fileUrl(f.fileId) : null, // las del catálogo inicial se cargan por su nombre
+  file: f.fileId, // id del archivo; null en las del catálogo inicial, que se cargan por su nombre
 });
 
 @Controller()
@@ -41,7 +40,7 @@ export class FontsController implements OnApplicationBootstrap {
   @Public()
   @Get('fonts')
   async list() {
-    return (await this.db.font.findMany({ orderBy: { name: 'asc' }, select: fontSelect })).map(fontView);
+    return { items: (await this.db.font.findMany({ orderBy: { name: 'asc' }, select: fontSelect })).map(fontView) };
   }
 
   @Post('fonts')
@@ -58,7 +57,7 @@ export class FontsController implements OnApplicationBootstrap {
   @Get('me/fonts')
   async mine(@Me() me: string) {
     const u = await this.db.user.findUniqueOrThrow({ where: { id: me }, select: { fonts: { orderBy: { name: 'asc' }, select: fontSelect } } });
-    return u.fonts.map(fontView);
+    return { items: u.fonts.map(fontView) };
   }
 
   @Put('me/fonts/:id')

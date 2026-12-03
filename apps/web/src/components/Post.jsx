@@ -10,9 +10,10 @@ import Quote from './Quote.jsx';
 import { StillActions } from './icons.jsx';
 import { fontFamilyOf } from '../render/fontreg.js';
 import { resolveKeep } from '@soulnet/model/keep';
+import { src, useFiles } from '../app/files.js';
 
 // El tamaño en px de un elemento (solo si el estilo tiene elementos que mantienen su forma: ahí hace falta medir).
-function useBox(ref, on) {
+export function useBox(ref, on) {
   const [box, setBox] = useState(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -25,7 +26,7 @@ function useBox(ref, on) {
   }, [ref, on]);
   return box;
 }
-const hasKeep = (s) => !!s && s.layers.some((l) => l.keep);
+export const hasKeep = (s) => !!s && s.layers.some((l) => l.keep);
 // el estilo con los altos de lo que mantiene su forma resueltos para el tamaño real del post
 export function useKeepStyle(s, ref) {
   const on = hasKeep(s);
@@ -70,6 +71,9 @@ function Body({ s, runs, gallery, media }) {
 // Alrededor que va delante.
 export function PostCard({ s, assets, meta, runs, gallery, media, body, overlay, footer, onWho, cardRef, id, quote, mini }) {
   const initials = meta.name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  // la foto del autor, si tiene; si no, sus iniciales
+  useFiles();
+  const photo = src(meta.avatar, true);
   const nameFont = fontStack(s.nameFont && s.nameFont !== 'base' ? s.nameFont : s.font);
   const inset = `-${s.border}px`;
   const own = useRef(null);
@@ -93,7 +97,7 @@ export function PostCard({ s, assets, meta, runs, gallery, media, body, overlay,
       {(() => {
         const inner = (
           <>
-            <div className="av" style={avatarCss(s)} aria-hidden="true">{initials}</div>
+            <div className="av" style={photo ? { background: `center/cover url("${photo}")` } : avatarCss(s)} aria-hidden="true">{!photo && initials}</div>
             <div className="who">
               <div className="nm" style={{ color: s.accent, fontFamily: nameFont }}>{meta.name}</div>
               <div className="hd">{meta.handle}, {meta.time}</div>

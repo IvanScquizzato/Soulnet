@@ -6,6 +6,7 @@ import { kidsOf } from '@soulnet/model/tree';
 import { layerCss, lookCss, resolveTS, containerCss, groupCss } from '../render/look.js';
 import { register, unregister } from '../render/anim.js';
 import { setLetterMask, onFonts, fontsVersion } from '../render/letters.js';
+import { useFiles, resolveAssets } from '../app/files.js';
 
 // "Mostrar solo": (elemento) -> { dim: atenuar todo, anc: atenuar solo su dibujo (es un contenedor del aislado) }
 export const SoloCtx = createContext(null);
@@ -57,6 +58,9 @@ function Layer({ l, s, assets }) {
   );
 }
 
+// `assets`: las imágenes (a1 → URL, o referencia "file:<id>" que se pasa a su URL firmada; se vuelve a dibujar si cambia)
 export const LayerList = memo(function LayerList({ list, s, assets }) {
-  return list.map((l) => <Layer key={l.id} l={l} s={s} assets={assets} />);
+  useFiles();
+  const res = resolveAssets(assets);
+  return list.map((l) => <Layer key={l.id} l={l} s={s} assets={res} />);
 });

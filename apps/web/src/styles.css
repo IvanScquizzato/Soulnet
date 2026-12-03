@@ -220,7 +220,7 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 .sub.solo .ey{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2}
 .sub.solo[aria-pressed=true]{border-style:solid}
 .solo .sdim{opacity:.12!important;transition:opacity .2s}
-.solo .slot:not(.mine),.solo .note,.solo .mine-lbl,.solo #mine>.ph,.solo #mine>.pb,.solo #mine>.pf,.solo #mine>.pa,.solo #mine>.qt,.solo #mine>.bdr{opacity:.12;transition:opacity .2s}
+.solo .slot:not(.mine):not(.prf),.solo .note,.solo .mine-lbl,.solo #mine>.ph,.solo #mine>.pb,.solo #mine>.pf,.solo #mine>.pa,.solo #mine>.qt,.solo #mine>.bdr{opacity:.12;transition:opacity .2s}
 .solo #mine{box-shadow:none!important}.solo .mine::before{opacity:.3}
 
 /* Sorpréndeme y animaciones */
@@ -299,3 +299,70 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 .qt.qgone{padding:14px 44px;border-radius:14px;background:rgba(16,16,20,.78);border:1px dashed rgba(255,255,255,.3);color:var(--mutew,rgba(255,255,255,.68));font:500 14px var(--ui);letter-spacing:0;text-transform:none;font-style:normal;text-shadow:none;text-align:center}
 /* "Cita un post de @usuario": al final de la mini, en la fuente de la aplicación */
 .qline{font:500 14px var(--ui);letter-spacing:0;text-transform:none;font-style:normal;text-shadow:none;opacity:.72}
+
+/* ---------- perfil con una versión de perfil (docs/editor-de-perfil.md, components/Profile.jsx) ----------
+   Ancho: el de la pantalla menos 12 px de cada lado (la feed deja 18). La tarjeta va en una capa por encima de la barra
+   de pestañas, así lo de Alrededor que va delante también la tapa; los botones de las pestañas van en otra, encima de todo. */
+.prf{display:grid;margin:0 -6px}
+.prf-box{grid-area:1/1;position:relative;min-width:0}
+.prf-sh{position:absolute;inset:0;pointer-events:none}
+.prf-box>.post{z-index:2}
+.prf-tabs,.prf-btns{grid-area:2/1;position:relative;height:52px;min-width:0}
+.prf-tabs{z-index:1;isolation:isolate}
+.prf-tabs>.bgw{z-index:1}
+.prf-btns{z-index:3;pointer-events:none;isolation:isolate}
+.prf-in{display:grid;gap:12px 14px;text-align:left}
+.prf-in>*{position:relative;z-index:3;min-width:0}
+.prf-in.l-side{align-items:center}
+.prf-in.l-side>.prf-bio,.prf-in.l-side>.prf-st{align-self:start}
+.prf-in.l-big{align-items:start}
+.prf-in.l-center{justify-items:center;text-align:center}
+.prf-avb{grid-area:av;display:block;width:fit-content;padding:0;border:0;background:none;font:inherit;color:inherit}
+button.prf-avb{cursor:pointer;min-width:44px;min-height:44px}
+.prf-av{position:relative;display:block}
+.prf-av>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.prf-av>span{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--ui);font-weight:700;font-style:normal;letter-spacing:0;line-height:1}
+.prf-who{grid-area:who;display:flex;flex-direction:column;gap:2px}
+.prf-in.l-center>.prf-who{max-width:100%}
+.prf-who h1{margin:0;overflow-wrap:break-word;outline:none;font-size:calc(var(--nk,1)*var(--ns))}
+.prf-hd,.prf-st{font:400 14px/1.4 var(--ui);letter-spacing:0;color:inherit}
+.prf-hd{opacity:.72;overflow:hidden;text-overflow:ellipsis}
+.prf-bio{grid-area:bio;width:100%}
+.prf-st{grid-area:st;display:flex;flex-wrap:wrap;gap:4px 18px}
+.prf-in.l-center>.prf-st{justify-content:center}
+/* los números, en negrita y al 100% */
+.prf-st i{font-style:normal;opacity:.72} /* (color-mix sobre currentColor no siempre se vuelve a calcular al cambiar el color del estilo) */
+.prf-st b{font-weight:700}
+.prf-in>.prf-fol{z-index:6}
+.prf-fol{grid-area:fol;height:44px;min-width:92px;padding:0 16px;border:0;font:700 14px var(--ui);letter-spacing:0;white-space:nowrap;cursor:pointer}
+.prf-fol[aria-hidden=true]{pointer-events:none}
+.prf-on{outline:2px dashed #fff!important;outline-offset:4px;box-shadow:0 0 0 6px rgba(0,0,0,.25)}
+.prf-bar{position:absolute;inset:4px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;font-size:13px;z-index:3}
+.prf .prf-bar>button{position:relative;height:44px;padding:0;border:0;background:none;font:inherit;text-transform:inherit;letter-spacing:0;display:grid;place-items:center;cursor:pointer;pointer-events:auto;overflow:hidden}
+.prf-bar>button>span{white-space:nowrap}
+.prf-bar>i{position:absolute;left:0;top:0;width:calc((100% - 6px)/4);height:44px;transition:transform .3s cubic-bezier(.33,1,.68,1)}
+.prf-bar>i.underline{top:auto;bottom:7px;height:3px;padding:0 3.5%;box-sizing:border-box;background-clip:content-box}
+@media(prefers-reduced-motion:reduce){.prf-bar>i{transition:none}}
+
+/* editor de perfil */
+.prof .bar{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(62px,1fr);overflow-x:auto;scrollbar-width:none}
+.prof .bar::-webkit-scrollbar{display:none}
+.prx{margin-right:auto}.prx[hidden]{display:none}
+.prof.editing .hdr .done{margin-left:auto}
+.edwhat{margin:0;padding:6px 14px 7px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px;font-weight:600;color:var(--mute);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prnote{margin:26px auto 0}
+.prf [data-ph]{position:relative}
+.prf [data-ph]::before{content:attr(data-ph);opacity:.5;pointer-events:none;font-family:var(--ui);font-size:15px;font-weight:400;font-style:normal;letter-spacing:0;text-transform:none;text-shadow:none}
+.prf .pb[data-ph]::before{position:absolute;inset:0}
+.prf h1[data-ph]::before{font:inherit}
+.prf [contenteditable=true]{cursor:text;-webkit-user-select:text;user-select:text;outline:1.5px dashed color-mix(in srgb,currentColor 45%,transparent);outline-offset:5px;border-radius:4px;min-height:1em}
+.prf .pb{outline:none}
+.solo .slot.prf{opacity:1}.solo .prf-in,.solo .prf-bar,.solo .prf .bdr{opacity:.12;transition:opacity .2s}
+.seg.lay button{flex:1 1 0;min-width:0;min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px 4px;font-size:13px}
+.seg.lay svg{width:64px;height:40px;fill:currentColor}
+.swrow{align-items:center}
+.pv.new{align-items:center;justify-content:center;gap:4px;border:1.5px dashed var(--line);border-radius:12px;color:var(--mute)}
+.p-tarjeta,.p-pestanas{max-height:min(272px,36dvh);justify-content:flex-start;overflow-y:auto;overscroll-behavior:contain}
+.p-tarjeta>:first-child,.p-pestanas>:first-child{margin-top:auto}
+.p-tarjeta>:last-child,.p-pestanas>:last-child{margin-bottom:auto}
+.p-tarjeta>*,.p-pestanas>*{flex:none}

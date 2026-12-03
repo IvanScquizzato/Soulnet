@@ -21,12 +21,14 @@ import {
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { cleanGallery, cleanRuns } from '@soulnet/model';
+import { cleanGallery } from '@soulnet/model';
 import { Me, Public } from './auth.js';
+import { cleanText } from './text.js';
 import { readyFiles } from './files.controller.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
 import { visibleTo } from './styles.controller.js';
+import { Known, listResponse, postResponse } from './versions.js';
 import { postSelect, postView, userSelect, userView } from './views.js';
 import { Page, PageQuery, Zod, page } from './zod.js';
 
@@ -48,23 +50,18 @@ export class PostsController {
   constructor(private readonly db: PrismaService) {}
 
   @Post()
-  async create(@Me() me: string, @Body(new Zod(CreatePost)) b: z.infer<typeof CreatePost>) {
+  async create(@Me() me: string, @Body(new Zod(CreatePost)) b: z.infer<typeof CreatePost>, @Known() known: Set<number>) {
     // texto y galería pasan por el modelo compartido (principio 2)
-    let text = cleanRuns(b.text) as { t: string; s: string; f?: string }[] | null;
+    const text = await cleanText(this.db, b.text);
     if (!text || !text.length) throw new BadRequestException('El post necesita texto');
-    // la fuente propia de un fragmento tiene que existir en el catálogo; si no, el fragmento usa la de su estilo
-    const fids = [...new Set(text.map((r) => r.f).filter((f): f is string => !!f))];
-    if (fids.length) {
-      const ok = new Set((await this.db.font.findMany({ where: { id: { in: fids } }, select: { id: true } })).map((f) => f.id));
-      text = cleanRuns(text.map((r) => (r.f && !ok.has(r.f) ? { t: r.t, s: r.s } : r))) as typeof text;
-    }
     const gallery = cleanGallery(b.gallery, text) as { at: number; items: GalleryItem[] } | null;
 
     const version = await this.db.styleVersion.findFirst({
       where: { id: b.styleVersionId, ...visibleTo(me) },
-      select: { id: true, authorId: true, isPublic: true },
+      select: { id: true, type: true, authorId: true, isPublic: true, styleId: true },
     });
     if (!version) throw new BadRequestException('No existe esa versión de estilo o no la podés usar');
+    if (version.type !== 'post') throw new BadRequestException('Un post usa una versión de post, no una de perfil');
 
     if (b.replyToId && !(await this.db.post.findUnique({ where: { id: b.replyToId }, select: { id: true } })))
       throw new BadRequestException('El post al que respondés no existe');
@@ -96,9 +93,12 @@ export class PostsController {
       // publicar con una versión privada propia la hace pública
       if (!version.isPublic && version.authorId === me)
         await tx.styleVersion.update({ where: { id: version.id }, data: { isPublic: true, publishedAt: new Date() } });
+      // si el estilo se había guardado desde un post, el post nuevo recuerda cuál (le suma puntos: docs/feed.md)
+      const saved = await tx.savedStyle.findUnique({ where: { userId_styleId: { userId: me, styleId: version.styleId } }, select: { fromPostId: true } });
       return tx.post.create({
         data: {
           authorId: me,
+          styleFromId: saved?.fromPostId,
           replyToId: b.replyToId,
           quoteId: b.quoteId,
           publishedAt: now,
@@ -110,15 +110,15 @@ export class PostsController {
         select: postSelect(me),
       });
     });
-    return postView(post);
+    return postResponse(this.db, known, postView(post));
   }
 
   @Public()
   @Get(':id')
-  async get(@Param('id') id: string, @Me() me?: string) {
+  async get(@Param('id') id: string, @Known() known: Set<number>, @Me() me?: string) {
     const p = await this.db.post.findUnique({ where: { id }, select: postSelect(me) });
     if (!p) throw new NotFoundException('No existe ese post');
-    return postView(p);
+    return postResponse(this.db, known, postView(p));
   }
 
   // Borrar: solo el autor. El post queda marcado como borrado (se conservan sus datos y sus respuestas).
@@ -133,7 +133,7 @@ export class PostsController {
   // Respuestas de un post, de la más vieja a la más nueva.
   @Public()
   @Get(':id/replies')
-  async replies(@Param('id') id: string, @Query(new Zod(PageQuery)) q: Page, @Me() me?: string) {
+  async replies(@Param('id') id: string, @Query(new Zod(PageQuery)) q: Page, @Known() known: Set<number>, @Me() me?: string) {
     await this.find(id);
     const rows = await this.db.post.findMany({
       where: { replyToId: id },
@@ -143,7 +143,7 @@ export class PostsController {
       select: postSelect(me),
     });
     const r = page(rows, q.limit);
-    return { items: r.items.map(postView), next: r.next };
+    return listResponse(this.db, known, { items: r.items.map(postView), next: r.next });
   }
 
   @Put(':id/like')
@@ -176,7 +176,7 @@ export class PostsController {
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true, user: { select: userSelect } },
     });
-    return rows.map((r) => ({ user: userView(r.user), at: r.createdAt }));
+    return { items: rows.map((r) => ({ user: userView(r.user), at: r.createdAt })) };
   }
 
   private async find(id: string) {

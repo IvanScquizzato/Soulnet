@@ -16,10 +16,15 @@ async function setup() {
 describe('publicar', () => {
   it('el texto pasa por cleanRuns() y el post trae su versión de estilo', async () => {
     const { a, v } = await setup();
-    const p = await newPost(c, a, v, { text: [{ t: 'Ho\u0007la', s: 'base' }, { t: ' mundo', s: 'base' }, { t: '!', s: '<b>' }] });
+    const r = await as(c, a).post('/posts', { styleVersionId: v, text: [{ t: 'Ho\u0007la', s: 'base' }, { t: ' mundo', s: 'base' }, { t: '!', s: '<b>' }] });
+    expect(r.status).toBe(201);
+    const p = r.body.post;
     expect(p.text).toEqual([{ t: 'Hola mundo!', s: 'base' }]);
-    expect(p.style).toMatchObject({ id: v, number: 1 });
-    expect(p.style.data.font).toBe('vt323');
+    // el post lleva solo la clave de su versión; la versión viene aparte, en `versions`
+    expect(p.styleVersion).toMatch(/^[0-9a-z]+$/);
+    expect(p.style).toBeUndefined();
+    expect(r.body.versions[p.styleVersion]).toMatchObject({ key: p.styleVersion, id: v, number: 1 });
+    expect(r.body.versions[p.styleVersion].data.font).toBe('vt323');
     expect(p).toMatchObject({ deleted: false, likeCount: 0, likedByMe: false, replyCount: 0, gallery: null });
   });
 
@@ -52,8 +57,8 @@ describe('galería', () => {
     });
     expect(p.gallery.at).toBe(2); // acotado a la cantidad de párrafos
     expect(p.gallery.items).toEqual([
-      { id: 'm1', type: 'image', ar: 0.8, url: `http://api.test/files/${i1}` },
-      { id: 'm2', type: 'video', ar: 0.5625, dur: 12.5, url: `http://api.test/files/${v1}` },
+      { id: 'm1', type: 'image', ar: 0.8, file: i1 },
+      { id: 'm2', type: 'video', ar: 0.5625, dur: 12.5, file: v1 },
     ]);
   });
 
@@ -84,7 +89,7 @@ describe('respuestas', () => {
     const r1 = await newPost(c, b, v, { replyToId: p.id });
     const r2 = await newPost(c, a, v, { replyToId: r1.id });
     expect(r1.replyToId).toBe(p.id);
-    expect((await as(c).get(`/posts/${p.id}`)).body.replyCount).toBe(1);
+    expect((await as(c).get(`/posts/${p.id}`)).body.post.replyCount).toBe(1);
     expect((await as(c).get(`/posts/${p.id}/replies`)).body.items.map((x: any) => x.id)).toEqual([r1.id]);
     expect((await as(c).get(`/posts/${r1.id}/replies`)).body.items.map((x: any) => x.id)).toEqual([r2.id]);
     expect((await as(c, a).post('/posts', { styleVersionId: v, text: [{ t: 'x', s: 'base' }], replyToId: 'nada' })).status).toBe(400);
@@ -100,13 +105,13 @@ describe('me gusta', () => {
     expect((await as(c, b).put(`/posts/${p.id}/like`)).status).toBe(204);
     expect((await as(c, b).put(`/posts/${p.id}/like`)).status).toBe(204);
     const g = await as(c, b).get(`/posts/${p.id}`);
-    expect(g.body).toMatchObject({ likeCount: 1, likedByMe: true });
-    const l = (await as(c).get(`/posts/${p.id}/likes`)).body;
+    expect(g.body.post).toMatchObject({ likeCount: 1, likedByMe: true });
+    const l = (await as(c).get(`/posts/${p.id}/likes`)).body.items;
     expect(l).toHaveLength(1);
     expect(l[0].user.id).toBe(b);
     expect(l[0].at).toBeTruthy();
     expect((await as(c, b).del(`/posts/${p.id}/like`)).status).toBe(204);
-    expect((await as(c, b).get(`/posts/${p.id}`)).body.likeCount).toBe(0);
+    expect((await as(c, b).get(`/posts/${p.id}`)).body.post.likeCount).toBe(0);
   });
 });
 
@@ -119,11 +124,11 @@ describe('borrar', () => {
     expect((await as(c, b).del(`/posts/${p.id}`)).status).toBe(403);
     expect((await as(c, a).del(`/posts/${p.id}`)).status).toBe(204);
 
-    const g = (await as(c).get(`/posts/${p.id}`)).body;
+    const g = (await as(c).get(`/posts/${p.id}`)).body.post;
     expect(g).toMatchObject({ id: p.id, deleted: true, replyCount: 1 });
     expect(g.deletedAt).toBeTruthy();
     expect(g.text).toBeUndefined();
-    expect(g.style).toBeUndefined();
+    expect(g.styleVersion).toBeUndefined();
     // los datos siguen en la base, también los me gusta
     const row = await c.db.post.findUniqueOrThrow({ where: { id: p.id } });
     expect(row.text).toEqual([{ t: 'Hola', s: 'base' }]);
@@ -141,14 +146,16 @@ describe('citas', () => {
     const { a, b, v } = await setup();
     const img = await upload(c, a, 'image', 'image/png', png(), { width: 2, height: 1 });
     const p = await newPost(c, a, v, { text: [{ t: 'Uno\nDos', s: 'base' }], gallery: { at: 1, items: [{ id: 'm1', type: 'image', ar: 2 }] }, media: { m1: img } });
-    const q = await newPost(c, b, v, { text: [{ t: 'mirá esto', s: 'base' }], quoteId: p.id });
+    const r = await as(c, b).post('/posts', { styleVersionId: v, text: [{ t: 'mirá esto', s: 'base' }], quoteId: p.id });
+    const q = r.body.post;
     expect(q.quoteId).toBe(p.id);
-    expect(q.quote).toMatchObject({ id: p.id, deleted: false, text: [{ t: 'Uno\nDos', s: 'base' }], quotesUser: null });
-    expect(q.quote.style).toMatchObject({ id: v });
-    expect(q.quote.style.data.font).toBe('vt323');
-    expect(q.quote.gallery.items[0].url).toBe(`http://api.test/files/${img}`);
+    expect(q.quote).toMatchObject({ id: p.id, deleted: false, text: [{ t: 'Uno\nDos', s: 'base' }], quotesUser: null, styleVersion: p.styleVersion });
+    expect(r.body.versions[p.styleVersion]).toMatchObject({ id: v });
+    expect(r.body.versions[p.styleVersion].data.font).toBe('vt323');
+    expect(q.quote.gallery.items[0].file).toBe(img);
+    expect(Object.keys(r.body.files)).toEqual([img]);
     // un post que cita no es una respuesta: no cuenta como respuesta y aparece en el perfil
-    expect((await as(c).get(`/posts/${p.id}`)).body).toMatchObject({ replyCount: 0, quoteCount: 1 });
+    expect((await as(c).get(`/posts/${p.id}`)).body.post).toMatchObject({ replyCount: 0, quoteCount: 1 });
     expect((await as(c).get('/users/beto/posts')).body.items.map((x: any) => x.id)).toEqual([q.id]);
     // un post que no cita no trae cita
     expect(p.quoteId).toBeNull();
@@ -189,11 +196,11 @@ describe('citas', () => {
     const p = await newPost(c, a, v);
     const q1 = await newPost(c, b, v, { quoteId: p.id });
     await newPost(c, a, v, { quoteId: p.id });
-    expect((await as(c).get(`/posts/${p.id}`)).body.quoteCount).toBe(2);
+    expect((await as(c).get(`/posts/${p.id}`)).body.post.quoteCount).toBe(2);
     await as(c, b).del(`/posts/${q1.id}`);
-    expect((await as(c).get(`/posts/${p.id}`)).body.quoteCount).toBe(1);
+    expect((await as(c).get(`/posts/${p.id}`)).body.post.quoteCount).toBe(1);
     // el post borrado no muestra nada, tampoco su cita
-    const g = (await as(c).get(`/posts/${q1.id}`)).body;
+    const g = (await as(c).get(`/posts/${q1.id}`)).body.post;
     expect(g.deleted).toBe(true);
     expect(g.quote).toBeUndefined();
   });
@@ -203,7 +210,7 @@ describe('citas', () => {
     const p = await newPost(c, a, v);
     const q = await newPost(c, b, v, { quoteId: p.id });
     await as(c, a).del(`/posts/${p.id}`);
-    const g = (await as(c).get(`/posts/${q.id}`)).body;
+    const g = (await as(c).get(`/posts/${q.id}`)).body.post;
     expect(g.quoteId).toBe(p.id);
     expect(g.quote).toMatchObject({ id: p.id, deleted: true });
     expect(g.quote.text).toBeUndefined();

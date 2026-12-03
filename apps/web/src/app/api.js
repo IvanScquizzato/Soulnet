@@ -1,20 +1,9 @@
-// Cliente de la API de Soulnet (apps/api). Cada pedido dice quién es con el encabezado X-User-Id.
-// TODO(producto): el registro y el inicio de sesión no están definidos en CLAUDE.md; mientras tanto, solo para
-// desarrollo, se entra con un nombre de usuario existente y se guarda su id en el navegador.
+// Cliente de la API de Soulnet (apps/api). Quién pide lo dice la cookie de la sesión (docs/cuentas.md), que el navegador
+// manda sola: no hay tokens en el cliente.
+import * as versions from './versions.js';
+import * as files from './files.js';
+
 export const API = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
-
-const KEY = 'soulnet-user-id';
-let userId = null;
-try { userId = localStorage.getItem(KEY); } catch { /* sin almacenamiento */ }
-
-export const getUserId = () => userId;
-export function setUserId(id) {
-  userId = id;
-  try {
-    if (id) localStorage.setItem(KEY, id);
-    else localStorage.removeItem(KEY);
-  } catch { /* sin almacenamiento */ }
-}
 
 export class ApiError extends Error {
   constructor(status, message, body) {
@@ -24,28 +13,37 @@ export class ApiError extends Error {
   }
 }
 
-async function req(method, path, body) {
-  const headers = {};
-  if (userId) headers['X-User-Id'] = userId;
+// El servidor respondió que falta una sesión ('no_session') o elegir el @usuario ('no_profile'); si no, null.
+export const authCode = (e) => (e && e.status === 401 && e.body && (e.body.code === 'no_session' || e.body.code === 'no_profile') ? e.body.code : null);
+let authLost = () => {};
+// `f(código)`: se llama con cada uno de esos 401 (useSession.js)
+export const onAuthLost = (f) => { authLost = f; };
+
+async function req(method, path, body, extra) {
+  const headers = { ...extra };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let r;
   try {
-    r = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    r = await fetch(API + path, { method, headers, credentials: 'include', body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     throw new ApiError(0, 'No se pudo conectar con el servidor.');
   }
   if (r.status === 204) return null;
   const data = await r.json().catch(() => null);
+  // las URLs firmadas de los archivos que nombra la respuesta (files.js)
+  if (r.ok && data && typeof data === 'object' && data.files) files.absorb(data.files);
   if (!r.ok) {
     const m = data && (Array.isArray(data.message) ? data.message.join(' ') : data.message);
-    throw new ApiError(r.status, typeof m === 'string' ? m : `Error ${r.status}`, data);
+    const e = new ApiError(r.status, typeof m === 'string' ? m : `Error ${r.status}`, data);
+    if (authCode(e)) authLost(authCode(e));
+    throw e;
   }
   return data;
 }
 
 const get = (p) => req('GET', p);
 const post = (p, b) => req('POST', p, b ?? {});
-const put = (p) => req('PUT', p);
+const put = (p, b) => req('PUT', p, b);
 const del = (p) => req('DELETE', p);
 const qs = (o) => {
   const e = Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '');
@@ -53,34 +51,85 @@ const qs = (o) => {
 };
 const enc = encodeURIComponent;
 
+// ---------- posts y versiones de estilo ----------
+// Cada post trae solo la clave de su versión (`styleVersion`); las versiones van aparte, una sola vez, y se guardan en
+// el caché (versions.js). El pedido avisa con X-Known-Versions cuáles ya se tienen.
+async function withKnown(method, path, body) {
+  const known = await versions.knownKeys();
+  const r = await req(method, path, body, known.length ? { 'X-Known-Versions': known.join(',') } : undefined);
+  versions.absorb(r && r.versions);
+  return r;
+}
+
+// La versión de cada post (y de su cita y del post al que responde): primero en `versions` de la respuesta (ya
+// guardada), después en el caché y, si falta, con GET /versions/:key. Queda en `style`, como la usa toPost().
+const fetchVersion = (key) => get(`/versions/${enc(key)}`);
+async function hydrate(p) {
+  if (!p) return p;
+  if (p.styleVersion) {
+    p.style = await versions.get(p.styleVersion, fetchVersion);
+    versions.touch(p.styleVersion); // se va a dibujar: cuenta como usada
+  }
+  await Promise.all([hydrate(p.quote), hydrate(p.replyTo)]);
+  return p;
+}
+
+const postList = async (path) => {
+  const r = await withKnown('GET', path);
+  await Promise.all(r.items.map(hydrate));
+  return { items: r.items, next: r.next };
+};
+// Un usuario con los datos de su versión de perfil (en `look`; null: el perfil se ve con el aspecto de la aplicación).
+const withLook = async (method, path, body) => {
+  const { versions: _v, files: _f, ...u } = await withKnown(method, path, body);
+  const look = u.profileVersion ? await versions.get(u.profileVersion, fetchVersion) : null;
+  if (look) versions.touch(look.key);
+  return { ...u, look };
+};
+const onePost = async (method, path, body) => hydrate((await withKnown(method, path, body)).post);
+
 export const api = {
+  // cuentas e inicio de sesión
+  authMethods: () => get('/auth/methods'), // ['google', 'apple', 'email']
+  sendCode: (email) => post('/auth/email-otp/send-verification-otp', { email, type: 'sign-in' }),
+  enterCode: (email, otp) => post('/auth/sign-in/email-otp', { email, otp }),
+  // la página del proveedor a la que hay que ir: { url }
+  social: (provider, back) => post('/auth/sign-in/social', { provider, callbackURL: back, errorCallbackURL: back }),
+  devLogin: (username) => post('/auth/dev-login', { username }),
+  signOut: () => post('/auth/sign-out'),
+  signOutAll: () => post('/auth/revoke-sessions'),
+  me: () => get('/me'), // { user, needsProfile, suggested }
+  createProfile: (b) => post('/users', b),
+  usernameAvailable: (username) => get(`/users/available?username=${enc(username)}`), // { available, reason }
+
   // usuarios y seguimientos
-  createUser: (b) => post('/users', b),
-  me: () => get('/me'),
-  user: (u) => get(`/users/${enc(u)}`),
-  userPosts: (u, cursor) => get(`/users/${enc(u)}/posts${qs({ cursor })}`),
-  userReplies: (u, cursor) => get(`/users/${enc(u)}/replies${qs({ cursor })}`),
-  userLikes: (u, cursor) => get(`/users/${enc(u)}/likes${qs({ cursor })}`),
-  userStyles: (u) => get(`/users/${enc(u)}/styles`),
+  user: (u) => withLook('GET', `/users/${enc(u)}`),
+  // { displayName, bio, avatarId, profileVersionId }: solo lo que cambia
+  updateMe: (b) => withLook('PATCH', '/me', b),
+  userPosts: (u, cursor) => postList(`/users/${enc(u)}/posts${qs({ cursor })}`),
+  userReplies: (u, cursor) => postList(`/users/${enc(u)}/replies${qs({ cursor })}`),
+  userLikes: (u, cursor) => postList(`/users/${enc(u)}/likes${qs({ cursor })}`),
+  userStyles: (u) => get(`/users/${enc(u)}/styles`).then((r) => r.items),
   follow: (u) => put(`/users/${enc(u)}/follow`),
   unfollow: (u) => del(`/users/${enc(u)}/follow`),
 
   // feed
-  feed: (cursor) => get(`/feed${qs({ cursor })}`),
-  following: (cursor) => get(`/feed/following${qs({ cursor })}`),
+  feed: (cursor) => postList(`/feed${qs({ cursor })}`),
+  following: (cursor) => postList(`/feed/following${qs({ cursor })}`),
 
   // posts
-  post: (id) => get(`/posts/${enc(id)}`),
-  replies: (id, cursor) => get(`/posts/${enc(id)}/replies${qs({ cursor, limit: 50 })}`),
-  createPost: (b) => post('/posts', b),
+  post: (id) => onePost('GET', `/posts/${enc(id)}`),
+  replies: (id, cursor) => postList(`/posts/${enc(id)}/replies${qs({ cursor, limit: 50 })}`),
+  createPost: (b) => onePost('POST', '/posts', b),
   deletePost: (id) => del(`/posts/${enc(id)}`),
   like: (id) => put(`/posts/${enc(id)}/like`),
   unlike: (id) => del(`/posts/${enc(id)}/like`),
 
   // estilos
   style: (id) => get(`/styles/${enc(id)}`),
-  myStyles: () => get('/me/styles'),
-  saveStyle: (id) => put(`/me/styles/${enc(id)}`),
+  myStyles: () => get('/me/styles').then((r) => r.items),
+  // fromPostId: el post desde cuya hoja de Estilo se guarda (docs/feed.md, "Puntos de un post")
+  saveStyle: (id, fromPostId) => put(`/me/styles/${enc(id)}`, fromPostId ? { fromPostId } : undefined),
   unsaveStyle: (id) => del(`/me/styles/${enc(id)}`),
   version: (id, n) => get(`/styles/${enc(id)}/versions/${n}`),
   createStyle: (b) => post('/styles', b),
@@ -88,8 +137,8 @@ export const api = {
   publishVersion: (id, n) => post(`/styles/${enc(id)}/versions/${n}/publish`),
 
   // fuentes
-  fonts: () => get('/fonts'),
-  myFonts: () => get('/me/fonts'),
+  fonts: () => get('/fonts').then((r) => r.items),
+  myFonts: () => get('/me/fonts').then((r) => r.items),
   saveFont: (id) => put(`/me/fonts/${enc(id)}`),
   unsaveFont: (id) => del(`/me/fonts/${enc(id)}`),
   createFont: (b) => post('/fonts', b),
@@ -97,11 +146,8 @@ export const api = {
   // archivos
   createFile: (b) => post('/files', b),
   completeFile: (id, b) => post(`/files/${enc(id)}/complete`, b),
+  // renovar URLs firmadas (hasta 100 ids): { files }
+  fileUrls: (ids) => post('/files/urls', { ids }),
 };
 
-// El id del Archivo de una URL de esta API (`${API}/files/<id>`), o null si no es una.
-export function fileIdOf(url) {
-  if (typeof url !== 'string' || !url.startsWith(API + '/files/')) return null;
-  const id = url.slice(API.length + 7);
-  return /^[a-z0-9]{1,40}$/i.test(id) ? id : null;
-}
+files.configure({ renew: (ids) => api.fileUrls(ids) });

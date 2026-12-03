@@ -2,22 +2,29 @@
 // El arrastre se decide en los primeros 8 px: de costado desliza la galería; si no, la feed. Con teclado, las flechas.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { galCss, galPlay, soloSound, markSwiped, reduceMotion } from '../render/gallery.js';
+import { useFiles, src as fileSrc, idOfRef, failed } from '../app/files.js';
 
 const I_MUTE = <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="m17 9 5 6M22 9l-5 6" /></svg>;
 const I_SOUND = <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" /></svg>;
 const I_PLAY = <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>;
 const I_BROKEN = <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m3 16 5-5 4 4M14 13l2-2 5 5M3 3l18 18" /></svg>;
 
-function Slide({ it, src }) {
+// `raw`: la URL del archivo, o su referencia "file:<id>" (se pasa a su URL firmada; si la carga falla, se renueva y se
+// reintenta una vez)
+function Slide({ it, raw }) {
   const v = useRef(null);
+  useFiles();
+  const src = fileSrc(raw);
+  const id = idOfRef(raw);
+  const onError = id ? () => failed(id, src) : undefined;
   // sin sonido desde el principio (si no, el navegador no deja reproducirlo solo)
   useLayoutEffect(() => { if (v.current) { v.current.muted = true; v.current.defaultMuted = true; } }, [src]);
   // si falta el archivo, un recuadro gris con un ícono de imagen rota
   if (!src) return <div className="gi miss">{I_BROKEN}</div>;
   if (it.type === 'video') {
-    return <div className="gi"><video ref={v} src={src} loop playsInline preload="metadata" /></div>;
+    return <div className="gi"><video ref={v} src={src} loop playsInline preload="metadata" onError={onError} /></div>;
   }
-  return <div className="gi"><img src={src} alt="" draggable={false} decoding="async" /></div>;
+  return <div className="gi"><img src={src} alt="" draggable={false} decoding="async" onError={onError} /></div>;
 }
 
 // `index` / `onIndex`: qué elemento se ve (opcional; si no, lo maneja la galería). `noFocusTap`: en la pestaña Texto,
@@ -156,7 +163,7 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap, s
       <div className="gal" data-still="1" data-i="0" data-dots={s.galDots} data-many={n > 1 ? '1' : undefined} aria-hidden="true"
         style={maxH ? { ...css.box, aspectRatio: 'auto', height: maxH + 'px' } : css.box}>
         <div className="gv" style={css.clip}>
-          <div className="gt">{items.slice(0, 1).map((it) => <Slide key={it.id} it={it} src={srcOf(it.id)} />)}</div>
+          <div className="gt">{items.slice(0, 1).map((it) => <Slide key={it.id} it={it} raw={srcOf(it.id)} />)}</div>
         </div>
         <div className="gd">{dots}</div>
         <div className="gc">{`1/${n}`}</div>
@@ -172,7 +179,7 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap, s
     >
       <div className="gv" ref={gv} style={css.clip} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd} onPointerCancel={onEnd}>
         <div className="gt" ref={gt}>
-          {items.map((it) => <Slide key={it.id} it={it} src={srcOf(it.id)} />)}
+          {items.map((it) => <Slide key={it.id} it={it} raw={srcOf(it.id)} />)}
         </div>
       </div>
       <div className="gd" aria-hidden="true">{dots}</div>

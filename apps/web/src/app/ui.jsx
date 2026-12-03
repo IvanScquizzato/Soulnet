@@ -11,7 +11,9 @@ import { go, href, parse } from './router.js';
 import { markSectionNav } from './viewstate.js';
 import { fmtCount, handleOf } from './convert.js';
 import { setHero } from './vt.js';
+import { useApp } from './ctx.js';
 import { peek } from './store.js';
+import { ref, src, useFiles } from './files.js';
 
 const sv = (d, extra = {}) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...extra}>{d}</svg>
@@ -29,10 +31,14 @@ export const I = {
 
 export const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
+// La foto del usuario o, si no tiene, sus iniciales. Sin usuario (sin cuenta), un círculo vacío.
 export function Avatar({ user, color = '#6b47ff', size = 28 }) {
+  useFiles();
+  if (!user) return <span className="gav none" aria-hidden="true" style={{ width: size, height: size }} />;
+  const photo = src(ref(user.avatar), true);
   return (
-    <span className="gav" aria-hidden="true" style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.42) }}>
-      {initials(user && user.displayName)}
+    <span className="gav" aria-hidden="true" style={{ width: size, height: size, background: photo ? `center/cover url("${photo}")` : color, fontSize: Math.round(size * 0.42) }}>
+      {!photo && initials(user.displayName)}
     </span>
   );
 }
@@ -52,6 +58,13 @@ export const BackBtn = ({ label = 'Volver', onClick }) => (
   <button type="button" className="gib" aria-label={label} onClick={onClick || (() => (history.length > 1 ? history.back() : go('/')))}>{I.back}</button>
 );
 
+// Sin cuenta, a la derecha de la barra superior: abre la hoja para entrar, sin una acción pendiente.
+// (mientras no se sabe si hay sesión, no aparece)
+export function EnterPill() {
+  const { me, gate } = useApp();
+  return me === null ? <button type="button" className="gbtn light sm gpub genter-pill" onClick={() => gate({ do: 'enter' })}>Entrar</button> : null;
+}
+
 // Segmentos ("Para vos / Siguiendo", "Estilos / Fuentes", pestañas del perfil)
 export function Seg({ items, value, onChange, label, wide }) {
   return (
@@ -64,17 +77,23 @@ export function Seg({ items, value, onChange, label, wide }) {
 }
 
 // Barra inferior: Inicio, Mis estilos y Perfil y, aparte, a la derecha, el "+" para publicar. No hay sección para explorar.
+// Sin cuenta es la misma: Mis estilos, Perfil y "+" piden entrar, sin cambiar de sección.
 export function BottomNav({ me, at }) {
+  const { gate } = useApp();
   // cada sección arranca como se la dejó la última vez (viewstate.js)
-  const nav = (path) => () => { if (parse().path !== path) markSectionNav(); };
+  const nav = (path, action) => (e) => {
+    if (action && !me) { e.preventDefault(); gate(action); return; }
+    if (path && parse().path !== path) markSectionNav();
+  };
+  const mine = me ? '/u/' + me.username : '/';
   return (
     <>
       <nav className="gbar gnav" aria-label="Principal">
         <a href={href('/')} onClick={nav('/')} aria-label="Inicio" aria-current={at === 'home' ? 'page' : undefined}>{I.home(at === 'home')}</a>
-        <a href={href('/estilos')} onClick={nav('/estilos')} aria-label="Mis estilos" aria-current={at === 'styles' ? 'page' : undefined}>{I.styles(at === 'styles')}</a>
-        <a href={href('/u/' + me.username)} onClick={nav('/u/' + me.username)} aria-label="Perfil" aria-current={at === 'me' ? 'page' : undefined}><Avatar user={me} /></a>
+        <a href={href('/estilos')} onClick={nav('/estilos', { do: 'styles' })} aria-label="Mis estilos" aria-current={at === 'styles' ? 'page' : undefined}>{I.styles(at === 'styles')}</a>
+        <a href={href(mine)} onClick={nav(mine, { do: 'profile' })} aria-label="Perfil" aria-current={at === 'me' ? 'page' : undefined}><Avatar user={me} /></a>
       </nav>
-      <a className="gfab" href={href('/nuevo')} aria-label="Nuevo post">{I.plus}</a>
+      <a className="gfab" href={href('/nuevo')} onClick={nav(null, { do: 'new' })} aria-label="Nuevo post">{I.plus}</a>
     </>
   );
 }
@@ -83,11 +102,16 @@ export function BottomNav({ me, at }) {
 // Estilo y Compartir. Teñido con el color del post.
 // Citar abre Nuevo post en el paso de escribir, con la cita al final (el post se pasa por `peek`, así se ve enseguida).
 export function Actions({ p, onLike, onStyle, onShare }) {
+  const { gate } = useApp();
   const q = p.quoteCount || 0;
+  const cite = (e) => {
+    peek.set(p.id, p);
+    if (!gate({ do: 'quote', id: p.id })) e.preventDefault();
+  };
   return (
     <div className="pa">
       <a href={href('/post/' + p.id)} onClick={() => { setHero(p.id); peek.set(p.id, p); }} aria-label={p.replyCount === 0 ? 'Respuestas: ninguna todavía' : p.replyCount === 1 ? 'Ver la respuesta' : `Ver las ${p.replyCount} respuestas`}>{I.reply}<b>{fmtCount(p.replyCount)}</b></a>
-      <a href={href('/nuevo?quote=' + encodeURIComponent(p.id))} onClick={() => peek.set(p.id, p)} aria-label={`Citar este post (${q === 0 ? 'nadie lo citó todavía' : q === 1 ? 'lo cita 1 post' : `lo citan ${q} posts`})`}>{I.quote}<b>{fmtCount(q)}</b></a>
+      <a href={href('/nuevo?quote=' + encodeURIComponent(p.id))} onClick={cite} aria-label={`Citar este post (${q === 0 ? 'nadie lo citó todavía' : q === 1 ? 'lo cita 1 post' : `lo citan ${q} posts`})`}>{I.quote}<b>{fmtCount(q)}</b></a>
       <button type="button" aria-label="Me gusta" aria-pressed={p.likedByMe ? 'true' : 'false'} style={p.likedByMe ? { color: p.s.accent } : undefined} onClick={() => onLike(p)}>
         {I.heart(p.likedByMe)}<b>{fmtCount(p.likeCount)}</b>
       </button>

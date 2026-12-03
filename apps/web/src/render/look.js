@@ -208,6 +208,28 @@ export function borderCss(s) {
     border: s.border ? `${s.border}px ${s.borderStyle} ${s.borderColor}` : '0', zIndex: BORDER_Z[s.borderLayer],
   };
 }
+// ---------- perfil (docs/editor-de-perfil.md) ----------
+// el nombre visible usa un estilo de texto de la versión (si no existe, se ve como Base)
+// (el tamaño va en --ns: si una palabra no entra en su lugar, la tarjeta lo achica: components/Profile.jsx)
+export function nameCss(s) {
+  const k = resolveTS(s, s.nameTs);
+  return {
+    fontFamily: k.font, '--ns': k.size + 'px', color: k.color, fontWeight: k.bold ? 700 : 400, fontStyle: k.italic ? 'italic' : 'normal',
+    textTransform: k.upper ? 'uppercase' : 'none', letterSpacing: k.tracking + 'em', textShadow: k.shadow, lineHeight: 1.15,
+  };
+}
+// los rótulos de las pestañas
+export const tabFontCss = (s) => ({
+  fontFamily: s.tabFont === 'app' ? 'var(--ui)' : fontStack(s.tabFont === 'base' ? s.font : s.tabFont),
+  // en la fuente de la aplicación, los rótulos ya van en seminegrita
+  fontWeight: s.tabBold ? 700 : s.tabFont === 'app' ? 500 : 400, textTransform: s.tabUpper ? 'uppercase' : 'none',
+});
+// la barra tiene un alto fijo: la capa del borde va por dentro
+export const tabsBorderCss = (s) => ({
+  inset: 0, boxSizing: 'border-box', borderRadius: s.tabRadius + 'px',
+  border: s.tabBorder ? `${s.tabBorder}px ${s.tabBorderStyle} ${s.tabBorderColor}` : '0', zIndex: s.tabBorderLayer === 'under' ? 0 : 2,
+});
+
 export function avatarCss(s) {
   const bh = bgHex(s, 0.1, 0.1);
   return { background: s.accent, color: ratio(s.accent, bh) > ratio(s.accent, '#ffffff') ? bh : '#ffffff' };

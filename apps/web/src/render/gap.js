@@ -3,6 +3,7 @@
 // de Alrededor de B por arriba). Se mide con la caja de cada elemento de Alrededor de primer nivel, con su transición,
 // lo que tiene dentro y el recorrido máximo de sus animaciones (si gira, el círculo que encierra su caja).
 import { kidsOf, aroundOf } from '@soulnet/model/tree';
+import { TABS_H } from '@soulnet/model/constants';
 import { resolveKeep } from '@soulnet/model/keep';
 
 export const POST_GAP = 64;
@@ -63,14 +64,24 @@ export function overhang(s, W, H) {
   return out;
 }
 
+// Cuánto sobresale lo de Alrededor de un perfil por arriba de la tarjeta y por debajo de la barra de pestañas (px).
+// `el`: la cabecera (.prf).
+export function profileOverhang(s, el) {
+  const card = el && el.querySelector('.post');
+  if (!s || !card) return { top: 0, bottom: 0 };
+  const o = overhang(s, card.offsetWidth, card.offsetHeight);
+  return { top: o.top, bottom: Math.max(0, o.bottom - s.tabGap - TABS_H) };
+}
+
 // Pone el margen de arriba de cada lugar de la feed. `items`: [{ el (lo que lleva el margen), card (la tarjeta del
 // post, o null), s }]. `head`: hay algo antes del primer post (una cabecera, un rótulo).
 // Entre la cabecera y el primer post: 26 px más lo que sobresalga lo de Alrededor del primer post por arriba.
-export function spacePosts(items, { head = false, headGap = 26 } = {}) {
+// `headOver`: lo que sobresale lo de Alrededor de la cabecera por debajo de ella (un perfil con versión de perfil).
+export function spacePosts(items, { head = false, headGap = 26, headOver = 0 } = {}) {
   const ov = items.map((it) => (it.card ? overhang(it.s, it.card.offsetWidth, it.card.offsetHeight) : { top: 0, bottom: 0 }));
   items.forEach((it, i) => {
     if (!it.el) return;
-    const m = i === 0 ? (head ? headGap + ov[0].top : 0) : POST_GAP + Math.max(ov[i - 1].bottom, ov[i].top);
+    const m = i === 0 ? (head ? headGap + Math.max(headOver, ov[0].top) : 0) : POST_GAP + Math.max(ov[i - 1].bottom, ov[i].top);
     const px = Math.round(m) + 'px';
     if (it.el.style.marginTop !== px) it.el.style.marginTop = px;
     it.el.style.setProperty('--gap', px);

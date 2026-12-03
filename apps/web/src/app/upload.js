@@ -1,6 +1,7 @@
 // Subir archivos al almacenamiento (CLAUDE.md, "Tecnología"): el servidor da una URL firmada, el cliente sube directo
 // (el archivo no pasa por NestJS) y después confirma con sus medidas.
-import { api, fileIdOf } from './api.js';
+import { api } from './api.js';
+import { idOfRef } from './files.js';
 
 const VIDEO_EXT = { mov: 'video/quicktime', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm' };
 
@@ -48,9 +49,10 @@ export async function uploadBlob(kind, blob, name = '') {
   return file.id;
 }
 
-// URL (data:, blob: o de esta API) -> id de Archivo. Lo que ya está en el servidor no se vuelve a subir.
+// URL (data: o blob:) o referencia a un archivo del servidor ("file:<id>") -> id de Archivo. Lo que ya está en el
+// servidor no se vuelve a subir.
 export async function ensureFile(kind, url) {
-  const id = fileIdOf(url);
+  const id = idOfRef(url);
   if (id) return id;
   const blob = await (await fetch(url)).blob();
   return uploadBlob(kind, blob);

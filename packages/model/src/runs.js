@@ -54,9 +54,9 @@ export function applyRange(runs, a, b, s) {
 const CTRL = /[\u0000-\u0009\u000b-\u001f\u007f​]/g;
 
 // Reemplaza [a, b) por str con el estilo s. Devuelve los fragmentos nuevos y cuántos caracteres entraron.
-export function insertAt(runs, a, b, str, s) {
+export function insertAt(runs, a, b, str, s, max = MAX_LEN) {
   const [t, st] = flat(runs);
-  const room = MAX_LEN - (t.length - (b - a));
+  const room = max - (t.length - (b - a));
   const clean = str.replace(/\r\n?/g, '\n').replace(CTRL, '').slice(0, Math.max(0, room));
   return {
     runs: group(t.slice(0, a) + clean + t.slice(b), st.slice(0, a).concat(Array(clean.length).fill(s), st.slice(b))),

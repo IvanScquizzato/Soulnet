@@ -1,91 +1,104 @@
-// Mis estilos: pestañas Estilos / Fuentes. Cada estilo muestra sus versiones visibles (las públicas y las privadas
-// propias), con autor y cantidad de posts. Acciones: Usar en un post, Modificar (abre la pantalla de creación; al
-// guardar se crea una versión nueva), Hacer pública (en las privadas propias) y Dejar de tener.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+// Mis estilos: pestañas Estilos / Fuentes.
+// Estilos: arriba, una fila que empieza con "+" para crear un estilo nuevo (abre la pantalla de creación) y sigue con
+// tus estilos (se desliza de costado). Debajo, en un recuadro, el estilo elegido como en la hoja de Estilo
+// (StyleShow.jsx): su muestra, nombre, autor, cuántos lo tienen guardado y cuántos posts lo usan, un post de ejemplo con
+// la versión elegida y sus versiones. Abajo, dos botones: Usar en un post (en una versión de perfil, Usar en mi perfil) y
+// Dejar de tener. Y, para el perfil (docs/editor-de-perfil.md): Crear versión de perfil en las de post; Modificar y Crear
+// versión de post en las de perfil.
+// TODO(producto): pedido del usuario, todavía no está en CLAUDE.md (que describe Mis estilos con la lista de versiones
+// y las acciones Usar en un post, Modificar, Hacer pública y Dejar de tener).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useViewState } from '../viewstate.js';
-import { api } from '../api.js';
-import { styleOf, handleOf } from '../convert.js';
+import { api, authCode } from '../api.js';
+import { styleOf } from '../convert.js';
 import { useApp } from '../ctx.js';
 import { go } from '../router.js';
 import { uploadBlob } from '../upload.js';
-import { Seg, BottomNav, StyleTile, Loading, ErrorNote, Sheet, authorLine } from '../ui.jsx';
+import { StyleShow } from '../StyleShow.jsx';
+import { loadVersion } from '../SaveSheet.jsx';
+import { Seg, BottomNav, StyleTile, Loading, ErrorNote, Sheet, I } from '../ui.jsx';
 import { fontFace } from '../fonts.js';
 
-const plural = (n, a, b) => (n === 1 ? `1 ${a}` : `${n} ${b}`);
+// si la sesión venció: al volver a entrar se sigue acá (y lo que no se llegó a ver se pide de nuevo); si no, a Inicio
+const STAY = { do: 'stay', why: 'tener tus estilos' };
+const STAY_OR_HOME = { ...STAY, onCancel: () => go('/') };
 
-function StyleCard({ st, me, open, onOpen, onChanged }) {
+function Styles() {
   const app = useApp();
-  const [sel, setSel] = useState(st.versions[st.versions.length - 1].number);
+  const { fail } = app;
+  // al volver: la lista que ya se había cargado (se actualiza por detrás), qué estilo y qué versión estaban elegidos
+  const saved = useViewState(() => ({ myStyles: { list, open, sel } }));
+  const back = saved && saved.myStyles;
+  const [list, setList] = useState(back ? back.list : null);
+  const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(back ? back.open : null);
+  const [sel, setSel] = useState(back ? back.sel : null);
   const [confirm, setConfirm] = useState(false);
-  const v = st.versions.find((x) => x.number === sel) || st.versions[st.versions.length - 1];
-  const priv = !v.isPublic;
-  const mineV = v.author.id === me.id;
-  const s = styleOf(st.latest).s;
-  const meta = st.originalAuthor.id === me.id ? 'creado por vos' : 'de ' + handleOf(st.originalAuthor);
+  const load = useCallback(async () => {
+    try { setList(await api.myStyles()); setErr(null); } catch (e) { if (authCode(e)) fail(e, STAY_OR_HOME); else setErr(e); }
+  }, [fail]);
+  useEffect(() => { load(); }, [load, app.epoch]);
+  // la muestra de cada estilo (con los datos de su última versión)
+  const tiles = useMemo(() => new Map((list || []).map(({ style: x }) => [x.id, styleOf(x.latest).s])), [list]);
 
-  const publish = async () => {
+  if (err) return <ErrorNote error={err} onRetry={load} />;
+  if (!list) return <Loading />;
+  const st = (list.find((x) => x.style.id === open) || list[0] || {}).style || null;
+  // la versión elegida; si no hay (o ya no se ve), la última
+  const n = st && (st.versions.some((x) => x.number === sel) ? sel : st.latest.number);
+  const pick = (id) => { setOpen(id); setSel(null); };
+  const ver = st && st.versions.find((x) => x.number === n);
+  const isProf = !!ver && ver.type === 'profile';
+  // la pantalla de creación de ese tipo, con la versión elegida (convertida, si es del otro)
+  const create = async (type) => {
     try {
-      await api.publishVersion(st.id, v.number);
-      app.toast(`La versión ${v.number} ahora es pública.`);
-      onChanged();
-    } catch (e) { app.toast(e.message); }
+      const base = await loadVersion(st.id, n);
+      if (type === 'profile') await app.designProfile({ base }); else app.design({ base });
+    } catch (e) { fail(e, STAY); }
   };
+
   const drop = async () => {
     setConfirm(false);
     try {
       await api.unsaveStyle(st.id);
       app.toast(`Ya no tenés ${st.name}.`);
-      onChanged();
-    } catch (e) { app.toast(e.message); }
-  };
-  const modify = async () => {
-    try {
-      const full = await api.version(st.id, v.number);
-      app.design({ base: full, from: 'styles' });
-    } catch (e) { app.toast(e.message); }
+      setOpen(null);
+      setSel(null);
+      load();
+    } catch (e) { fail(e, STAY); }
   };
 
-  if (!open) {
-    return (
-      <button type="button" className="gcard gstyle" aria-expanded="false" onClick={onOpen}>
-        <StyleTile s={s} size={44} />
-        <span className="gstyle-t"><b>{st.name}</b><span>{meta} · {plural(st.versions.length, 'versión', 'versiones')}</span></span>
-      </button>
-    );
-  }
   return (
-    <section className="gcard gstyle-open" aria-label={st.name}>
-      <button type="button" className="gstyle-h" aria-expanded="true" onClick={onOpen}>
-        <StyleTile s={s} size={56} />
-        <span className="gstyle-t"><b>{st.name}</b><span>{meta} · lo {st.savedCount === 1 ? 'tiene guardado 1 persona' : `tienen guardado ${st.savedCount}`}</span></span>
-      </button>
-      <div className="gcap">Versiones</div>
-      <div className="gvers" role="list">
-        {st.versions.slice().reverse().map((x) => {
-          const xmeta = !x.isPublic && x.author.id === me.id
-            ? 'tuya' + (x.basedOnId ? ' · basada en v' + (st.versions.find((y) => y.id === x.basedOnId)?.number ?? '?') : '')
-            : `${authorLine(x.author, me)} · ${plural(x.postCount, 'post', 'posts')}`;
-          return (
-            <button key={x.id} type="button" role="listitem" className="gver" aria-pressed={x.number === sel ? 'true' : 'false'} onClick={() => setSel(x.number)}>
-              <b>v{x.number}</b>
-              <span className="gver-t"><span>{x.name || 'Sin nombre'}</span><small>{xmeta}</small></span>
-              <span className={'gtag' + (x.isPublic ? '' : ' priv')}>{x.isPublic ? 'Pública' : 'Privada'}</span>
-            </button>
-          );
-        })}
+    <>
+      <div className="nprow gsrow" role="list" aria-label="Tus estilos">
+        <button type="button" role="listitem" className="nptile" aria-label="Crear un estilo nuevo" onClick={() => app.design({ base: null, from: 'styles' })}>
+          <span className="stile new" aria-hidden="true" style={{ width: 72, height: 72 }}>{I.plus}</span>
+          <span>Nuevo</span>
+        </button>
+        {list.map(({ style: x }) => (
+          <button key={x.id} type="button" role="listitem" className="nptile" aria-pressed={st && st.id === x.id ? 'true' : 'false'} onClick={() => pick(x.id)}>
+            <StyleTile s={tiles.get(x.id)} size={72} ring={st && st.id === x.id} />
+            <span>{x.name}</span>
+          </button>
+        ))}
       </div>
-      <p className="gp">
-        {priv
-          ? 'Solo vos ves esta versión. Pasa a ser pública cuando publiques un post con ella o la hagas pública desde acá. Después no vuelve a ser privada.'
-          : 'Versión pública: la ve todo el mundo. Modificar abre la pantalla de creación; al guardar se crea una versión nueva, con vos como autor. Esta versión no cambia.'}
-      </p>
-      <div className="grow2">
-        <button type="button" className="gbtn light" onClick={() => go(`/nuevo?style=${st.id}&v=${v.number}`)}>Usar en un post</button>
-        <button type="button" className="gbtn" onClick={modify}>Modificar</button>
-      </div>
-      {priv && mineV && <button type="button" className="gbtn wide" onClick={publish}>Hacer pública</button>}
-      <button type="button" className="glink danger" onClick={() => setConfirm(true)}>Dejar de tener este estilo</button>
-      {confirm && (
+      {!list.length && <p className="gp">Todavía no tenés estilos. Tocá "+" para crear uno, o guardá el de un post desde su pie (Estilo).</p>}
+      {st && (
+        <section className="gcard gsview" aria-label={st.name}>
+          <StyleShow key={st.id} st={st} styleId={st.id} tile={tiles.get(st.id)} sel={n} onSel={setSel} seed={null} />
+          <div className="grow2">
+            {isProf
+              ? <button type="button" className="gbtn light" onClick={() => app.useInProfile(ver)}>Usar en mi perfil</button>
+              : <button type="button" className="gbtn light" onClick={() => go(`/nuevo?style=${st.id}&v=${n}`)}>Usar en un post</button>}
+            <button type="button" className="gbtn" onClick={() => setConfirm(true)}>Dejar de tener</button>
+          </div>
+          <div className="grow2">
+            {isProf && <button type="button" className="gbtn" onClick={() => create('profile')}>Modificar</button>}
+            <button type="button" className="gbtn" onClick={() => create(isProf ? 'post' : 'profile')}>{isProf ? 'Crear versión de post' : 'Crear versión de perfil'}</button>
+          </div>
+        </section>
+      )}
+      {confirm && st && (
         <Sheet label="Dejar de tener" onClose={() => setConfirm(false)}>
           <h2 className="gh2">¿Dejar de tener {st.name}?</h2>
           <p className="gp">Se quita de Mis estilos. El estilo y sus versiones siguen existiendo, porque hay posts que las usan; lo podés volver a guardar desde uno de ellos.</p>
@@ -95,35 +108,6 @@ function StyleCard({ st, me, open, onOpen, onChanged }) {
           </div>
         </Sheet>
       )}
-    </section>
-  );
-}
-
-function Styles({ me }) {
-  const app = useApp();
-  // al volver: la lista que ya se había cargado (se actualiza por detrás) y qué estilo estaba abierto
-  const saved = useViewState(() => ({ myStyles: { list, open } }));
-  const back = saved && saved.myStyles;
-  const [list, setList] = useState(back ? back.list : null);
-  const [err, setErr] = useState(null);
-  const [open, setOpen] = useState(back ? back.open : null);
-  const load = useCallback(async () => {
-    try { setList(await api.myStyles()); setErr(null); } catch (e) { setErr(e); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (list && list.length && !open) setOpen(list[0].style.id); }, [list, open]);
-  if (err) return <ErrorNote error={err} onRetry={load} />;
-  if (!list) return <Loading />;
-  return (
-    <>
-      <button type="button" className="gcard gnew" onClick={() => app.design({ base: null, from: 'styles' })}>
-        <span className="gnew-i" aria-hidden="true">+</span>
-        <span className="gstyle-t"><b>Nuevo estilo</b><span>Abre la pantalla de creación</span></span>
-      </button>
-      {!list.length && <p className="glabel">Todavía no tenés estilos. Creá uno o guardá el de un post desde su pie (Estilo).</p>}
-      {list.map(({ style }) => (
-        <StyleCard key={style.id} st={style} me={me} open={open === style.id} onOpen={() => setOpen(open === style.id ? '' : style.id)} onChanged={load} />
-      ))}
     </>
   );
 }
@@ -132,6 +116,7 @@ function Styles({ me }) {
 // TODO(producto): falta definir en CLAUDE.md cómo un estilo usa una fuente agregada (hoy `font` es una lista cerrada).
 function Fonts() {
   const app = useApp();
+  const { fail } = app;
   const [all, setAll] = useState(null);
   const [mine, setMine] = useState(new Set());
   const [err, setErr] = useState(null);
@@ -143,15 +128,15 @@ function Fonts() {
       setAll(a);
       setMine(new Set(m.map((f) => f.id)));
       setErr(null);
-    } catch (e) { setErr(e); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
+    } catch (e) { if (authCode(e)) fail(e, STAY_OR_HOME); else setErr(e); }
+  }, [fail]);
+  useEffect(() => { load(); }, [load, app.epoch]);
   const toggle = async (f) => {
     const on = !mine.has(f.id);
     const next = new Set(mine);
     if (on) next.add(f.id); else next.delete(f.id);
     setMine(next);
-    try { await (on ? api.saveFont(f.id) : api.unsaveFont(f.id)); } catch (e) { app.toast(e.message); load(); }
+    try { await (on ? api.saveFont(f.id) : api.unsaveFont(f.id)); } catch (e) { if (!fail(e, STAY)) load(); }
   };
   const pick = (e) => {
     const file = e.target.files && e.target.files[0];
@@ -172,7 +157,7 @@ function Fonts() {
       app.toast('Se agregó la fuente.');
       load();
     } catch (e2) {
-      app.toast(e2.message);
+      fail(e2, STAY);
       setAdding((a) => a && { ...a, busy: false });
     }
   };
@@ -189,7 +174,7 @@ function Fonts() {
       <div className="gfonts" role="list">
         {all.map((f) => (
           <div key={f.id} role="listitem" className="gfont">
-            <span className="gfont-t"><b style={{ fontFamily: `'${f.family}', system-ui` }}>{f.name}</b><small>{f.url ? 'Agregada por un usuario' : 'Del catálogo inicial'}</small></span>
+            <span className="gfont-t"><b style={{ fontFamily: `'${f.family}', system-ui` }}>{f.name}</b><small>{f.file ? 'Agregada por un usuario' : 'Del catálogo inicial'}</small></span>
             <button type="button" className={'gbtn sm' + (mine.has(f.id) ? ' on' : '')} aria-pressed={mine.has(f.id) ? 'true' : 'false'} onClick={() => toggle(f)}>
               {mine.has(f.id) ? 'Guardada' : 'Guardar'}
             </button>
@@ -229,7 +214,7 @@ export default function MyStyles() {
           <h1>Mis estilos</h1>
           <Seg items={[['estilos', 'Estilos'], ['fuentes', 'Fuentes']]} value={tab} onChange={setTab} label="Biblioteca" />
         </div>
-        {tab === 'estilos' ? <Styles me={me} /> : <Fonts />}
+        {tab === 'estilos' ? <Styles /> : <Fonts />}
       </div>
       <BottomNav me={me} at="styles" />
     </div>

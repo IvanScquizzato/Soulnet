@@ -3,41 +3,49 @@
 // guardar crea una versión nueva (o un estilo nuevo). Escribir y publicar un post es otra pantalla (app/screens/NewPost.jsx).
 // Parte de una versión (`doc.base`) o de cero (null). Con `lib`, en Estilos → Mis estilos se elige otro estilo y otra
 // versión de la que partir: al guardar se crea una versión nueva de ese estilo.
+// Con un estilo de perfil (`doc.s.type`) es el editor de perfil (docs/editor-de-perfil.md): la vista previa es tu perfil con
+// tus primeros posts debajo, sin Galería y con las pestañas Tarjeta y Pestañas.
 // Sin `onClose` es el editor suelto del prototipo (guarda en el navegador).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { clean, cleanRuns, cleanAssets, cleanGallery, parasOf, usedAssets, TSDEF } from '@soulnet/model/clean';
-import { FMAP, IMGURL, INHP, MAX_ANIMS, MAX_DEPTH, ANIMDEF, AFXN, SPACES, GAL_MAX } from '@soulnet/model/constants';
-import { postContrast } from '@soulnet/model/color';
+import { FMAP, IMGURL, INHP, MAX_ANIMS, MAX_BIO, MAX_DEPTH, ANIMDEF, AFXN, spacesOf, GAL_MAX } from '@soulnet/model/constants';
+import { postContrast, profileContrast } from '@soulnet/model/color';
+import { asType, postToProfile } from '@soulnet/model/profile';
 import { resolveKeep, storedH } from '@soulnet/model/keep';
 import { inside } from '@soulnet/model/shapes';
 import {
   byId, kidsOf, depthOf, heightOf, grpOf, inSub, absBox, roots, aroundOf, rootOf, siblings, newId, elNames,
 } from '@soulnet/model/tree';
-import { SAMPLE, DEFAULT_RUNS, withPalette, surprise, presetWith } from '@soulnet/model/presets';
+import { PRESETS, SAMPLE, DEFAULT_RUNS, withPalette, surprise, presetWith } from '@soulnet/model/presets';
 import { dropStyle, paraAt } from '@soulnet/model/runs';
-import { feedF, morph, hasAnim, paintFondo } from './render/feed.js';
-import { setStage, slotP, setFeedTick, clearFeedTick, setFeedAnimated } from './render/anim.js';
+import { feedF, morph, hasAnim, paintFondo, profileScroll, focusOf } from './render/feed.js';
+import { setStage, setProfileP, slotP, setFeedTick, clearFeedTick, setFeedAnimated } from './render/anim.js';
 import { galPlay } from './render/gallery.js';
-import { spacePosts } from './render/gap.js';
+import { profileOverhang, spacePosts } from './render/gap.js';
+import { nameCss } from './render/look.js';
 import { PostCard, AroundBehind, SampleSlot } from './components/Post.jsx';
+import { ProfileHead, bioCss } from './components/Profile.jsx';
 import Quote from './components/Quote.jsx';
 import Gallery from './components/Gallery.jsx';
 import { SoloCtx } from './components/Layers.jsx';
 import Handles from './components/Handles.jsx';
 import RichText from './editor/RichText.jsx';
+import NameEdit from './editor/NameEdit.jsx';
 import { Control } from './editor/Controls.jsx';
 import { ScopeRow, NewMenu, TsBar, DataSheet } from './editor/Panel.jsx';
-import { TOOLS, T_ESTILOS, T_TEXTO, T_GALERIA, T_ELEMENTOS, T_ANIM, BYS, fixedAnim } from './editor/tools.js';
+import { cleanProfile, TOOLS, PROFILE_TOOLS, T_ESTILOS, T_TEXTO, T_GALERIA, T_TARJETA, T_PESTANAS, T_ELEMENTOS, T_ANIM, BYS, fixedAnim } from './editor/tools.js';
 import { readImage } from './editor/images.js';
 import { readMedia, idbGet } from './editor/media.js';
 
 const STORE_KEY = 'soulnet-demo-v2';
 const MINE_META = { name: 'Vos', handle: '@tu.usuario', time: 'ahora', likes: 0, comments: 0 };
 
-// el documento inicial que llega de la aplicación: { s, runs, assets, gallery, media }
+// el documento inicial que llega de la aplicación: { s, runs, assets, gallery, media }; en un perfil, `runs` es la bio
 function fromDoc(d) {
+  const s = clean(d.s);
+  if (s.type === 'profile') return { s, runs: cleanRuns(d.runs, MAX_BIO) || [], assets: { ...(d.assets || {}) }, gallery: null, media: {} };
   const runs = cleanRuns(d.runs) || DEFAULT_RUNS.map((r) => ({ ...r }));
-  return { s: clean(d.s), runs, assets: { ...(d.assets || {}) }, gallery: cleanGallery(d.gallery, runs), media: { ...(d.media || {}) } };
+  return { s, runs, assets: { ...(d.assets || {}) }, gallery: cleanGallery(d.gallery, runs), media: { ...(d.media || {}) } };
 }
 
 function loadSaved() {
@@ -56,6 +64,11 @@ function loadSaved() {
   return out;
 }
 
+// qué elementos muestra cada capa de puntos (components/Handles.jsx)
+const IN_CARD = ['post', 'around'];
+const IN_TABS = ['tabs'];
+const IN_FEED = ['feed'];
+
 const firstPost = (s) => (s.layers.find((l) => l.space === 'post') || s.layers[0]).id;
 // copia de la lista de elementos para modificarla sin tocar el estado
 const copyLayers = (s) => s.layers.map((l) => ({ ...l, ...(l.inh ? { inh: [...l.inh] } : {}), ...(l.anims ? { anims: l.anims.map((a) => ({ ...a })) } : {}) }));
@@ -66,6 +79,8 @@ const ICON = {
   elementos: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M4 14 14 4M8 20 20 8M14 20l6-6" /></svg>,
   marco: <svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" /></svg>,
   anim: <svg viewBox="0 0 24 24"><circle cx="15" cy="12" r="5" /><path d="M3 8h5M2 12h6M3 16h5" /></svg>,
+  tarjeta: <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3" /><circle cx="8.5" cy="11" r="2.3" /><path d="M13.5 10H18M13.5 13.5h3M6 16h5" /></svg>,
+  pestanas: <svg viewBox="0 0 24 24"><rect x="2.5" y="8" width="19" height="8" rx="4" /><rect x="5" y="10.2" width="6" height="3.6" rx="1.8" fill="currentColor" /><path d="M14 12h1M18 12h.5" /></svg>,
   galeria: <svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="13" rx="2" /><path d="M7 3.5h11.5a2 2 0 0 1 2 2V17" /><path d="m3 16 4-4 3.5 3.5 2-2L17 18" /></svg>,
 };
 const EYE = <svg className="ey" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>;
@@ -78,11 +93,18 @@ const LOCK = <svg className="lk" viewBox="0 0 24 24" aria-hidden="true"><rect x=
 // onClose(doc) recibe el documento tal como está (el texto y la galería que se pusieron para probar pasan al post).
 // quote: el post que tu post cita (se ve al final, con un "×" que llama a onRemoveQuote); un toque sobre la cita elige
 // el elemento del post que está debajo.
-export default function App({ doc, preview, me, title, primaryLabel, busy, onPrimary, onClose, reply, lib, quote, onRemoveQuote }) {
+// En el editor de perfil: preview es [null, ...tus primeros posts]; doc.user: { name, handle, username, photo, stats };
+// doc.edit: si se editan el nombre, la bio y la foto (desde Mis estilos, no). guard: un ref en el que queda una función que
+// dice si hay cambios sin guardar.
+export default function App({ doc, preview, me, title, primaryLabel, busy, onPrimary, onClose, reply, lib, quote, onRemoveQuote, guard }) {
   const appMode = !!onClose;
   const init = useMemo(() => (doc ? fromDoc(doc) : loadSaved()), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const type = init.s.type;
+  const profile = type === 'profile';
+  const canEdit = profile && !!doc.edit;
+  const TL = profile ? PROFILE_TOOLS : TOOLS;
   // la feed de la vista previa: los posts de tu feed (o los de ejemplo) con tu post en el medio
-  const FEED = useMemo(() => (preview && preview.includes(null) ? preview : SAMPLE), [preview]);
+  const FEED = useMemo(() => (preview && preview.includes(null) ? preview : profile ? [null] : SAMPLE), [preview, profile]);
   const MINE = FEED.indexOf(null);
   const mineMeta = useMemo(() => ({ ...MINE_META, ...(me || {}) }), [me]);
 
@@ -99,12 +121,21 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const galRef = useRef(gallery);
   const mediaRef = useRef(media);
 
+  // el contenido del perfil que no es la bio: el nombre visible y la foto (una referencia o un data URL, o null)
+  const [name, setName] = useState((doc && doc.user && doc.user.name) || '');
+  const [photo, setPhotoState] = useState((doc && doc.user && doc.user.photo) || null);
+  const photoRef = useRef(photo);
+  const photos = useRef([photo]); // el historial guarda cuál, no la imagen
+
   // ---------- interfaz ----------
-  const [tool, setTool] = useState(0);
+  const [tool, setTool] = useState(T_ESTILOS);
+  const [tryTab, setTryTab] = useState('posts'); // en la pestaña Pestañas, el rótulo que se probó
   // la versión de la que se parte: cambia en Estilos → Mis estilos y vuelve con deshacer
   const [base, setBase] = useState(() => (doc && doc.base) || null);
   const baseRef = useRef(base);
   const vcache = useRef(new Map(base ? [[vkey(base), base]] : []));
+  // cómo es cada versión que se cargó tal cual (del mismo tipo), para saber si cambió
+  const looks = useRef(new Map(base && base.type === type ? [[vkey(base), JSON.stringify(init.s)]] : []));
   const [lastSub, setLastSub] = useState({});
   const [editTS, setEditTS] = useState('base');
   // el elemento elegido se recuerda por su id (la lista se reordena al meter o sacar elementos de otros)
@@ -125,6 +156,9 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const feedRef = useRef(null);
   const fbgRef = useRef(null);
   const mineCardRef = useRef(null);
+  const tabsRef = useRef(null);
+  const nameRef = useRef(null);
+  const photoInRef = useRef(null);
   const ctlRef = useRef(null);
   const barRef = useRef(null);
   const tschipsRef = useRef(null);
@@ -179,7 +213,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
 
   // ---------- animaciones del elegido ----------
   const parName = layer && layer.in ? names.get(rootOf(s, layer).id) : null;
-  const fixed = layer ? fixedAnim(layer, parName) : null;
+  const fixed = layer ? fixedAnim(layer, parName, profile) : null;
   const animList = (layer && layer.anims) || [];
   let animSel = layer && animState.for === layer.id ? animState.sel : (animList.length ? 0 : fixed ? 'fixed' : null);
   if (animSel === 'fixed' && !fixed) animSel = animList.length ? 0 : null;
@@ -191,8 +225,9 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const ts = s.textStyles.find((t) => t.id === editTS) || TSDEF;
   const tsMode = tool === T_TEXTO && editTS !== 'base' && s.textStyles.some((t) => t.id === editTS) ? 'extra' : 'base';
   const variant = tool === T_ESTILOS ? (lib ? 'mine' : 'main') : tool === T_TEXTO ? tsMode : tool === T_ELEMENTOS && layer ? layer.kind : tool === T_GALERIA ? (gallery ? 'main' : 'empty') : 'main';
-  const subList = TOOLS[tool].lists[variant] || TOOLS[tool].lists.main || TOOLS[tool].lists.fig;
-  const subKey = TOOLS[tool].id + ':' + variant;
+  const T = TL.find((t) => t.id === tool);
+  const subList = T.lists[variant] || T.lists.main || T.lists.fig;
+  const subKey = T.id + ':' + variant;
   const sub = subList.some(([id]) => id === lastSub[subKey]) ? lastSub[subKey] : subList[0][0];
   const scopeMode = collapsed ? (elTab ? 'bg' : null) : tool === T_TEXTO ? 'ts' : elTab ? 'bg' : null;
   const bgEdit = tool === T_ELEMENTOS && !noSel && !editing;
@@ -200,25 +235,28 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const aroundEdit = bgEdit && layer.space === 'around';
 
   // ---------- lo que mantiene su forma: su alto se resuelve para el tamaño real del post y de la pantalla ----------
-  const [boxes, setBoxes] = useState({ post: null, screen: null });
+  const [boxes, setBoxes] = useState({ post: null, screen: null, tabs: null });
   useEffect(() => {
     const read = () => {
       const c = mineCardRef.current;
       const f = fbgRef.current;
+      const t = tabsRef.current;
       setBoxes((b) => {
         const post = c ? { W: c.offsetWidth, H: c.offsetHeight } : null;
         const screen = f ? { W: f.clientWidth, H: f.clientHeight } : null;
+        const tabs = t ? { W: t.offsetWidth, H: t.offsetHeight } : null;
         const same = (x, y) => (x && y ? x.W === y.W && x.H === y.H : x === y);
-        return same(b.post, post) && same(b.screen, screen) ? b : { post, screen };
+        return same(b.post, post) && same(b.screen, screen) && same(b.tabs, tabs) ? b : { post, screen, tabs };
       });
     };
     const ro = new ResizeObserver(read);
     if (mineCardRef.current) ro.observe(mineCardRef.current);
     if (fbgRef.current) ro.observe(fbgRef.current);
+    if (tabsRef.current) ro.observe(tabsRef.current);
     read();
     return () => ro.disconnect();
   }, []);
-  const rk = useMemo(() => resolveKeep(s, boxes.post, boxes.screen), [s, boxes]);
+  const rk = useMemo(() => resolveKeep(s, boxes.post, boxes.screen, boxes.tabs), [s, boxes]);
   const keepRef = useRef(rk);
   keepRef.current = rk;
   // "Mantener la forma": al prenderla o apagarla el elemento se ve igual (su alto se pasa a la otra medida)
@@ -226,7 +264,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     const l = byId(sRef.current, selId);
     if (!l || !!l.keep === on) return;
     const R = (rk.ref && rk.ref.get(l.id)) || (() => {
-      const c = l.space === 'feed' ? boxes.screen : boxes.post;
+      const c = l.space === 'feed' ? boxes.screen : l.space === 'tabs' ? boxes.tabs : boxes.post;
       return c || { W: 1, H: 1 };
     })();
     const h = on ? (l.h * R.H) / R.W : (l.h * R.W) / R.H;
@@ -235,18 +273,18 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     patchLayer(l.id, patch, true);
   };
 
-  // ---------- historial (el estilo y la galería) ----------
+  // ---------- historial (el estilo y la galería; en un perfil, también la foto) ----------
   const hist = useRef({ list: [], i: -1 });
   const commit = useCallback((c = sRef.current) => {
     const h = hist.current;
-    const j = JSON.stringify({ s: c, g: galRef.current, b: vkey(baseRef.current) });
+    const j = JSON.stringify({ s: c, g: galRef.current, b: vkey(baseRef.current), ...(profile ? { p: photos.current.indexOf(photoRef.current) } : {}) });
     if (h.list[h.i] === j) return;
     h.list = h.list.slice(0, h.i + 1);
     h.list.push(j);
     if (h.list.length > 150) h.list.shift();
     h.i = h.list.length - 1;
     setHistTick((x) => x + 1);
-  }, []);
+  }, [profile]);
   useEffect(() => { commit(); }, [commit]);
   const go = (d) => {
     const h = hist.current;
@@ -263,6 +301,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     const b = o.b ? vcache.current.get(o.b) || null : null;
     baseRef.current = b;
     setBase(b);
+    if (profile) { photoRef.current = photos.current[o.p] || null; setPhotoState(photoRef.current); }
     setHistTick((x) => x + 1);
   };
   const canUndo = hist.current.i > 0;
@@ -307,8 +346,9 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     setMany({ font: id, size: Math.round(Math.min(40, Math.max(12, (sRef.current.size * nx) / cur))) });
   };
   // aplicar un estilo completo: reemplaza todo menos los estilos de texto (agrega los que usan sus campos de texto)
+  // (en un perfil, convertido)
   const applyPreset = (p) => {
-    const c = apply(presetWith(p, sRef.current.textStyles, runsRef.current), true);
+    const c = apply(presetWith(profile ? postToProfile(clean(p)) : p, sRef.current.textStyles, runsRef.current), true);
     setSelId(firstPost(c));
   };
   const applyPal = (p) => apply(withPalette(sRef.current, p), true);
@@ -339,12 +379,22 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
         assetsRef.current = na;
         setAssets(na);
       }
-      const d = clean(v.data);
+      // si es del otro tipo, se convierte
+      const d = asType(clean(v.data), type);
       baseRef.current = v;
       setBase(v);
       const c = apply({ ...d, layers: d.layers.map((l) => (l.kind === 'image' && map[l.src] ? { ...l, src: map[l.src] } : l)) }, true);
+      if (v.type === type) looks.current.set(vkey(v), JSON.stringify(c));
       setSelId(firstPost(c));
     } catch (e) { showToast((e && e.message) || 'No se pudo cargar esa versión.'); }
+  };
+
+  // Mis estilos → Nuevo estilo (en un perfil): se parte de Limpio y al guardar se crea un estilo nuevo
+  const newStyle = () => {
+    baseRef.current = null;
+    setBase(null);
+    const c = apply(cleanProfile(), true);
+    setSelId(firstPost(c));
   };
 
   // ---------- estilos de texto ----------
@@ -390,7 +440,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     else if (kind === 'text') el = { kind: 'text', ...geo, shape: 'rect', soft: 0, w: 0.7, h: 0.22, text: 'Texto nuevo', ts: 'base', align: 'center' };
     else if (kind === 'image') {
       // la imagen arranca con su proporción original, al 60% de ancho de su referencia (post, pantalla o contenedor)
-      const box = (sp === 'feed' ? fbgRef.current : mineCardRef.current).getBoundingClientRect();
+      const box = (sp === 'feed' ? fbgRef : sp === 'tabs' ? tabsRef : mineCardRef).current.getBoundingClientRect();
       const P = par ? absBox(cur, par) : { w: 1, h: 1 };
       const w = 0.6;
       const h = Math.min(2, (w * box.width * P.w) / (extra.ar || 1) / (box.height * P.h));
@@ -402,14 +452,14 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     if (tool !== T_ELEMENTOS) setTool(T_ELEMENTOS);
   };
 
-  // Mover el elegido: a 'feed' / 'around' / 'post' (de primer nivel) o dentro de otro elemento (su id).
+  // Mover el elegido: a 'feed' / 'around' / 'post' (en un perfil, también 'tabs'; de primer nivel) o dentro de otro elemento (su id).
   const moveTo = (t) => {
     const cur = sRef.current;
     const a = copyLayers(cur);
     const tmp = { ...cur, layers: a };
     const l = byId(tmp, selId);
     if (!l) return;
-    if (SPACES.includes(t)) {
+    if (spacesOf(cur).includes(t)) {
       if (!l.in && l.space === t) return;
       // al sacarlo de un contenedor conserva su lugar: su caja pasa a medirse sobre el post (o la pantalla)
       if (l.in) { Object.assign(l, absBox(tmp, l)); delete l.in; }
@@ -501,7 +551,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     const cur = sRef.current;
     const l = selId && byId(cur, selId);
     if (!l) return;
-    if (cur.layers.length <= 1) { showToast('Un post siempre tiene al menos un elemento.'); return; }
+    if (cur.layers.length <= 1) { showToast(`Un ${profile ? 'perfil' : 'post'} siempre tiene al menos un elemento.`); return; }
     const name = elNames(cur).get(l.id);
     layerOp('del');
     showToast(`Se eliminó ${name}.`, true);
@@ -547,6 +597,20 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       if (imgMode.current === 'replace' && layer && layer.kind === 'image') setLayer('src', id, true);
       else addLayer('image', { src: id, ar });
     } catch { /* imagen ilegible */ }
+  };
+
+  // la foto del perfil: se achica a 512 px de lado
+  const setPhoto = (p) => {
+    if (!photos.current.includes(p)) photos.current.push(p);
+    photoRef.current = p;
+    setPhotoState(p);
+    commit();
+  };
+  const pickPhoto = () => { photoInRef.current.value = ''; photoInRef.current.click(); };
+  const onPhoto = async () => {
+    const f = photoInRef.current.files && photoInRef.current.files[0];
+    if (!f) return;
+    try { setPhoto((await readImage(f, 512)).src); } catch { showToast('No se pudo leer esa foto.'); }
   };
 
   // ---------- galería: fotos y videos adjuntos ----------
@@ -650,11 +714,13 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const center = useCallback(() => {
     const st = stageRef.current;
     const el = slotEls.current[live.current.MINE];
+    // el perfil se ve desde arriba de todo
+    if (live.current.profile) { if (st) st.scrollTop = 0; return; }
     if (st && el) st.scrollTop = Math.max(0, el.offsetTop - (st.clientHeight - el.offsetHeight) / 2);
   }, []);
 
   const live = useRef({});
-  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets, FEED, MINE };
+  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets, FEED, MINE, profile };
   const paintFeed = useCallback(() => {
     const st = stageRef.current;
     const fb = fbgRef.current;
@@ -665,6 +731,14 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     const styleOf = (i) => (FP[i] ? FP[i].s : sRef.current);
     const w = slots.map(() => 0);
     let ls = null;
+    // un perfil: su avance va de 0 (arriba de todo) a 1 (el primer post al centro)
+    let pw = 0;
+    if (L.profile) {
+      const a = slots[1];
+      const r = profileScroll(st.scrollTop, FP.length > 1 ? a.offsetTop + a.offsetHeight / 2 - st.clientHeight / 2 : null);
+      pw = r.w;
+      setProfileP(slots[0], r.p);
+    }
     if (L.feedEdit || L.soloId) {
       // mientras se edita un elemento de Fondo (o con "Mostrar solo"), se muestra fijo el de tu post
       w[MI] = 1;
@@ -680,7 +754,12 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       });
       const scr = { W: fb.clientWidth, H: fb.clientHeight };
       const F = (i) => feedF(styleOf(i), slotP(slots[i]), i === MI, i === MI ? null : FP[i].assets || {}, scr);
-      for (let i = 0; i < rs.length - 1 && !ls; i++) {
+      if (pw > 0) {
+        w[0] = pw;
+        if (FP.length > 1) w[1] = 1 - pw;
+        ls = pw < 1 ? morph(F(0), F(1), 1 - pw) : F(0);
+      }
+      for (let i = L.profile ? 1 : 0; i < rs.length - 1 && !ls; i++) {
         const a = rs[i].b - rs[i].m;
         const b = rs[i + 1].t + rs[i + 1].m;
         if (c <= a) { w[i] = 1; ls = F(i); } else if (c < b) {
@@ -699,9 +778,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     slots.slice(0, FP.length).forEach((el, k) => {
       el.style.setProperty('--aw', w[k].toFixed(3));
       // enfoque: el post al centro se ve entero; a medida que se aleja del centro se desvanece (hasta 25%)
-      const d = Math.abs(slotP(el));
-      const t = Math.min(1, Math.max(0, (d - 0.15) / 0.45));
-      el.style.setProperty('--focus', (1 - 0.75 * t * t * (3 - 2 * t)).toFixed(3));
+      el.style.setProperty('--focus', focusOf(Math.abs(slotP(el))).toFixed(3));
     });
     setFeedAnimated(ls.some(hasAnim));
     const dim = (f) => {
@@ -723,18 +800,41 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   // se pinta enseguida: durante una transición entre vistas el navegador no da cuadros hasta capturar la vista nueva
   useLayoutEffect(() => { paintFeed(); }, [s, runs, assets, feedEdit, aroundEdit, soloId, paintFeed]);
   useEffect(() => { if (feedEdit || soloId) center(); }, [feedEdit, soloId, center]);
+  // en un perfil, la parte que se edita (el avatar, el botón, las pestañas) tiene que quedar a la vista arriba del panel
+  const part = !profile || collapsed ? null : tool === T_PESTANAS || (elTab && layer && !noSel && layer.space === 'tabs') ? '.prf-btns' : tool === T_TARJETA ? { avatar: '.prf-avb', boton: '.prf-fol' }[sub] || null : null;
+  useEffect(() => {
+    if (!part) return undefined;
+    const t = setTimeout(() => {
+      const st = stageRef.current;
+      const el = st && st.querySelector('.prf ' + part);
+      if (!el) return;
+      const a = st.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      const d = b.bottom + 16 > a.bottom ? b.bottom + 16 - a.bottom : b.top - 16 < a.top ? b.top - 16 - a.top : 0;
+      if (d) st.scrollBy({ top: d, behavior: 'smooth' });
+    }, 260); // (el panel termina de cambiar de alto)
+    return () => clearTimeout(t);
+  }, [part, s.layout]);
 
   // espacio al final para que el último post pueda quedar al centro, y un 40% de pantalla más para apreciarlo; y entre
   // posts, 64 px más lo que sobresalga lo de Alrededor (se recalcula cuando cambia un estilo o el ancho de la pantalla)
   const fitRef = useRef(() => {});
+  const dragging = useRef(false); // se arrastra un elemento: los márgenes del perfil se recalculan al soltarlo
   useEffect(() => {
     const st = stageRef.current;
     const fit = () => {
       const FP = live.current.FEED;
-      spacePosts(FP.map((p, i) => {
+      const items = FP.map((p, i) => {
         const el = slotEls.current[i];
         return { el, card: el && el.querySelector('.post'), s: p ? p.s : sRef.current };
-      }), { head: true });
+      });
+      if (profile) {
+        // 12 px arriba de la tarjeta, más lo que sobresalga lo de Alrededor; debajo de las pestañas, también
+        const o = profileOverhang(sRef.current, slotEls.current[0]);
+        // (si no, la tarjeta se correría bajo el dedo)
+        if (!dragging.current) feedRef.current.style.paddingTop = 12 + Math.round(o.top) + 'px';
+        spacePosts(items.slice(1), { head: true, headOver: o.bottom });
+      } else spacePosts(items, { head: true });
       const last = slotEls.current[FP.length - 1];
       if (last) feedRef.current.style.paddingBottom = Math.max(40, st.clientHeight / 2 - last.offsetHeight / 2) + st.clientHeight * 0.4 + 'px';
       paintFeed();
@@ -749,7 +849,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     // las tipografías cambian el alto de los posts al cargar
     document.fonts?.ready.then(() => { fit(); center(); });
     return () => ro.disconnect();
-  }, [sched, center]);
+  }, [sched, center, profile]);
 
   useLayoutEffect(() => { fitRef.current(); }, [s]);
 
@@ -768,7 +868,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   }, []);
 
   // ---------- elegir tocando (pestañas Elementos y Animaciones) ----------
-  // De adelante hacia atrás: alrededor-delante, post, alrededor-detrás, fondo. Cuenta el núcleo de la forma.
+  // De adelante hacia atrás: alrededor-delante, post (en un perfil, tarjeta y pestañas), alrededor-detrás, fondo. Cuenta el núcleo de la forma.
   // Dentro de un contenedor, primero lo de adentro (solo dentro de su núcleo; en un texto, toda su caja) y después él.
   // El grupo no se toca: solo lo que tiene dentro, que no está recortado. Con "Mostrar solo", solo lo aislado.
   const hitLayer = (cx, cy, withFeed) => {
@@ -804,6 +904,12 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     let r;
     if (aroundOn && (r = hit(aroundOf(cur, true), px, py))) return r;
     if (inCard && (r = hit(roots(cur, 'post'), px, py))) return r;
+    if (profile) {
+      const tr = tabsRef.current.getBoundingClientRect();
+      const tx = (cx - tr.left) / tr.width;
+      const ty = (cy - tr.top) / tr.height;
+      if (tx >= 0 && tx <= 1 && ty >= 0 && ty <= 1 && (r = hit(roots(cur, 'tabs'), tx, ty))) return r;
+    }
     if (aroundOn && (r = hit(aroundOf(cur, false), px, py))) return r;
     if (withFeed && (r = hit(roots(cur, 'feed'), (cx - fr.left) / fr.width, (cy - fr.top) / fr.height))) return r;
     return null;
@@ -829,6 +935,8 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     setPop(null);
   };
   const openSub = (id) => setLastSub((m) => ({ ...m, [subKey]: id }));
+  // en la pestaña Tarjeta, tocar el avatar o el botón abre su subherramienta
+  const openCard = (id) => { setLastSub((m) => ({ ...m, [T_TARJETA + ':main']: id })); setCollapsed(false); };
 
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
@@ -954,10 +1062,14 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       setGallery(galRef.current);
     }
   }, []);
-  const onFocusChange = useCallback((f) => {
-    setEditing(f);
-    if (f) setTimeout(center, 300);
-  }, [center]);
+  // editing: se escribe en el texto (true) o en el nombre del perfil ('name')
+  const onFocusChange = useCallback((f, what = true) => {
+    setEditing((e) => (f ? what : e === what ? false : e));
+    if (!f) return;
+    // en un perfil, que se vea dónde se escribe (puede no entrar entero con el teclado abierto)
+    setTimeout(profile ? () => document.activeElement?.closest('.prf')?.contains(document.activeElement) && document.activeElement.scrollIntoView({ block: 'nearest' }) : center, 300);
+  }, [center, profile]);
+  const onNameFocus = useCallback((f) => onFocusChange(f, 'name'), [onFocusChange]);
   const editStyles = () => {
     textRef.current.blur();
     setCollapsed(false);
@@ -966,30 +1078,40 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   };
 
   // el documento tal como está: lo que se guarda (estilo) o se publica (post)
-  const docNow = () => ({ s: sRef.current, assets: usedAssets(sRef.current, assetsRef.current), runs: runsRef.current, gallery: galRef.current, media: mediaRef.current, base: baseRef.current });
+  // (en un perfil: el nombre, la foto y si el estilo es una versión de perfil que ya existe, sin cambios)
+  const docNow = () => ({
+    ...(profile ? { name, photo: photoRef.current, same: !!baseRef.current && looks.current.get(vkey(baseRef.current)) === JSON.stringify(sRef.current) } : {}),
+    s: sRef.current, assets: usedAssets(sRef.current, assetsRef.current), runs: runsRef.current, gallery: galRef.current, media: mediaRef.current, base: baseRef.current,
+  });
+  const start = useRef(null);
+  const state = () => JSON.stringify([sRef.current, vkey(baseRef.current), runsRef.current, name, photos.current.indexOf(photoRef.current)]);
+  if (start.current === null) start.current = state();
+  if (guard) guard.current = () => state() !== start.current;
 
   // ---------- render ----------
-  const contrast = postContrast(rk.s, runs);
+  const contrast = profile ? profileContrast(rk.s, runs) : postContrast(rk.s, runs);
   const ctx = {
     s, layer, ts, assets, names, anim, animSel, fixed, rd, wr, commit: () => commit(), setLayer, setMany, setFont, applyPreset, applyPal,
     moveTo, layerOp, pickImage, deleteTS, doSurprise, setAnim: setAnimK, delAnim,
     runs, gallery, media, galSel, setGalSel, galOp, setGalAt, pickGal, lib, base, pickVersion, setKeep,
+    profile, newStyle, photo, setPhoto: canEdit ? setPhoto : null, pickPhoto,
   };
   const mineGal = gallery && (
     <Gallery items={gallery.items} s={s} srcOf={(id) => media[id] || null} index={galSel} onIndex={setGalSel} noFocusTap={tool === T_TEXTO} />
   );
-  const cls = ['app', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', elTab && noSel && 'nosel', soloId && 'solo'].filter(Boolean).join(' ');
+  const cls = ['app', profile && 'prof', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', elTab && noSel && 'nosel', soloId && 'solo'].filter(Boolean).join(' ');
   const handleProps = {
     s: rk.s, selId: noSel ? null : selId, getS: () => keepRef.current.s,
     visible: (l) => rowVisible(l) && (!soloId || inSolo(l)),
     onSelect: selectLayer,
     // lo que se arrastra está en el alto resuelto: lo que mantiene su forma guarda su alto en fracciones del ancho
     onMove: (id, patch) => {
+      dragging.current = true;
       const l = byId(sRef.current, id);
       const R = keepRef.current.ref && keepRef.current.ref.get(id);
       patchLayer(id, l && l.keep && 'h' in patch ? { ...patch, h: storedH(l, patch.h, R) } : patch, false);
     },
-    onEnd: () => commit(),
+    onEnd: () => { dragging.current = false; commit(); if (profile) fitRef.current(); },
     onNudge: (id, dx, dy) => { selectLayer(id); const l = byId(sRef.current, id); patchLayer(id, { x: l.x + dx, y: l.y + dy }, true); },
   };
   // "Mostrar solo" va primero en la fila de subherramientas, si el elegido tiene algo dentro (o si ya está activo)
@@ -1019,7 +1141,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     const only = s.layers.length <= 1;
     const delBtn = tool === T_ELEMENTOS && layer && (
       <button key="del" type="button" className="sub del" aria-disabled={only ? 'true' : 'false'}
-        aria-label={only ? 'Eliminar: un post siempre tiene al menos un elemento' : `Eliminar ${names.get(layer.id)}`} onClick={delSel}>
+        aria-label={only ? `Eliminar: un ${profile ? 'perfil' : 'post'} siempre tiene al menos un elemento` : `Eliminar ${names.get(layer.id)}`} onClick={delSel}>
         {TRASH}<span>Eliminar</span>
       </button>
     );
@@ -1029,13 +1151,18 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   }
   const paneKey = subKey + '/' + sub + '/' + (elTab ? (layer ? layer.id : '-') + '/' + animSel : tool === T_TEXTO ? editTS : '');
 
+  const from = base && `${base.styleName} · v${base.number}`;
+  const what = !base ? 'Nuevo estilo' : !profile ? from : base.type !== type ? `Nuevo · a partir de ${from}` : from + ' · Perfil';
+
   return (
     <div className={cls} ref={appRef}>
       <header className="hdr">
-        {appMode ? (
+        {profile ? (
+          <button className="ib prx" type="button" aria-label="Cerrar" hidden={!!editing} onClick={() => onClose(docNow())}><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+        ) : appMode ? (
           <>
             {!editing && <button className="cancel" type="button" onClick={() => onClose(docNow())}>Cancelar</button>}
-            <div className="brand ttl">{lib ? (base ? `${base.styleName} · v${base.number}` : 'Nuevo estilo') : title}</div>
+            <div className="brand ttl">{lib ? what : title}</div>
           </>
         ) : (
           <div className="brand">
@@ -1044,24 +1171,45 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
           </div>
         )}
         {editing ? (
-          <button className="done" type="button" onClick={() => textRef.current.blur()}>Listo</button>
+          <button className="done" type="button" onClick={() => (editing === 'name' ? nameRef : textRef).current.blur()}>Listo</button>
         ) : (
           <div className="acts">
             <button className="ib" type="button" aria-label="Deshacer" disabled={!canUndo} onClick={() => go(-1)}><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></button>
             <button className="ib" type="button" aria-label="Rehacer" disabled={!canRedo} onClick={() => go(1)}><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg></button>
-            <button className="ib" type="button" aria-label="Ver tu post como datos" onClick={() => setSheet(true)}><svg viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h1" /><path d="M16 4h1a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-1" /></svg></button>
+            <button className="ib" type="button" aria-label={profile ? 'Ver tu perfil como datos' : 'Ver tu post como datos'} onClick={() => setSheet(true)}><svg viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h1" /><path d="M16 4h1a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-1" /></svg></button>
             {appMode && <button className="done" type="button" disabled={busy} onClick={() => onPrimary(docNow())}>{busy ? '…' : primaryLabel}</button>}
           </div>
         )}
       </header>
+      {profile && <p className="edwhat">{what}</p>}
 
       <div className="wrap">
         <div className="fbg" ref={fbgRef} aria-hidden="true" />
-        <main className="stage" ref={stageRef} aria-label="Vista previa en el feed" onScroll={sched} onClick={onStageClick}>
+        <main className="stage" ref={stageRef} aria-label={profile ? 'Vista previa de tu perfil' : 'Vista previa en el feed'} onScroll={sched} onClick={onStageClick}>
           <div className="feed" ref={feedRef} style={{ gap: 0 }}>
-            <p className="note">{reply ? 'Así se ve tu respuesta, debajo del post que respondés.' : FEED === SAMPLE ? 'Así se ve tu post entre otros. Los demás son posts de ejemplo.' : 'Así se ve tu post entre otros de tu feed.'}</p>
+            {!profile && <p className="note">{reply ? 'Así se ve tu respuesta, debajo del post que respondés.' : FEED === SAMPLE ? 'Así se ve tu post entre otros. Los demás son posts de ejemplo.' : 'Así se ve tu post entre otros de tu feed.'}</p>}
             {FEED.map((p, i) => (p ? (
               <SampleSlot key={i} post={p} slotRef={slotRefFns[i]} indent={p.indent} line={p.line} />
+            ) : profile ? (
+              <SoloCtx.Provider key={i} value={soloDim}>
+                <ProfileHead
+                  s={s} assets={assets} slotRef={slotRefFns[i]} cardRef={mineCardRef} tabsRef={tabsRef}
+                  user={{ ...doc.user, name, photo }} runs={runs}
+                  follow={{ label: 'Editar perfil', onClick: tool === T_TARJETA ? () => openCard('boton') : undefined }}
+                  onAvatar={tool === T_TARJETA ? () => openCard('avatar') : undefined}
+                  mark={tool === T_TARJETA && !collapsed ? { avatar: 'avatar', boton: 'follow' }[sub] : undefined}
+                  tab={tool === T_PESTANAS ? tryTab : 'posts'} onTab={tool === T_PESTANAS ? setTryTab : undefined}
+                  name={<NameEdit ref={nameRef} value={name} css={nameCss(s)} editable={canEdit && tool === T_TEXTO} fallback={doc.user.username} onChange={setName} onFocusChange={onNameFocus} />}
+                  bio={canEdit || runs.length ? (
+                    <RichText
+                      ref={textRef} runs={runs} s={s} css={bioCss(s)} max={MAX_BIO} label="Tu bio" placeholder={canEdit ? 'Tocá para escribir tu bio' : undefined}
+                      editable={canEdit && tool === T_TEXTO} onRuns={onRuns} onFocusChange={onFocusChange} onCurStyle={setCurRun} onRedraw={sched}
+                    />
+                  ) : null}
+                  overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos de la tarjeta y de alrededor" spaces={IN_CARD} {...handleProps} />}
+                  tabsOverlay={<Handles className="hov" label="Elementos de las pestañas" spaces={IN_TABS} {...handleProps} />}
+                />
+              </SoloCtx.Provider>
             ) : (
               <SoloCtx.Provider key={i} value={soloDim}>
                 <div className="slot mine" ref={slotRefFns[i]}>
@@ -1076,16 +1224,17 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
                       />
                     )}
                     quote={quote ? <Quote q={quote} onRemove={onRemoveQuote} /> : null}
-                    overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" isFeed={false} {...handleProps} />}
+                    overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" spaces={IN_CARD} {...handleProps} />}
                   />
                 </div>
               </SoloCtx.Provider>
             )))}
+            {profile && FEED.length === 1 && <p className="note prnote">Todavía no tenés posts. Cuando publiques, van a aparecer acá abajo.</p>}
           </div>
         </main>
-        <Handles className="fhov" label="Elementos del fondo" isFeed {...handleProps} />
+        <Handles className="fhov" label="Elementos del fondo" spaces={IN_FEED} {...handleProps} />
         {contrast < 3 && !soloId && (
-          <div className="warn" role="status"><i /><span>{`Contraste ${contrast.toFixed(1)} a 1: cuesta leer tu post.`}</span></div>
+          <div className="warn" role="status"><i /><span>{`Contraste ${contrast.toFixed(1)} a 1: cuesta leer tu ${profile ? 'perfil' : 'post'}.`}</span></div>
         )}
         {toast && (
           <div className={'toast' + (toast.undo ? ' act' : '')} role="status" key={toast.k}>
@@ -1108,32 +1257,34 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
         )}
         {pop && <NewMenu pop={pop} s={s} onChoose={chooseNew} onClose={closeNew} />}
         {!collapsed && elTab && noSel ? (
-          <p className="selhint">{tool === T_ANIM ? 'Tocá un elemento de la fila (o de tu post) para animarlo.' : 'Tocá un elemento de la fila para editarlo, o "+" para agregar uno.'}</p>
+          <p className="selhint">{tool === T_ANIM ? `Tocá un elemento de la fila (o de tu ${profile ? 'perfil' : 'post'}) para animarlo.` : 'Tocá un elemento de la fila para editarlo, o "+" para agregar uno.'}</p>
         ) : !collapsed && (
           <>
             <div className="subs">{subs}</div>
-            <div className={'pane p-' + TOOLS[tool].id} key={paneKey}>
+            <div className={'pane p-' + T.id} key={paneKey}>
               {subList.find(([id]) => id === sub)[2].map((c, k) => <Control key={k} c={c} ctx={ctx} />)}
             </div>
           </>
         )}
         <nav className="bar" ref={barRef} role="tablist">
-          {TOOLS.map((t, i) => (
-            <button key={t.id} type="button" className="tab" role="tab" aria-selected={tool === i} onClick={() => onTab(i)}>
+          {TL.map((t) => (
+            <button key={t.id} type="button" className="tab" role="tab" aria-selected={tool === t.id} onClick={() => onTab(t.id)}>
               {ICON[t.id]}<span>{t.name}</span>
             </button>
           ))}
         </nav>
       </section>
 
-      {editing && <TsBar s={s} cur={curRun} chipsRef={tschipsRef} onApply={(id) => textRef.current.applyStyle(id)} onEdit={editStyles} onGalHere={galHere} />}
+      {editing === true && <TsBar s={s} cur={curRun} chipsRef={tschipsRef} onApply={(id) => textRef.current.applyStyle(id)} onEdit={editStyles} onGalHere={profile ? undefined : galHere} />}
 
       <input type="file" ref={imgRef} accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={onImage} />
+      {canEdit && <input type="file" ref={photoInRef} accept="image/*" hidden onChange={onPhoto} />}
       <input type="file" ref={galInRef} accept="image/*,video/*" multiple hidden onChange={onGalFiles} />
 
       {sheet && (
         <DataSheet
-          data={{ style: s, text: runs, images: Object.keys(usedAssets(s, assets)), gallery }}
+          profile={profile}
+          data={profile ? { style: s, bio: runs, images: Object.keys(usedAssets(s, assets)) } : { style: s, text: runs, images: Object.keys(usedAssets(s, assets)), gallery }}
           onClose={() => setSheet(false)}
         />
       )}

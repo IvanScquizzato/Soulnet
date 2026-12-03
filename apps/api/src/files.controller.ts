@@ -2,14 +2,15 @@
 // 1. POST /files con el tipo y el tamaño → el servidor crea el Archivo (pendiente) y devuelve una URL firmada.
 // 2. El cliente hace PUT del archivo a esa URL.
 // 3. POST /files/:id/complete con sus medidas → el servidor comprueba que el objeto está y coincide, y lo deja listo.
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Res } from '@nestjs/common';
-import type { Response } from 'express';
+// Para bajarlos, las respuestas traen URLs firmadas en el mapa `files` (signer.ts); POST /files/urls las renueva.
+import { BadRequestException, Body, Controller, HttpCode, NotFoundException, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { GAL_VIDEO_MAX_BYTES, GAL_VIDEO_MAX_S } from '@soulnet/model';
-import { Public } from './auth.js';
+import { Me, Public } from './auth.js';
 import { PrismaService } from './prisma.service.js';
-import { StorageService, UPLOAD_TTL_S } from './storage.service.js';
-import { fileView } from './views.js';
+import { FileSigner } from './signer.js';
+import { OBJECT_CACHE_CONTROL, StorageService, UPLOAD_TTL_S } from './storage.service.js';
+import { fileView, visibleTo } from './views.js';
 import { Zod } from './zod.js';
 
 // Tipos aceptados y tamaño máximo de cada clase de archivo.
@@ -28,6 +29,9 @@ const CreateFile = z.object({
   size: z.number().int().positive(),
 });
 
+// Renovar URLs: hasta 100 ids por pedido.
+const Urls = z.object({ ids: z.array(z.string().max(40)).max(100) });
+
 const dim = z.number().int().min(1).max(20000);
 const Complete = z.object({
   width: dim.optional(),
@@ -37,7 +41,7 @@ const Complete = z.object({
 
 @Controller('files')
 export class FilesController {
-  constructor(private readonly db: PrismaService, private readonly storage: StorageService) {}
+  constructor(private readonly db: PrismaService, private readonly storage: StorageService, private readonly signer: FileSigner) {}
 
   @Post()
   async create(@Body(new Zod(CreateFile)) b: z.infer<typeof CreateFile>) {
@@ -53,7 +57,7 @@ export class FilesController {
       upload: {
         method: 'PUT',
         url: await this.storage.uploadUrl(f.key, f.mime, f.size),
-        headers: { 'Content-Type': f.mime },
+        headers: { 'Content-Type': f.mime, 'Cache-Control': OBJECT_CACHE_CONTROL },
         expiresIn: UPLOAD_TTL_S,
       },
     };
@@ -83,13 +87,32 @@ export class FilesController {
     return fileView(await this.db.file.update({ where: { id }, data: { ...data, status: 'ready' } }));
   }
 
-  // La URL pública de un archivo: redirige a una URL firmada del almacenamiento.
+  // Renovar URLs firmadas: el mismo mapa `files`, solo con los archivos que quien pide puede ver. Los demás no aparecen,
+  // sin error y sin distinguir si no existen o si no los puede ver. Se puede ver un archivo listo si es:
+  // - el avatar de alguien o el archivo de una fuente (cualquiera);
+  // - una foto o un video de la galería de un post no borrado (los de un post borrado, nadie, tampoco su autor);
+  // - una imagen de decoración de una versión que quien pide puede ver (públicas, y privadas a su autor).
+  // Alcanza con una vía (por ejemplo, un archivo que está en un post borrado y en otro que no).
   @Public()
-  @Get(':id')
-  async get(@Param('id') id: string, @Res() res: Response) {
-    const f = await this.db.file.findUnique({ where: { id } });
-    if (!f || f.status !== 'ready') throw new NotFoundException('No existe ese archivo');
-    res.redirect(302, await this.storage.downloadUrl(f.key));
+  @Post('urls')
+  @HttpCode(200)
+  async urls(@Body(new Zod(Urls)) b: z.infer<typeof Urls>, @Me() me?: string) {
+    const ids = [...new Set(b.ids)];
+    if (!ids.length) return { files: {} };
+    const rows = await this.db.file.findMany({
+      where: {
+        id: { in: ids },
+        status: 'ready',
+        OR: [
+          { avatarOf: { some: {} } },
+          { fonts: { some: {} } },
+          { galleryItems: { some: { post: { deletedAt: null } } } },
+          { styleImages: { some: { version: visibleTo(me) } } },
+        ],
+      },
+      select: { id: true },
+    });
+    return { files: await this.signer.sign(rows.map((r) => r.id)) };
   }
 }
 

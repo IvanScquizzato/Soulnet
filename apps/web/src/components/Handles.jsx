@@ -1,5 +1,6 @@
 // Puntos arrastrables de los elementos (posición: solo arrastrando) y asas en los bordes del elegido (tamaño).
-// `isFeed`: los puntos de Fondo se muestran sobre toda la pantalla; los demás, sobre el post.
+// `spaces`: las ubicaciones que muestra. Los puntos de Fondo se muestran sobre toda la pantalla; los demás, sobre el post (en
+// un perfil, sobre la tarjeta o sobre la barra de pestañas).
 // Lo que está dentro de otro elemento aparece en su lugar real en pantalla, con el borde del punto punteado,
 // y se arrastra dentro de la caja de su contenedor.
 import { useRef } from 'react';
@@ -51,10 +52,10 @@ const outlinePath = (l) => {
   return 'M' + pts.map(([x, y]) => `${x * 100} ${y * 100}`).join('L') + 'Z';
 };
 
-export default function Handles({ className, style, label, s, selId, isFeed, visible, getS, onSelect, onMove, onEnd, onNudge }) {
+export default function Handles({ className, style, label, s, selId, spaces, visible, getS, onSelect, onMove, onEnd, onNudge }) {
   const ov = useRef(null);
   const drag = useRef(null);
-  const mine = (l) => isFeed === (l.space === 'feed');
+  const mine = (l) => spaces.includes(l.space);
 
   const start = (e, id, edge) => {
     e.preventDefault();

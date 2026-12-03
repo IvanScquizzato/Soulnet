@@ -1,8 +1,16 @@
 // Pestañas del panel inferior y sus subherramientas. Cada subherramienta muestra un solo control a la vez
 // (a veces con un control secundario o una ayuda).
 // `ts`: edita el estilo de texto elegido; `bl`: el elemento elegido; `an`: la animación elegida.
+// El editor de perfil (docs/editor-de-perfil.md) tiene las mismas, menos Galería y con Tarjeta y Pestañas: build(true).
 // `ih`: la propiedad se puede tomar "Del grupo" (si el elemento está dentro de un grupo).
-import { ABY, NOAMT } from '@soulnet/model/constants';
+import { ABY, FOLLOW_SHAPES, NOAMT, TAB_MARKS } from '@soulnet/model/constants';
+import { bgHex, followLook, ratio, tabColors } from '@soulnet/model/color';
+import { clean } from '@soulnet/model/clean';
+import { PRESETS } from '@soulnet/model/presets';
+import { postToProfile } from '@soulnet/model/profile';
+
+// el estilo completo Limpio, convertido a perfil: con lo que arranca un estilo de perfil nuevo
+export const cleanProfile = () => postToProfile(clean((PRESETS.find(([n]) => n === 'Limpio') || [0, null])[1]));
 
 const px = (v) => v + 'px';
 const deg = (v) => v + '°';
@@ -29,7 +37,83 @@ const inFeed = (s, x) => x.layer.space === 'feed';
 const curAnim = (x) => x.anim;
 const hasAnim = (s, x) => !!curAnim(x);
 
-export const TOOLS = [
+const BORDER_STYLES = [['solid', 'Sólido'], ['dashed', 'Guiones'], ['dotted', 'Puntos'], ['double', 'Doble']];
+const BORDER_LAYERS = [['under', 'Debajo'], ['over', 'Encima'], ['top', 'Encima de todo']];
+const SHADOWS = [['none', 'Ninguna'], ['soft', 'Suave'], ['hard', 'Dura'], ['glow', 'Brillo']];
+const SHADOW_HINT = { t: 'hint', text: 'La sombra dura y el brillo usan el color de acento.' };
+
+// solo en un perfil: la tarjeta y la barra de pestañas
+const hasTabBorder = (s) => s.tabBorder > 0;
+const tabBg = (s) => bgHex(s, 0.375, 0.5, 'tabs');
+const CARD_TOOL = {
+  id: 'tarjeta', name: 'Tarjeta',
+  lists: {
+    main: [
+      ['disp', 'Disposición', [{ t: 'layouts' }]],
+      ['avatar', 'Avatar', [
+        { t: 'avphoto' },
+        { t: 'keyshapes', k: 'avShape' },
+        { t: 'range', k: 'avSize', label: 'Tamaño', min: 40, max: 120, step: 1, f: px },
+        { t: 'range', k: 'avRing', label: 'Anillo', min: 0, max: 6, step: 0.5, f: px },
+        { t: 'refswatch', targets: [['avRingColor', 'Color del anillo', [['accent', 'Acento']]]], when: (s) => s.avRing > 0 },
+      ]],
+      ['boton', 'Botón', [
+        { t: 'seg', k: 'followShape', o: FOLLOW_SHAPES },
+        {
+          t: 'refswatch', targets: [['followColor', 'Color', [['accent', 'Acento']]], ['followText', 'Texto', [['auto', 'Automático']]]],
+          ct: (s) => { const f = followLook(s); return f.outline ? ratio(f.color, bgHex(s, 0.85, 0.2)) : ratio(f.text, f.color); },
+        },
+        { t: 'hint', text: 'En Contorno, el texto va del mismo color que el borde.', when: (s) => s.followShape === 'outline' },
+      ]],
+    ],
+  },
+};
+const TABS_TOOL = {
+  id: 'pestanas', name: 'Pestañas',
+  lists: {
+    main: [
+      ['rotulos', 'Rótulos', [
+        { t: 'fonts', tab: 1 },
+        { t: 'toggles', items: [['tabBold', 'Negrita'], ['tabUpper', 'Mayúsculas']] },
+        { t: 'hint', text: 'Los rótulos no cambian: son la navegación del perfil.' },
+      ]],
+      ['indicador', 'Indicador', [
+        { t: 'seg', k: 'tabMark', o: TAB_MARKS },
+        { t: 'range', k: 'tabMarkRadius', label: 'Esquinas', min: 0, max: 22, step: 1, f: px, when: (s) => s.tabMark === 'fill' || s.tabMark === 'outline' },
+        { t: 'hint', text: 'Tocá un rótulo en tu perfil para ver cómo se mueve.' },
+      ]],
+      ['colores', 'Colores', [
+        {
+          t: 'refswatch',
+          targets: [['tabMarkColor', 'Indicador', [['accent', 'Acento'], ['text', 'Como el texto']]], ['tabOn', 'Elegido', [['auto', 'Automático']]], ['tabOff', 'Los demás', [['text', 'Como el texto']]]],
+          ct: (s) => { const c = tabColors(s); return ratio(c.on, s.tabMark === 'fill' ? c.mark : tabBg(s)); },
+        },
+      ]],
+      ['tmarco', 'Marco', [{
+        t: 'parts', items: [
+          ['capa', 'Capa', [
+            { t: 'range', k: 'tabBorder', label: 'Grosor de la capa', min: 0, max: 8, step: 0.5, f: px },
+            { t: 'seg', k: 'tabBorderStyle', o: BORDER_STYLES, when: hasTabBorder },
+            { t: 'seg', k: 'tabBorderLayer', o: BORDER_LAYERS, when: hasTabBorder },
+          ]],
+          ['color', 'Color', [
+            { t: 'refswatch', targets: [['tabBorderColor', 'Color de la capa', []]], when: hasTabBorder },
+            { t: 'empty', text: 'Primero dale grosor a la capa.', when: (s) => !hasTabBorder(s) },
+          ]],
+          ['esq', 'Esquinas', [{ t: 'range', k: 'tabRadius', label: 'Redondeo de esquinas', min: 0, max: 26, step: 1, f: px }]],
+          ['sombra', 'Sombra', [{ t: 'seg', k: 'tabShadow', o: SHADOWS }, SHADOW_HINT]],
+          ['incl', 'Inclinación', [{ t: 'range', k: 'tabTilt', label: 'Inclinación', min: -4, max: 4, step: 0.5, f: deg }]],
+        ],
+      }]],
+      ['sep', 'Separación', [
+        { t: 'range', k: 'tabGap', label: 'Separación de la tarjeta', min: 0, max: 32, step: 1, f: px },
+        { t: 'hint', text: 'Con 0, la barra queda pegada a la tarjeta.' },
+      ]],
+    ],
+  },
+};
+
+const build = (pr) => [
   {
     id: 'estilos', name: 'Estilos',
     lists: {
@@ -53,9 +137,11 @@ export const TOOLS = [
       // Base
       base: [
         ['tipo', 'Tipografía', [{ t: 'fonts' }]],
-        ['tnombre', 'Tipografía del nombre', [{ t: 'fonts', nm: 1 }, { t: 'hint', text: 'La del nombre visible en el encabezado de tu post. Su color es el de acento.' }]],
+        pr
+          ? ['tnombre', 'Estilo del nombre', [{ t: 'namets' }, { t: 'hint', text: 'Tocá la bio o el nombre en tu perfil para escribir.' }]]
+          : ['tnombre', 'Tipografía del nombre', [{ t: 'fonts', nm: 1 }, { t: 'hint', text: 'La del nombre visible en el encabezado de tu post. Su color es el de acento.' }]],
         ['tam', 'Tamaño', [{ t: 'range', k: 'size', label: 'Tamaño de letra', min: 12, max: 40, step: 1, f: px }]],
-        ['color', 'Color', [{ t: 'swatch', targets: [['text', 'Texto'], ['accent', 'Acento']], hint: 'El acento tiñe tu nombre, el avatar y los efectos.' }]],
+        ['color', 'Color', [{ t: 'swatch', targets: [['text', 'Texto'], ['accent', 'Acento']], hint: pr ? 'El acento tiñe el avatar, el botón, el indicador de las pestañas y los efectos.' : 'El acento tiñe tu nombre, el avatar y los efectos.' }]],
         ['estilo', 'Estilo', [{ t: 'toggles', items: [['bold', 'Negrita'], ['italic', 'Itálica'], ['upper', 'Mayúsculas']] }, { t: 'seg', k: 'align', o: ALIGN }]],
         ['efecto', 'Efecto', [{ t: 'fx' }]],
         ['ajuste', 'Ajuste fino', [
@@ -75,7 +161,7 @@ export const TOOLS = [
       ],
     },
   },
-  {
+  ...(pr ? [CARD_TOOL, TABS_TOOL] : [{
     // Galería: fotos y videos adjuntos (contenido del post). Sin galería, solo el botón para crearla.
     id: 'galeria', name: 'Galería',
     lists: {
@@ -100,7 +186,7 @@ export const TOOLS = [
       ],
       empty: [['nueva', 'Galería', [{ t: 'galempty' }]]],
     },
-  },
+  }]),
   {
     id: 'elementos', name: 'Elementos',
     lists: {
@@ -108,10 +194,10 @@ export const TOOLS = [
         space,
         ['color', 'Color', [
           { t: 'swatch', bl: 1, ih: 'color', targets: [['color', 'Color']], hint: 'Para mover una figura, arrastrá su punto.' },
-          { t: 'hint', text: 'Está en el fondo: ocupa la pantalla mientras tu post está al centro y, al deslizar, se transforma en el del post siguiente.', when: inFeed },
+          { t: 'hint', text: pr ? 'Está en el fondo: ocupa la pantalla arriba de todo de tu perfil y, al deslizar, se transforma en el del primer post.' : 'Está en el fondo: ocupa la pantalla mientras tu post está al centro y, al deslizar, se transforma en el del post siguiente.', when: inFeed },
         ]],
         ['forma', 'Forma', shapeCtl],
-        ['trans', 'Transición', trans('Cuánto tarda en fundirse con lo que tiene detrás, en proporción al post (o a la pantalla, si está en el fondo).')],
+        ['trans', 'Transición', trans('Cuánto tarda en fundirse con lo que tiene detrás, en proporción ' + (pr ? 'a la tarjeta o a las pestañas' : 'al post') + ' (o a la pantalla, si está en el fondo).')],
         order,
       ],
       tex: [
@@ -159,15 +245,15 @@ export const TOOLS = [
         ['esq', 'Esquinas', [{ t: 'range', k: 'radius', label: 'Redondeo de esquinas', min: 0, max: 40, step: 1, f: px }]],
         ['borde', 'Capa', [
           { t: 'range', k: 'border', label: 'Grosor de la capa', min: 0, max: 8, step: 0.5, f: px },
-          { t: 'seg', k: 'borderStyle', o: [['solid', 'Sólido'], ['dashed', 'Guiones'], ['dotted', 'Puntos'], ['double', 'Doble']], when: hasBorder },
-          { t: 'seg', k: 'borderLayer', o: [['under', 'Debajo'], ['over', 'Encima'], ['top', 'Encima de todo']], when: hasBorder },
-          { t: 'hint', text: 'Debajo: los elementos del post la tapan. Encima: va sobre los elementos del post. Encima de todo: también sobre los de alrededor que van delante.', when: hasBorder },
+          { t: 'seg', k: 'borderStyle', o: BORDER_STYLES, when: hasBorder },
+          { t: 'seg', k: 'borderLayer', o: BORDER_LAYERS, when: hasBorder },
+          { t: 'hint', text: `Debajo: los elementos ${pr ? 'de la tarjeta' : 'del post'} la tapan. Encima: va sobre los elementos ${pr ? 'de la tarjeta' : 'del post'}. Encima de todo: también sobre los de alrededor que van delante.`, when: hasBorder },
         ]],
         ['bcolor', 'Color de la capa', [
           { t: 'swatch', targets: [['borderColor', 'Capa']], when: hasBorder },
           { t: 'empty', text: 'Primero dale grosor a la capa.', when: (s) => !hasBorder(s) },
         ]],
-        ['sombra', 'Sombra', [{ t: 'seg', k: 'shadow', o: [['none', 'Ninguna'], ['soft', 'Suave'], ['hard', 'Dura'], ['glow', 'Brillo']] }, { t: 'hint', text: 'La sombra dura y el brillo usan el color de acento.' }]],
+        ['sombra', 'Sombra', [{ t: 'seg', k: 'shadow', o: SHADOWS }, SHADOW_HINT]],
         ['aire', 'Aire', [{ t: 'range', k: 'pad', label: 'Aire interior', min: 12, max: 48, step: 1, f: px }]],
         ['incl', 'Inclinación', [{ t: 'range', k: 'tilt', label: 'Inclinación', min: -4, max: 4, step: 0.5, f: deg }]],
       ],
@@ -192,12 +278,16 @@ export const TOOLS = [
   },
 ];
 
-export const T_ESTILOS = 0;
-export const T_TEXTO = 1;
-export const T_GALERIA = 2;
-export const T_ELEMENTOS = 3;
-export const T_MARCO = 4;
-export const T_ANIM = 5;
+export const TOOLS = build(false);
+export const PROFILE_TOOLS = build(true);
+
+export const T_ESTILOS = 'estilos';
+export const T_TEXTO = 'texto';
+export const T_GALERIA = 'galeria';
+export const T_TARJETA = 'tarjeta';
+export const T_PESTANAS = 'pestanas';
+export const T_ELEMENTOS = 'elementos';
+export const T_ANIM = 'anim';
 
 // los deslizadores de una animación, en una sola fila
 export const ANIM_RANGES = [
@@ -207,8 +297,16 @@ export const ANIM_RANGES = [
 ];
 
 export const SPACE_LABEL = { feed: 'Fondo', around: 'Alrededor', post: 'Dentro' };
-export const GROUP_LABEL = { feed: 'Fondo', around: 'Alrededor', post: 'Post' };
-export const SPACE_HINT = {
+// los rótulos de la fila de elementos, según el tipo del estilo
+export const groupLabel = (s, space) => ({ feed: 'Fondo', around: 'Alrededor', post: s.type === 'profile' ? 'Tarjeta' : 'Post', tabs: 'Pestañas' })[space];
+export const spaceHint = (s) => (s.type === 'profile' ? {
+  feed: 'Fijo en la pantalla, detrás de todo. Al deslizar, se transforma en el fondo del primer post.',
+  around: 'Sigue a la tarjeta al deslizar y puede salir de sus bordes. Va detrás de la tarjeta y de las pestañas: se ve lo que asoma.',
+  front: 'Sigue a la tarjeta al deslizar y puede salir de sus bordes. Va delante de la tarjeta y de las pestañas: tapa lo que tenga debajo, salvo los botones.',
+  post: 'Dentro de la tarjeta, recortado por sus bordes.',
+  tabs: 'Dentro de las pestañas, recortado por sus bordes.',
+} : SPACE_HINT);
+const SPACE_HINT = {
   feed: 'Fijo en la pantalla, detrás de todo. Al deslizar, se transforma en el fondo del post siguiente.',
   around: 'Sigue al post al deslizar y puede salir de sus bordes. Va detrás del post: se ve lo que asoma.',
   front: 'Sigue al post al deslizar y puede salir de sus bordes. Va delante del post: tapa lo que tenga debajo, texto incluido.',
@@ -217,17 +315,17 @@ export const SPACE_HINT = {
 export const BYS = { time: 'tiempo', scroll: 'scroll', both: 'tiempo y scroll' };
 
 // La animación fija de lo de Fondo y Alrededor (no se guarda: sale de la ubicación).
-export function fixedAnim(l, parName) {
+export function fixedAnim(l, parName, profile = false) {
   if (l.space === 'feed') {
     return {
       name: 'Transformarse',
-      text: (parName ? `Se transforma junto con ${parName}, que está en el fondo. ` : '') + 'Al pasar al siguiente post, se transforma en el elemento del mismo número del fondo del post siguiente (forma, tamaño, posición y color), o se desvanece si no hay uno compatible. Va con el scroll y no se puede quitar: el fondo de cada post tiene que dar paso al del siguiente. Las animaciones que agregues se suman a esta.',
+      text: (parName ? `Se transforma junto con ${parName}, que está en el fondo. ` : '') + (profile ? 'Al deslizar hasta el primer post, se transforma en el elemento del mismo número de su fondo (forma, tamaño, posición y color), o se desvanece si no hay uno compatible. Va con el scroll y no se puede quitar. Las animaciones que agregues se suman a esta.' : 'Al pasar al siguiente post, se transforma en el elemento del mismo número del fondo del post siguiente (forma, tamaño, posición y color), o se desvanece si no hay uno compatible. Va con el scroll y no se puede quitar: el fondo de cada post tiene que dar paso al del siguiente. Las animaciones que agregues se suman a esta.'),
     };
   }
   if (l.space === 'around') {
     return {
       name: 'Desvanecerse',
-      text: (parName ? `Se desvanece junto con ${parName}. ` : '') + 'Al pasar al siguiente post, se desvanece mientras aparece lo de alrededor del siguiente. Va con el scroll y no se puede quitar: lo de alrededor de cada post tiene que dejarle lugar al del siguiente. Las animaciones que agregues se suman a esta.',
+      text: (parName ? `Se desvanece junto con ${parName}. ` : '') + (profile ? 'Al deslizar hasta el primer post, se desvanece mientras aparece lo de alrededor de ese post. Va con el scroll y no se puede quitar. Las animaciones que agregues se suman a esta.' : 'Al pasar al siguiente post, se desvanece mientras aparece lo de alrededor del siguiente. Va con el scroll y no se puede quitar: lo de alrededor de cada post tiene que dejarle lugar al del siguiente. Las animaciones que agregues se suman a esta.'),
     };
   }
   return null;

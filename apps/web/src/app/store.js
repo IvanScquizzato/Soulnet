@@ -3,11 +3,21 @@ import { asSample } from './convert.js';
 // Lo que ya se cargó, para no empezar de cero al volver a una pantalla (y para la vista previa del editor).
 export const cache = {
   homeTab: 'para',
-  feed: {}, // 'para' | 'sig' -> { posts, next }
+  profile: null, // tu perfil recién guardado en el editor, para verlo enseguida al volver
+  feed: {}, // 'para' | 'sig' -> { posts, next, epoch (la sesión con la que se pidió: useSession.js) }
 };
 
-export function clearCache() {
+// Cambia un post en las feeds guardadas (por ejemplo, un me gusta puesto desde otra pantalla).
+export function patchFeeds(id, f) {
+  for (const c of Object.values(cache.feed)) c.posts = c.posts.map((p) => (p.id === id ? { ...p, ...f(p) } : p));
+}
+
+// `keep`: solo las feeds (cambió tu perfil, la sesión sigue)
+export function clearCache(keep = false) {
   cache.feed = {};
+  if (keep) return;
+  cache.homeTab = 'para';
+  cache.profile = null;
 }
 
 // El post que se tocó para ver sus respuestas: la pantalla de respuestas lo muestra enseguida, mientras carga el resto

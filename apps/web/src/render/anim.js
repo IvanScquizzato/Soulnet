@@ -58,8 +58,13 @@ export function stageArea(el = stage, view = el === stage ? stageView : null) {
   return { top: r.top + top, height: Math.max(1, r.height - top - bottom) };
 }
 // −1 entrando por abajo, 0 al centro, 1 saliendo por arriba
+// La cabecera de un perfil tiene su propio avance (docs/editor-de-perfil.md): 0 arriba de todo y 1 con el primer post al
+// centro; lo pone la feed al deslizar.
+const profP = new WeakMap();
+export const setProfileP = (slot, p) => { profP.set(slot, p); };
 export function slotP(slot) {
   if (!stage || !slot) return 0;
+  if (profP.has(slot)) return profP.get(slot);
   const r = stageArea();
   const q = slot.getBoundingClientRect();
   return Math.max(-1, Math.min(1, (r.top + r.height / 2 - (q.top + q.height / 2)) / (r.height / 2 + q.height / 2)));
@@ -90,7 +95,7 @@ function tick() {
 }
 function start() { if (!raf) raf = requestAnimationFrame(tick); }
 
-// Registra (o actualiza) un elemento animado. Solo se animan los que están en un post de la feed.
+// Registra (o actualiza) un elemento animado. Solo se animan los que están en un post de la feed (o en un perfil).
 export function register(g, el, list) {
   if (!g) return;
   if (!list || !list.length) { unregister(g); return; }

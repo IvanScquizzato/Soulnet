@@ -35,11 +35,18 @@ export const SWATCHES = [
 ];
 
 export const MAX_LEN = 600; // caracteres del texto del post
+export const MAX_BIO = 300; // caracteres de la bio de un perfil
+export const MAX_NAME = 50; // caracteres del nombre visible
 export const MAX_FIELD = 200; // caracteres de un campo de texto
 export const STYLE_VERSION = 3;
 
 // Ubicaciones de los elementos, en orden de pintado.
 export const SPACES = ['feed', 'around', 'post'];
+// En un estilo de perfil (docs/editor-de-perfil.md), `post` es "Dentro de la tarjeta" y se suma `tabs`, "Dentro de las
+// pestañas". Va en una lista aparte: el vector estético (vector.js) cuenta solo las de los posts.
+export const PROFILE_SPACES = [...SPACES, 'tabs'];
+export const TYPES = ['post', 'profile'];
+export const spacesOf = (s) => (s.type === 'profile' ? PROFILE_SPACES : SPACES);
 export const KINDS = ['fig', 'tex', 'text', 'image', 'group'];
 
 // Formas: todas llenan la caja de ancho × alto del elemento (se estiran con ella).
@@ -85,6 +92,13 @@ export const GAL_RATIO = { '1:1': 1, '4:5': 0.8, '3:4': 0.75, '2:3': 2 / 3, '9:1
 export const GAL_VIDEO_MAX_S = 60;
 export const GAL_VIDEO_MAX_BYTES = 100e6;
 
+// Perfil (docs/editor-de-perfil.md): disposición de la tarjeta, botón Seguir e indicador de la pestaña elegida.
+export const LAYOUTS = [['side', 'Al costado'], ['center', 'Centrada'], ['big', 'Avatar grande']];
+export const FOLLOW_SHAPES = [['pill', 'Pastilla'], ['rect', 'Rectángulo'], ['outline', 'Contorno']];
+export const TAB_MARKS = [['fill', 'Relleno'], ['underline', 'Subrayado'], ['outline', 'Contorno'], ['none', 'Solo color']];
+// la barra de pestañas tiene un alto fijo: 4 px de margen y botones de 44
+export const TABS_H = 52;
+
 export const ENUM = {
   font: FONTS.map((f) => f[0]),
   align: ['left', 'center', 'right'],
@@ -96,9 +110,22 @@ export const ENUM = {
   galRatio: GAL_RATIOS.map((r) => r[0]),
   galFit: ['cover', 'contain'],
   galDots: ['dots', 'count', 'none'],
+  layout: LAYOUTS.map((l) => l[0]),
+  avShape: SHAPEK,
+  followShape: FOLLOW_SHAPES.map((f) => f[0]),
+  tabMark: TAB_MARKS.map((m) => m[0]),
+  tabFont: ['app', 'base', ...FONTS.map((f) => f[0])],
+  tabBorderStyle: ['solid', 'dashed', 'dotted', 'double'],
+  tabBorderLayer: ['under', 'over', 'top'],
+  tabShadow: ['none', 'soft', 'hard', 'glow'],
 };
 export const RANGE = {
   size: [12, 40], tracking: [-0.05, 0.3], leading: [1, 2.2], border: [0, 8], radius: [0, 40], pad: [12, 48], tilt: [-4, 4], galRadius: [0, 40],
+  avSize: [40, 120], avRing: [0, 6], tabGap: [0, 32], tabMarkRadius: [0, 22], tabBorder: [0, 8], tabRadius: [0, 26], tabTilt: [-4, 4],
+};
+// Colores del perfil que, además de un hex, pueden seguir a otro color del estilo o elegirse solos.
+export const COLOR_REF = {
+  avRingColor: ['accent'], followColor: ['accent'], followText: ['auto'], tabMarkColor: ['accent', 'text'], tabOn: ['auto'], tabOff: ['text'],
 };
 
 export const HEX = /^#[0-9a-f]{6}$/i;

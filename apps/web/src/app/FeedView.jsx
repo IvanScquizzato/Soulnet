@@ -3,13 +3,15 @@
 // Es la misma lógica que la vista previa del editor (CLAUDE.md, "Transición del fondo al deslizar").
 // Un post borrado no tiene Fondo: mientras está al centro, la pantalla tiene el fondo neutro de la aplicación.
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
-import { feedF, morph, hasAnim, paintFondo } from '../render/feed.js';
-import { setStage, slotP, stageArea, setFeedTick, clearFeedTick, setFeedAnimated } from '../render/anim.js';
+import { feedF, morph, hasAnim, paintFondo, profileScroll, focusOf } from '../render/feed.js';
+import { setStage, setProfileP, slotP, stageArea, setFeedTick, clearFeedTick, setFeedAnimated } from '../render/anim.js';
 import { galPlay } from '../render/gallery.js';
-import { spacePosts } from '../render/gap.js';
+import { profileOverhang, spacePosts } from '../render/gap.js';
 import { vtPreparing } from './vt.js';
+import { resolveAssets, subscribe as subscribeFiles } from './files.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
+const PROFILE_TOP = 12 + 52 + 12; // la barra de arriba, con su margen, y 12 px hasta la tarjeta del perfil
 const BOTTOM_BAR = 100; // lo que ocupa abajo la barra de navegación, con su margen (px)
 
 // items: [{ key, pid (id del post, si no es key), s (estilo limpio o null), assets, indent (px), line (unida a la anterior), before (nodo antes del post),
@@ -24,14 +26,19 @@ const BOTTOM_BAR = 100; // lo que ocupa abajo la barra de navegación, con su ma
 // waiting: todavía se están cargando los posts (mientras tanto, si se viene de otra vista, su Fondo se queda quieto).
 // restore: dónde estaba la vista la última vez (lo que devolvió ref.snap()): al aparecer, vuelve ahí. Se ancla al post
 // que estaba al centro (si mientras tanto llegó otro arriba, se vuelve igual a ese post), y si ese post todavía no está
-// (se está cargando), espera a que llegue. Reemplaza a focusKey.
-const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, centerFirst = false, focusKey = null, view = null, waiting = false, restore = null, onNearEnd, className = '' }, ref) {
+// (se está cargando), espera a que llegue. Sin post (key: null), vuelve al mismo scroll enseguida. Reemplaza a focusKey.
+// profile: { s, assets }, la versión de perfil de la cabecera (que en `head` es un .prf). Arriba de todo se ven su Fondo y
+// lo de Alrededor, que al deslizar pasan a los del primer post.
+const FeedView = forwardRef(function FeedView({ items, head, profile = null, tail, padTop = 84, centerFirst = false, focusKey = null, view = null, waiting = false, restore = null, onNearEnd, className = '' }, ref) {
   const stageRef = useRef(null);
   const fbgRef = useRef(null);
   const feedRef = useRef(null);
+  const headEl = useRef(null);
   const slotEls = useRef([]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const profRef = useRef(profile);
+  profRef.current = profile;
   const nearRef = useRef(onNearEnd);
   nearRef.current = onNearEnd;
   const waitRef = useRef(waiting);
@@ -86,7 +93,7 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
     const k = r.key ? itemsRef.current.findIndex((it) => it.key === r.key) : -1;
     const el = k >= 0 ? slotEls.current[k] : null;
     if (el) st.scrollTop = Math.max(0, el.getBoundingClientRect().top - st.getBoundingClientRect().top + st.scrollTop - r.off);
-    else if (waitRef.current) return; // ese post todavía no llegó
+    else if (r.key && waitRef.current) return; // ese post todavía no llegó
     else st.scrollTop = r.top; // ya no está: al mismo lugar
     // mientras la vista se termina de acomodar (tipografías, lo que se actualiza por detrás), se mantiene ahí
     if (!r.until) r.until = performance.now() + 1500;
@@ -97,6 +104,8 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
   useImperativeHandle(ref, () => ({
     snap,
     stage: () => stageRef.current,
+    // lo que sigue cambia la lista: el post que está al centro sigue al centro
+    hold: () => { const s = snap(); back.current = s && s.key ? { ...s, until: 0 } : null; },
     top: () => { if (stageRef.current) stageRef.current.scrollTop = 0; },
     // volver a centrar ese post (por ejemplo, porque se abrió el teclado): se acomoda la feed al tamaño nuevo y se
     // centra, también si en el momento siguiente la feed se vuelve a acomodar
@@ -109,7 +118,32 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
     if (!st || !fb) return;
     const list = itemsRef.current;
     const slots = slotEls.current.slice(0, list.length);
-    if (!list.length || slots.some((x) => !x)) {
+    const prof = profRef.current;
+    const head = prof && headEl.current ? headEl.current.querySelector('.prf') : null;
+    const scr = { W: fb.clientWidth, H: fb.clientHeight };
+    const ready = list.length > 0 && !slots.some((x) => !x);
+    // el perfil: su avance va de 0 (arriba de todo) a 1 (el primer post al centro)
+    let pw = 0;
+    let PF = null;
+    if (head) {
+      let s1 = null;
+      if (ready) {
+        const q = slots[0].getBoundingClientRect();
+        s1 = st.scrollTop + q.top + q.height / 2 - st.getBoundingClientRect().top - centerOf(st);
+      }
+      const { p, w } = profileScroll(st.scrollTop, s1);
+      pw = w;
+      setProfileP(head, p);
+      head.style.setProperty('--aw', w.toFixed(3));
+      head.style.setProperty('--focus', focusOf(p).toFixed(3));
+      if (w > 0) PF = feedF(prof.s, p, false, resolveAssets(prof.assets) || {}, scr);
+    }
+    if (PF && !ready) {
+      setFeedAnimated(PF.some(hasAnim));
+      paintFondo(fb, PF, scr.W, scr.H, { assets: null, t: performance.now() / 1000, dim: () => ({ dim: false, anc: false }) });
+      return;
+    }
+    if (!ready) {
       paintFondo(fb, [], fb.clientWidth, fb.clientHeight, { assets: null, t: 0, wait: waitRef.current || slots.some((x) => !x), dim: () => ({ dim: false, anc: false }) });
       setFeedAnimated(false);
       return;
@@ -123,10 +157,10 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
       const t = q.top - sr.top;
       return { t, b: t + q.height, m: Math.min(0.12 * vh, q.height * 0.25) };
     });
-    const scr = { W: fb.clientWidth, H: fb.clientHeight };
-    const F = (i) => feedF(list[i].s, slotP(slots[i]), false, list[i].assets || {}, scr);
+    const F = (i) => feedF(list[i].s, slotP(slots[i]), false, resolveAssets(list[i].assets) || {}, scr);
     const w = slots.map(() => 0);
     let ls = null;
+    if (PF) { w[0] = 1 - pw; ls = morph(PF, F(0), 1 - pw); }
     for (let i = 0; i < rs.length - 1 && !ls; i++) {
       const a = rs[i].b - rs[i].m;
       const b = rs[i + 1].t + rs[i + 1].m;
@@ -141,8 +175,7 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
     slots.forEach((el, k) => {
       el.style.setProperty('--aw', w[k].toFixed(3));
       // enfoque: el post al centro se ve entero; a medida que se aleja del centro se desvanece (hasta 25%)
-      const d = Math.abs(slotP(el));
-      el.style.setProperty('--focus', (1 - 0.75 * smooth(Math.min(1, Math.max(0, (d - 0.15) / 0.45)))).toFixed(3));
+      el.style.setProperty('--focus', focusOf(Math.abs(slotP(el))).toFixed(3));
     });
     setFeedAnimated(ls.some(hasAnim));
     paintFondo(fb, ls, fb.clientWidth, fb.clientHeight, { assets: null, t: performance.now() / 1000, dim: () => ({ dim: false, anc: false }) });
@@ -162,10 +195,11 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
     setFeedTick(paint);
     return () => clearFeedTick(paint);
   }, [paint]);
-  useLayoutEffect(() => { paint(); }, [items, waiting, paint]);
+  useLayoutEffect(() => { paint(); }, [items, waiting, profile, paint]);
+  // si llega o se renueva la URL de una imagen del Fondo, se vuelve a pintar
+  useEffect(() => subscribeFiles(sched), [sched]);
 
   // al final, espacio para que el último post pueda quedar al centro y un 40% de pantalla más para apreciarlo
-  const headEl = useRef(null);
   const fitRef = useRef(() => {});
   // focusKey: al aparecer, la vista se centra en ese post (mientras la feed se acomoda: tipografías, márgenes)
   const focus = useRef(null);
@@ -176,10 +210,18 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
     const fit = () => {
       const n = itemsRef.current.length;
       // espacio entre posts: lo de Alrededor del post centrado nunca tapa a los de al lado
+      // un perfil con versión de perfil: 12 px desde la barra de arriba, más lo que sobresalga lo de Alrededor; debajo de
+      // las pestañas, también cuenta lo que sobresale
+      const prof = profRef.current;
+      const po = prof && headEl.current ? profileOverhang(prof.s, headEl.current.querySelector('.prf')) : null;
+      if (po) {
+        feedRef.current.style.paddingTop = `calc(${PROFILE_TOP + Math.round(po.top)}px + var(--st))`;
+        headEl.current.style.setProperty('--prf-below', Math.round(26 + po.bottom) + 'px');
+      }
       const ov = spacePosts(itemsRef.current.map((it, i) => {
         const el = slotEls.current[i];
         return { el: el && el.parentElement, card: el && el.querySelector('.post'), s: it.s };
-      }), { head: !!(headEl.current && headEl.current.offsetHeight) });
+      }), { head: !!(headEl.current && headEl.current.offsetHeight), headOver: po ? po.bottom : 0 });
       if (tailRef.current) tailRef.current.style.marginTop = Math.round(26 + (n ? ov[n - 1].bottom : 0)) + 'px';
       const c = centerOf(st);
       const last = slotEls.current[n - 1];
@@ -218,7 +260,7 @@ const FeedView = forwardRef(function FeedView({ items, head, tail, padTop = 84, 
     return () => ro.disconnect();
   }, [paint, centerOf, centerOn, backTo, centerFirst, padTop, items.length]);
   // se recalcula cuando cambia un estilo
-  useLayoutEffect(() => { fitRef.current(); }, [items, waiting]);
+  useLayoutEffect(() => { fitRef.current(); }, [items, waiting, profile]);
 
   const onScroll = () => {
     sched();

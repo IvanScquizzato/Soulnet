@@ -47,7 +47,8 @@ const clearHero = () => {
 function centeredAround() {
   let best = null;
   let bw = 0.5;
-  for (const sl of document.querySelectorAll('.slot')) {
+  // (lo de Alrededor de un perfil va con su tarjeta)
+  for (const sl of document.querySelectorAll('.slot:not(.prf)')) {
     const w = parseFloat(sl.style.getPropertyValue('--aw'));
     if (w >= bw) { best = sl; bw = w; }
   }

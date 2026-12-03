@@ -1,0 +1,14 @@
+# Los dashboards de Soulnet: Grafana los carga solos desde infra/grafana/dashboards (docker-compose.yml monta los dos).
+# Para cambiar uno: editarlo en Grafana, exportarlo como JSON y reemplazar su archivo (lo que se cambia solo en Grafana se
+# pierde).
+apiVersion: 1
+providers:
+  - name: Soulnet
+    folder: Soulnet
+    type: file
+    allowUiUpdates: true
+    # más de 10: revisa la carpeta cada tanto (con 10 o menos espera avisos del sistema de archivos, que en Docker de
+    # Windows y macOS no llegan)
+    updateIntervalSeconds: 15
+    options:
+      path: /otel-lgtm/soulnet

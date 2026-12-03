@@ -1,9 +1,6 @@
-// Cómo se devuelven las entidades al cliente. Los archivos se devuelven como URL de esta API
-// (GET /files/:id redirige a una URL firmada del almacenamiento).
+// Cómo se devuelven las entidades al cliente. Los archivos se nombran por su id (`avatar`, `file`, `images`), nunca
+// por su URL: sus URLs firmadas viajan aparte, en el mapa `files` que suma el interceptor de signer.ts.
 import { Prisma } from './generated/prisma/client.js';
-import { config } from './config.js';
-
-export const fileUrl = (id: string) => `${config.publicUrl}/files/${id}`;
 
 export const userSelect = {
   id: true,
@@ -20,8 +17,8 @@ export const userView = (u: UserRow) => ({
   id: u.id,
   username: u.username,
   displayName: u.displayName,
-  bio: u.bio,
-  avatarUrl: u.avatarId ? fileUrl(u.avatarId) : null,
+  bio: u.bio, // fragmentos { t, s, f? }
+  avatar: u.avatarId, // id del archivo, o null
   createdAt: u.createdAt,
 });
 
@@ -34,15 +31,19 @@ export const fileView = (f: { id: string; kind: string; mime: string; size: numb
   width: f.width,
   height: f.height,
   duration: f.duration,
-  url: f.status === 'ready' ? fileUrl(f.id) : null,
 });
 
 // ---------- Estilos ----------
+
+// Versiones que puede ver un usuario: las públicas y las privadas de las que es autor.
+export const visibleTo = (me?: string): Prisma.StyleVersionWhereInput =>
+  me ? { OR: [{ isPublic: true }, { authorId: me }] } : { isPublic: true };
 
 export const versionSelect = {
   id: true,
   styleId: true,
   number: true,
+  type: true, // de post o de perfil
   name: true,
   basedOnId: true,
   isPublic: true,
@@ -51,8 +52,8 @@ export const versionSelect = {
   author: { select: userSelect },
   // el estilo al que pertenece (para la hoja de Estilo del pie del post)
   style: { select: { name: true, originalAuthor: { select: userSelect } } },
-  // cuántos posts usan esta versión (métrica; los borrados no cuentan)
-  _count: { select: { posts: { where: { deletedAt: null } } } },
+  // cuántos posts usan esta versión (métrica; los borrados no cuentan) y, si es de perfil, cuántos perfiles
+  _count: { select: { posts: { where: { deletedAt: null } }, profiles: true } },
 } satisfies Prisma.StyleVersionSelect;
 
 type VersionRow = Prisma.StyleVersionGetPayload<{ select: typeof versionSelect }>;
@@ -61,19 +62,22 @@ export const versionView = (v: VersionRow) => ({
   id: v.id,
   styleId: v.styleId,
   number: v.number,
+  type: v.type,
   name: v.name,
   styleName: v.style.name,
   originalAuthor: userView(v.style.originalAuthor),
   author: userView(v.author),
   postCount: v._count.posts,
+  profileCount: v._count.profiles,
   basedOnId: v.basedOnId,
   isPublic: v.isPublic,
   publishedAt: v.publishedAt,
   createdAt: v.createdAt,
 });
 
+// Las imágenes de decoración de una versión: a1 → id del archivo.
 export const imagesOf = (rows: { assetId: string; fileId: string }[]) =>
-  Object.fromEntries(rows.map((r) => [r.assetId, fileUrl(r.fileId)]));
+  Object.fromEntries(rows.map((r) => [r.assetId, r.fileId]));
 
 // Versión con sus datos: lo que el cliente necesita para dibujar ({ style, images } como en el editor).
 export const versionFullSelect = {
@@ -103,7 +107,8 @@ const postBaseSelect = (me?: string) =>
     text: true,
     gallery: true,
     author: { select: userSelect },
-    styleVersion: { select: versionFullSelect },
+    // solo la clave de su versión: los datos viajan aparte, una sola vez (versions.ts)
+    styleVersion: { select: { key: true } },
     galleryFiles: { select: { mediaId: true, fileId: true } },
     // las citas que cuentan son las de posts no borrados
     _count: { select: { likes: true, replies: true, quotedBy: { where: { deletedAt: null } } } },
@@ -140,8 +145,8 @@ const postBaseView = (p: PostBaseRow) => {
     deleted: false as const,
     quoteId: p.quoteId,
     text: p.text,
-    style: versionFullView(p.styleVersion),
-    gallery: g && { at: g.at, items: g.items.map((it) => ({ ...it, url: fileUrl(files[it.id]) })) },
+    styleVersion: p.styleVersion.key.toString(36), // la clave de su versión de estilo (ver versions.ts)
+    gallery: g && { at: g.at, items: g.items.map((it) => ({ ...it, file: files[it.id] })) },
     likeCount: p._count.likes,
     quoteCount: p._count.quotedBy,
     likedByMe: p.likes.length > 0,

@@ -1,51 +1,20 @@
 // Los controles del panel: deslizador, fila de opciones, fila de colores, etc. Uno solo a la vez por subherramienta.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { FONTS, FX, TEX, SWATCHES, HEX, SPACES, SHAPES, MAX_DEPTH, INHK, AFX, APROP, GAL_MAX, GAL_RATIOS, fontStack } from '@soulnet/model/constants';
+import { Row, TsChip, useNativeChange } from './bits.jsx';
+import { PROFILE_CONTROLS } from './ProfileControls.jsx';
 import { parasOf, clean } from '@soulnet/model/clean';
 import { ratioOn, bgHex, tsColor, contrastLabel, contrastDot } from '@soulnet/model/color';
 import { PRESETS, PALS, palOn, look } from '@soulnet/model/presets';
+import { postToProfile } from '@soulnet/model/profile';
 import { clipOf } from '@soulnet/model/shapes';
 import { byId, kidsOf, depthOf, heightOf, grpOf, inSub, siblings, roots } from '@soulnet/model/tree';
 import { textShadow, texBackground, resolveTS } from '../render/look.js';
 import { LayerList } from '../components/Layers.jsx';
-import { SPACE_LABEL, GROUP_LABEL, SPACE_HINT, ANIM_RANGES } from './tools.js';
+import { SPACE_LABEL, groupLabel, spaceHint, ANIM_RANGES } from './tools.js';
+import { useFiles, src as fileSrc, refsOf } from '../app/files.js';
 
 export const ICON_AZAR = <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4" /><circle cx="9" cy="9" r="1.2" fill="currentColor" /><circle cx="15" cy="15" r="1.2" fill="currentColor" /><circle cx="15" cy="9" r="1.2" fill="currentColor" /><circle cx="9" cy="15" r="1.2" fill="currentColor" /></svg>;
-
-// Fila que se desliza de costado; al aparecer, centra la opción elegida.
-function Row({ children, className = 'row' }) {
-  const ref = useRef(null);
-  useLayoutEffect(() => {
-    const r = ref.current;
-    const on = r.querySelector('[aria-pressed=true]');
-    r.scrollLeft = on ? on.offsetLeft - (r.clientWidth - on.offsetWidth) / 2 : 0;
-  }, []);
-  return <div className={className} ref={ref}>{children}</div>;
-}
-
-// Un evento nativo 'change' (al soltar el deslizador o cerrar el selector de color) guarda en el historial.
-function useNativeChange(ref, fn) {
-  const f = useRef(fn);
-  f.current = fn;
-  useEffect(() => {
-    const el = ref.current;
-    const h = () => f.current();
-    el.addEventListener('change', h);
-    return () => el.removeEventListener('change', h);
-  }, [ref]);
-}
-
-export function TsChip({ t, s, pressed, onClick, ...rest }) {
-  const font = fontStack(t && t.font !== 'base' ? t.font : s.font);
-  const bold = t ? t.bold : s.bold;
-  const italic = t ? t.italic : s.italic;
-  return (
-    <button type="button" className="tsc" aria-pressed={pressed ? 'true' : 'false'} onClick={onClick} {...rest}>
-      <i style={{ background: t ? tsColor(t, s) : s.text }} />
-      <span style={{ fontFamily: font, fontWeight: bold ? 700 : 400, fontStyle: italic ? 'italic' : 'normal' }}>{t ? t.name : 'Base'}</span>
-    </button>
-  );
-}
 
 function Range({ c, ctx }) {
   const ref = useRef(null);
@@ -126,12 +95,16 @@ function Swatch({ c, ctx }) {
   );
 }
 
+// cada estilo completo, convertido a perfil (para saber cuál está aplicado)
+let asProfile = null;
+const presetKey = (p, i, profile) => look(profile ? (asProfile ||= PRESETS.map(([, x]) => postToProfile(clean(x))))[i] : p);
+
 function Presets({ ctx }) {
   const key = look(ctx.s);
   return (
     <Row>
-      {PRESETS.map(([n, p]) => (
-        <button key={n} type="button" className="tile" aria-label={n} aria-pressed={look(p) === key ? 'true' : 'false'} onClick={() => ctx.applyPreset(p)}>
+      {PRESETS.map(([n, p], i) => (
+        <button key={n} type="button" className="tile" aria-label={n} aria-pressed={presetKey(p, i, ctx.profile) === key ? 'true' : 'false'} onClick={() => ctx.applyPreset(p)}>
           <div className="pv" style={{
             fontFamily: fontStack(p.font), color: p.text, borderRadius: Math.min(p.radius, 16) + 'px',
             border: p.border ? `${Math.min(p.border, 3)}px ${p.borderStyle} ${p.borderColor}` : '1px solid rgba(127,127,127,.25)',
@@ -159,10 +132,12 @@ function Palettes({ ctx }) {
 }
 
 // `ts`: la de un estilo de texto extra; `nm`: la del nombre visible (nameFont). Las dos empiezan con "Como Base".
+// `tab`: la de los rótulos de las pestañas de un perfil, con la de la aplicación primero.
 function Fonts({ c, ctx }) {
-  const list = c.ts || c.nm ? [['base', 'Como Base', 'Hereda', null], ...FONTS] : FONTS;
-  const cur = c.nm ? ctx.s.nameFont : ctx.rd(c, 'font');
-  const pick = (id) => (c.nm ? ctx.setMany({ nameFont: id }) : c.ts ? ctx.wr(c, 'font', id, true) : ctx.setFont(id));
+  const list = c.tab ? [['app', 'Aplicación', 'La de siempre', 'var(--ui)'], ['base', 'Como Base', 'Hereda', fontStack(ctx.s.font)], ...FONTS]
+    : c.ts || c.nm ? [['base', 'Como Base', 'Hereda', null], ...FONTS] : FONTS;
+  const cur = c.tab ? ctx.s.tabFont : c.nm ? ctx.s.nameFont : ctx.rd(c, 'font');
+  const pick = (id) => (c.tab ? ctx.setMany({ tabFont: id }) : c.nm ? ctx.setMany({ nameFont: id }) : c.ts ? ctx.wr(c, 'font', id, true) : ctx.setFont(id));
   return (
     <Row>
       {list.map(([id, name, role, stack]) => (
@@ -250,7 +225,7 @@ function TsName({ ctx }) {
           onChange={(e) => { setDraft(e.target.value); ctx.wr({ ts: 1 }, 'name', e.target.value, false); }} />
         <button type="button" className="danger" onClick={() => ctx.deleteTS()}>Eliminar</button>
       </div>
-      <p className="hint">Lo aplicás desde la barra que aparece al tocar el texto de tu post. Si lo eliminás, ese texto vuelve a Base.</p>
+      <p className="hint">Lo aplicás desde la barra que aparece al tocar {ctx.profile ? 'la bio de tu perfil' : 'el texto de tu post'}. Si lo eliminás, ese texto vuelve a Base.</p>
     </div>
   );
 }
@@ -275,8 +250,9 @@ function InhRow({ c, ctx }) {
 
 // muestra chica de un elemento para las filas: figura y textura con su forma, texto con una T, imagen en miniatura, grupo punteado
 export function ElDot({ l, s, assets }) {
+  useFiles();
   if (l.kind === 'image') {
-    const src = assets && assets[l.src];
+    const src = fileSrc(assets && assets[l.src], true);
     return <i className="im" style={{ background: src ? `url("${src}") center / cover` : '#999' }} />;
   }
   if (l.kind === 'text') return <i className="tt" style={{ background: resolveTS(s, l.ts).color }}>T</i>;
@@ -302,38 +278,46 @@ function Shapes({ ctx }) {
   );
 }
 
-// Fondo / Alrededor / Dentro. "Dentro" puede ser del post o de otro elemento (de cualquier ubicación).
+// Fondo / Alrededor / Dentro. "Dentro" puede ser del post (en un perfil, de la tarjeta o de las pestañas) o de otro
+// elemento (de cualquier ubicación).
 function Space({ ctx }) {
   const { s, layer: l, names } = ctx;
-  const sp = l.in ? 'post' : l.space;
+  const sp = l.in || l.space === 'tabs' ? 'post' : l.space;
+  const pr = ctx.profile;
+  const tips = spaceHint(s);
   const par = l.in && byId(s, l.in);
   const hint = par
-    ? `Dentro de ${names.get(par.id)}: ${par.kind === 'text' ? 'solo se ve dentro de sus letras' : par.kind === 'group' ? 'lo acompaña al moverse y puede tomar sus propiedades (no lo recorta)' : 'sus bordes lo recortan'}. Hereda su ubicación (${GROUP_LABEL[par.space].toLowerCase()}) y su capa; acá adentro tiene su propio orden.`
-    : sp === 'around' && l.front ? SPACE_HINT.front : SPACE_HINT[sp];
+    ? `Dentro de ${names.get(par.id)}: ${par.kind === 'text' ? 'solo se ve dentro de sus letras' : par.kind === 'group' ? 'lo acompaña al moverse y puede tomar sus propiedades (no lo recorta)' : 'sus bordes lo recortan'}. Hereda su ubicación (${groupLabel(s, par.space).toLowerCase()}) y su capa; acá adentro tiene su propio orden.`
+    : sp === 'around' && l.front ? tips.front : tips[l.space];
   return (
     <div className="grp">
       <div className="lbl"><span>Dónde va</span></div>
       <div className="seg">
         {SPACES.map((v) => (
-          <button key={v} type="button" aria-pressed={sp === v ? 'true' : 'false'} onClick={() => ctx.moveTo(v === 'post' && l.in ? l.in : v)}>{SPACE_LABEL[v]}</button>
+          <button key={v} type="button" aria-pressed={sp === v ? 'true' : 'false'} onClick={() => ctx.moveTo(v === 'post' && l.in ? l.in : v === 'post' && l.space === 'tabs' ? 'tabs' : v)}>{SPACE_LABEL[v]}</button>
         ))}
       </div>
       {sp === 'around' && (
         <div className="seg" style={{ marginTop: 10 }}>
-          <button type="button" aria-pressed={!l.front ? 'true' : 'false'} onClick={() => ctx.setLayer('front', false, true)}>Detrás del post</button>
-          <button type="button" aria-pressed={l.front ? 'true' : 'false'} onClick={() => ctx.setLayer('front', true, true)}>Delante del post</button>
+          <button type="button" aria-pressed={!l.front ? 'true' : 'false'} onClick={() => ctx.setLayer('front', false, true)}>{pr ? 'Detrás de la tarjeta' : 'Detrás del post'}</button>
+          <button type="button" aria-pressed={l.front ? 'true' : 'false'} onClick={() => ctx.setLayer('front', true, true)}>{pr ? 'Delante de la tarjeta' : 'Delante del post'}</button>
         </div>
       )}
       {sp === 'post' && (
         <div className="inrow">
           <div className="lbl"><span>Dentro de</span></div>
           <Row keep>
-            <button type="button" className="tsc" aria-pressed={!l.in ? 'true' : 'false'} onClick={() => ctx.moveTo('post')}>
-              <i className="pst" /><span>El post</span>
+            <button type="button" className="tsc" aria-pressed={!l.in && l.space === 'post' ? 'true' : 'false'} onClick={() => ctx.moveTo('post')}>
+              <i className="pst" /><span>{pr ? 'La tarjeta' : 'El post'}</span>
             </button>
+            {pr && (
+              <button type="button" className="tsc" aria-pressed={!l.in && l.space === 'tabs' ? 'true' : 'false'} onClick={() => ctx.moveTo('tabs')}>
+                <i className="pst" /><span>Las pestañas</span>
+              </button>
+            )}
             {s.layers.filter((f) => f !== l).map((f) => {
               const ok = !inSub(s, l, f.id) && depthOf(s, f) + 1 + heightOf(s, l) <= MAX_DEPTH;
-              const name = names.get(f.id) + (f.space === 'post' ? '' : ' · ' + GROUP_LABEL[f.space]);
+              const name = names.get(f.id) + (f.space === 'post' ? '' : ' · ' + groupLabel(s, f.space));
               return (
                 <button key={f.id} type="button" className="tsc" disabled={!ok} aria-pressed={l.in === f.id ? 'true' : 'false'}
                   aria-label={`Dentro de ${name}` + (ok ? '' : ' (no se puede: quedaría dentro de sí mismo o con más de 3 niveles)')}
@@ -363,7 +347,9 @@ function LayerOps({ ctx }) {
       <p className="hint">
         {l.in
           ? `Se mueve solo entre lo que está dentro de ${names.get(l.in)}: los de más adelante tapan a los de atrás. Afuera, va en la capa de su contenedor.`
-          : 'Dentro de su ubicación, los elementos de más adelante tapan a los de atrás. El fondo va detrás de todo; después, lo de alrededor que va detrás del post; después, el post; y arriba, lo de alrededor que va delante.' + (kidsOf(s, l).length ? ' Lo que tiene dentro se mueve con él.' : '')}
+          : (ctx.profile
+            ? 'Dentro de su ubicación, los elementos de más adelante tapan a los de atrás. El fondo va detrás de todo; después, lo de alrededor que va detrás; después, las pestañas y la tarjeta; y arriba, lo de alrededor que va delante. Los botones van siempre encima de todo.'
+            : 'Dentro de su ubicación, los elementos de más adelante tapan a los de atrás. El fondo va detrás de todo; después, lo de alrededor que va detrás del post; después, el post; y arriba, lo de alrededor que va delante.') + (kidsOf(s, l).length ? ' Lo que tiene dentro se mueve con él.' : '')}
       </p>
     </div>
   );
@@ -373,7 +359,9 @@ function Azar({ ctx }) {
   return (
     <div className="grp">
       <button type="button" className="big" onClick={ctx.doSurprise}>{ICON_AZAR}<span>Sorpréndeme</span></button>
-      <p className="hint">Elige al azar tipografía, colores, marco y las figuras y texturas del post. Se conservan los textos, las imágenes, los estilos de texto, lo de fondo y alrededor, y las animaciones de lo que se conserva.</p>
+      <p className="hint">{ctx.profile
+        ? 'Elige al azar tipografía, colores, marco, disposición, las formas del avatar y del botón, el indicador, y las figuras y texturas de la tarjeta y de las pestañas. Tu foto, tu nombre y tu bio no cambian, ni los textos, las imágenes, los estilos de texto, el fondo y lo de alrededor.'
+        : 'Elige al azar tipografía, colores, marco y las figuras y texturas del post. Se conservan los textos, las imágenes, los estilos de texto, lo de fondo y alrededor, y las animaciones de lo que se conserva.'}</p>
     </div>
   );
 }
@@ -407,6 +395,7 @@ function AnimRanges({ ctx }) {
 function AnimDel({ ctx }) {
   const a = ctx.anim;
   const txt = a.by === 'time' ? 'Se repite sola, una y otra vez.'
+    : a.by === 'scroll' && ctx.profile ? 'Avanza al deslizar: arriba de todo está en su lugar. "Con el scroll" es cuántos ciclos hace hasta que el primer post llega al centro.'
     : a.by === 'scroll' ? 'Avanza al deslizar: con el post al centro está en su lugar. "Con el scroll" es cuántos ciclos hace mientras el post cruza la pantalla.'
       : 'Se repite sola y el scroll la adelanta o la atrasa.';
   return (
@@ -456,7 +445,7 @@ function GalItems({ ctx }) {
       <div className="lbl"><span>Fotos y videos</span><output>{`${g.items.length} de ${GAL_MAX}`}</output></div>
       <div className="row" ref={ref}>
         {g.items.map((it, j) => {
-          const src = ctx.media[it.id];
+          const src = fileSrc(ctx.media[it.id], it.type === 'image');
           return (
             <button key={it.id} type="button" className="gth" aria-pressed={j === sel ? 'true' : 'false'}
               aria-label={`${it.type === 'video' ? 'Video' : 'Foto'} ${j + 1} de ${g.items.length}`} onClick={() => ctx.setGalSel(j)}>
@@ -549,24 +538,33 @@ function withInh(c, ctx, node) {
 
 // Estilos → Mis estilos: tus estilos y, debajo, las versiones que podés ver del elegido (las privadas, marcadas). Elegir
 // una la carga para modificarla: al guardar se crea una versión nueva de ese estilo (se puede deshacer).
+// En el editor de perfil, las de post llevan la marca "Post" y se cargan convertidas (y al revés en el de posts).
 function MyStyles({ ctx }) {
-  const { lib, base } = ctx;
+  const { lib, base, profile } = ctx;
+  const type = profile ? 'profile' : 'post';
+  // al tocar un estilo, su última versión del tipo que se edita (si tiene)
+  const lastOf = (x) => (x.versions.filter((v) => v.type === type).pop() || x.versions[x.versions.length - 1]).number;
   if (!lib.styles) return <div className="grp"><p className="hint">Cargando tus estilos…</p></div>;
-  if (!lib.styles.length) return <div className="grp"><p className="empty">Todavía no tenés estilos guardados.</p></div>;
+  if (!lib.styles.length && !profile) return <div className="grp"><p className="empty">Todavía no tenés estilos guardados.</p></div>;
   const cur = base ? base.styleId : null;
   const st = lib.styles.find((x) => x.id === cur);
   return (
     <div className="grp">
       <Row>
+        {profile && (
+          <button type="button" className="tile" aria-label="Nuevo estilo" aria-pressed={!base ? 'true' : 'false'} onClick={() => ctx.newStyle()}>
+            <div className="pv new"><b>+</b><span>Nuevo estilo</span></div>
+          </button>
+        )}
         {lib.styles.map((x) => {
           const p = clean(x.latest.data);
           return (
-            <button key={x.id} type="button" className="tile" aria-label={x.name} aria-pressed={x.id === cur ? 'true' : 'false'} onClick={() => ctx.pickVersion(x.id, x.latest.number)}>
+            <button key={x.id} type="button" className="tile" aria-label={x.name} aria-pressed={x.id === cur ? 'true' : 'false'} onClick={() => ctx.pickVersion(x.id, lastOf(x))}>
               <div className="pv" style={{
                 fontFamily: fontStack(p.font), color: p.text, borderRadius: Math.min(p.radius, 16) + 'px',
                 border: p.border ? `${Math.min(p.border, 3)}px ${p.borderStyle} ${p.borderColor}` : '1px solid rgba(127,127,127,.25)',
               }}>
-                <div className="bgw"><LayerList list={roots(p, 'post')} s={p} assets={x.latest.images || null} /></div>
+                <div className="bgw"><LayerList list={roots(p, 'post')} s={p} assets={refsOf(x.latest.images)} /></div>
                 <b style={{ textShadow: textShadow(p.textFx, p.accent, 22), textTransform: p.upper ? 'uppercase' : 'none' }}>Aa</b>
                 <span>{x.name}</span>
               </div>
@@ -578,7 +576,7 @@ function MyStyles({ ctx }) {
         <Row className="row vrow">
           {st.versions.slice().reverse().map((v) => (
             <button key={v.id} type="button" className="vchip" aria-pressed={v.number === base.number ? 'true' : 'false'} onClick={() => ctx.pickVersion(st.id, v.number)}>
-              v{v.number}{v.name ? ' · ' + v.name : ''}{v.isPublic ? '' : ' · privada'}
+              v{v.number}{v.name ? ' · ' + v.name : ''}{v.type !== type ? (v.type === 'profile' ? ' · Perfil' : ' · Post') : ''}{v.isPublic ? '' : ' · privada'}
             </button>
           ))}
         </Row>
@@ -587,6 +585,7 @@ function MyStyles({ ctx }) {
         {base
           ? `Modificás ${base.styleName}, v${base.number}: al guardar se crea una versión nueva de este estilo (la v${base.number} no cambia). `
           : 'Estás armando un estilo nuevo. '}
+        {st && st.versions.some((v) => v.type !== (profile ? 'profile' : 'post')) ? (profile ? 'Las versiones de post se convierten a perfil. ' : 'Las versiones de perfil se convierten a post. ') : ''}
         Elegí un estilo y una versión para modificarla; se descartan los cambios que hayas hecho (se puede deshacer).
       </p>
     </div>
@@ -596,7 +595,7 @@ function MyStyles({ ctx }) {
 // Tamaño: proporcional a su referencia (se estira con ella) o manteniendo su forma (el alto sigue al ancho).
 function Keep({ ctx }) {
   const l = ctx.layer;
-  const ref = l.in ? 'el elemento que lo contiene' : l.space === 'feed' ? 'la pantalla' : 'el post';
+  const ref = l.in ? 'el elemento que lo contiene' : l.space === 'feed' ? 'la pantalla' : l.space === 'tabs' ? 'la barra de pestañas' : ctx.profile ? 'la tarjeta' : 'el post';
   return (
     <div className="grp">
       <div className="lbl"><span>Si cambia el alto de {ref}</span></div>
@@ -613,6 +612,8 @@ function Keep({ ctx }) {
 
 export function Control({ c, ctx }) {
   if (c.when && !c.when(ctx.s, ctx)) return null;
+  const P = PROFILE_CONTROLS[c.t];
+  if (P) return <P c={c} ctx={ctx} Control={Control} />;
   switch (c.t) {
     case 'hint': return <div className="grp"><p className="hint">{c.text}</p></div>;
     case 'empty': return <div className="grp"><p className="empty">{c.text}</p></div>;

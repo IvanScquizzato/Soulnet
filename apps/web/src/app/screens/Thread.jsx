@@ -14,7 +14,7 @@ import NewPost from './NewPost.jsx';
 import { vt, setHero } from '../vt.js';
 import { peek } from '../store.js';
 import { useViewState } from '../viewstate.js';
-import { TopBar, BackBtn, I, PostNode, Avatar, MoreMenu, Loading, ErrorNote, Sheet, REPLY_INDENT } from '../ui.jsx';
+import { TopBar, BackBtn, EnterPill, I, PostNode, Avatar, MoreMenu, Loading, ErrorNote, Sheet, REPLY_INDENT } from '../ui.jsx';
 
 const INDENT = REPLY_INDENT; // sangría por nivel
 const MAX_INDENT = 4; // más allá, no se corre más (el celular es angosto)
@@ -91,17 +91,17 @@ export default function Thread({ id, first = null }) {
       setState({ loading: false, error: e });
     }
   }, [id, first, setPosts, fresh]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, app.epoch]);
 
   const top = posts[0];
-  const mine = top && top.author.id === me.id;
+  const mine = top && me && top.author.id === me.id;
   const del = async () => {
     setConfirm(false);
     try {
       await api.deletePost(top.id);
       app.toast('Se borró el post.');
       load();
-    } catch (e) { app.toast(e.message); }
+    } catch (e) { app.fail(e, { do: 'stay', why: 'borrar tu post' }); }
   };
 
   const place = (p) => {
@@ -109,11 +109,25 @@ export default function Thread({ id, first = null }) {
     return { indent: Math.min(MAX_INDENT, Math.max(0, dep)) * INDENT, line: dep > 0 };
   };
   // la respuesta arranca con el último estilo que usaste (Atrás lleva a elegir otro)
-  const startReply = () => {
+  const openReply = () => {
     at.current = fv.current && fv.current.snap();
     setHero(top.id);
     vt(() => setReplying({ top, replies: posts.slice(1).map((p) => ({ p, ...place(p) })) }), 'up');
   };
+  const startReply = () => { if (app.gate({ do: 'reply', id })) openReply(); };
+  // se entró para responder, o se vuelve a lo que se estaba escribiendo antes de ir a Google o Apple
+  const { intent, setIntent, draft, setDraft } = app;
+  const taken = useRef(null);
+  const resumed = useRef(null); // el borrador que ya se abrió acá
+  useEffect(() => {
+    if (!top || state.loading) return;
+    const asked = intent && intent.do === 'reply' && intent.id === id && taken.current !== intent;
+    if (asked) { taken.current = intent; setIntent(null); }
+    const keep = draft && draft.replyTo === id && resumed.current !== draft;
+    if (replying || !(asked || keep)) return;
+    if (keep) resumed.current = draft;
+    if (top.deleted) { setDraft(null); app.toast('Ese post fue borrado: no se puede responder.'); } else openReply();
+  }); // (se mira en cada cambio: depende de lo que ya se cargó)
   // el botón para responder va debajo del post respondido (después de lo que sobresalga de él)
   const replyBtn = top && !top.deleted && (
     <button type="button" className="greplyin" onClick={startReply}>
@@ -139,9 +153,9 @@ export default function Thread({ id, first = null }) {
     return (
       <NewPost
         reply={replying}
-        onExit={() => vt(() => setReplying(null), 'down')}
+        onExit={() => { setDraft(null); vt(() => setReplying(null), 'down'); }}
         // la respuesta queda en su lugar, ya publicada
-        onDone={(p) => { at.current = null; vt(() => { setReplying(null); setFresh(p); }, 'down'); }}
+        onDone={(p) => { setDraft(null); at.current = null; vt(() => { setReplying(null); setFresh(p); }, 'down'); }}
       />
     );
   }
@@ -166,7 +180,7 @@ export default function Thread({ id, first = null }) {
       />
       <TopBar
         left={<BackBtn />}
-        right={mine && !top.deleted ? <button type="button" className="gib" aria-label="Más opciones" aria-haspopup="menu" onClick={() => setMenu(true)}>{I.more}</button> : <span className="gib" />}
+        right={mine && !top.deleted ? <button type="button" className="gib" aria-label="Más opciones" aria-haspopup="menu" onClick={() => setMenu(true)}>{I.more}</button> : me === null ? <EnterPill /> : <span className="gib" />}
       >
         <span className="gtitle">Respuestas</span>
       </TopBar>

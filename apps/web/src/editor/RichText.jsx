@@ -14,7 +14,9 @@ import { fontFamilyOf } from '../render/fontreg.js';
 
 const ZWSP = /​/g;
 
+// io.max: cuántos caracteres entran (el texto de un post, 600; la bio de un perfil, 300)
 function createController(pb, io) {
+  const MAX = io.max || MAX_LEN;
   let runs = [];
   let pending = null; // estilo elegido sin selección: lo próximo que se escriba sale con él
   let pre = null; // posición del cursor antes de una entrada
@@ -198,7 +200,7 @@ function createController(pb, io) {
     const s = getSel() || lastSel || { a: runsLen(runs), b: runsLen(runs) };
     const [, st] = flat(runs);
     const style = pending || (s.b > s.a ? st[s.a] : styleAt(runs, s.a)) || 'base';
-    const res = insertAt(runs, s.a, s.b, str, style);
+    const res = insertAt(runs, s.a, s.b, str, style, MAX);
     runs = res.runs;
     // tras un salto de línea, lo próximo que se escriba sigue con el mismo estilo
     pending = str.endsWith('\n') && style !== 'base' ? style : null;
@@ -208,7 +210,7 @@ function createController(pb, io) {
 
   function normalize() {
     const sel = getSel();
-    runs = cleanRuns(ser(pb)) || [];
+    runs = cleanRuns(ser(pb), MAX) || [];
     const caret = sel ? Math.min(sel.a, runsLen(runs)) : runsLen(runs);
     let dirty = !canonical();
     const st = pending || forced;
@@ -219,7 +221,7 @@ function createController(pb, io) {
     pending = null;
     forced = null;
     pre = null;
-    if (runsLen(runs) >= MAX_LEN) dirty = true;
+    if (runsLen(runs) >= MAX) dirty = true;
     if (dirty) redraw(caret);
     afterText();
   }
@@ -245,7 +247,7 @@ function createController(pb, io) {
           return;
         }
       }
-      if (it.startsWith('insert') && runsLen(runs) >= MAX_LEN) {
+      if (it.startsWith('insert') && runsLen(runs) >= MAX) {
         const s = getSel();
         if (s && s.a === s.b) { e.preventDefault(); return; }
       }
@@ -343,7 +345,8 @@ function createController(pb, io) {
 }
 
 // `gal`: la galería (nodo de React) o null; `galAt`: después de cuántos párrafos va.
-const RichText = forwardRef(function RichText({ runs, s, editable, onRuns, onFocusChange, onCurStyle, gal, galAt, onRedraw }, ref) {
+// `max`: caracteres; `placeholder`: lo que se ve vacío; `css`: el aspecto de la caja (si no, el del texto de un post).
+const RichText = forwardRef(function RichText({ runs, s, editable, max, label = 'Texto de tu post', placeholder, css, onRuns, onFocusChange, onCurStyle, gal, galAt, onRedraw }, ref) {
   const pbRef = useRef(null);
   const ctl = useRef(null);
   const io = useRef({});
@@ -368,6 +371,7 @@ const RichText = forwardRef(function RichText({ runs, s, editable, onRuns, onFoc
 
   useLayoutEffect(() => {
     const c = createController(pbRef.current, {
+      max,
       getStyle: () => io.current.getStyle(),
       onRuns: (r) => io.current.onRuns(r),
       onFocus: (f) => io.current.onFocus(f),
@@ -415,13 +419,14 @@ const RichText = forwardRef(function RichText({ runs, s, editable, onRuns, onFoc
       <div
       ref={pbRef}
       className="pb"
-      style={bodyCss(s)}
+      style={css || bodyCss(s)}
+      data-ph={placeholder && !runs.length ? placeholder : undefined}
       contentEditable={editable ? 'true' : 'false'}
       suppressContentEditableWarning
       spellCheck
       role="textbox"
       aria-multiline="true"
-      aria-label="Texto de tu post"
+      aria-label={label}
       aria-readonly={!editable}
       />
       {gal && createPortal(gal, host.current)}

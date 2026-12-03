@@ -55,7 +55,8 @@ export function layerAlpha(l, x, y) {
 // Color del post en un punto, mezclando solo las figuras de Post. Lo que está dentro de otro elemento cuenta
 // solo dentro de su núcleo (en coordenadas de ese contenedor); lo que está dentro de un campo de texto no cuenta.
 const MAT = [47, 95, 79];
-export function bgAt(s, x, y) {
+// `space`: 'post', o 'tabs' para la barra de pestañas de un perfil.
+export function bgAt(s, x, y, space = 'post') {
   let c = MAT;
   const walk = (list, px, py) => {
     for (const l of list) {
@@ -72,10 +73,10 @@ export function bgAt(s, x, y) {
       }
     }
   };
-  walk(roots(s, 'post'), x, y);
+  walk(roots(s, space), x, y);
   return c;
 }
-export const bgHex = (s, x = 0.5, y = 0.5) => hexOf(bgAt(s, x, y));
+export const bgHex = (s, x = 0.5, y = 0.5, space = 'post') => hexOf(bgAt(s, x, y, space));
 
 // contraste del peor punto de la zona donde va el texto
 export function ratioOn(col, s) {
@@ -95,6 +96,42 @@ export function postContrast(s, runs) {
   let r = ratioOn(s.text, s);
   for (const t of s.textStyles) if (used.has(t.id)) r = Math.min(r, ratioOn(tsColor(t, s), s));
   return r;
+}
+
+// ---------- perfil (docs/editor-de-perfil.md) ----------
+// Automático: blanco o casi negro, el que más contraste dé.
+export const INK = '#16161a';
+export const autoOn = (bg) => (ratio('#ffffff', bg) >= ratio(INK, bg) ? '#ffffff' : INK);
+export const refColor = (v, s) => (v === 'accent' ? s.accent : v === 'text' ? s.text : v);
+
+// Botón Seguir: `on` = "Siguiendo", que se ve al revés (Contorno; o relleno, si la forma ya es Contorno).
+export function followLook(s, on = false) {
+  const color = refColor(s.followColor, s);
+  const outline = (s.followShape === 'outline') !== on;
+  return { outline, color, radius: s.followShape === 'rect' ? 8 : 22, text: outline ? color : s.followText === 'auto' ? autoOn(color) : s.followText };
+}
+
+// Colores de la barra de pestañas: el indicador, el rótulo elegido y los demás (que se dibujan al 72%).
+export function tabColors(s) {
+  const mark = refColor(s.tabMarkColor, s);
+  const on = s.tabOn !== 'auto' ? s.tabOn : s.tabMark === 'fill' ? autoOn(mark) : s.tabMark === 'none' ? mark : s.text;
+  return { mark, on, off: refColor(s.tabOff, s) };
+}
+
+// El peor contraste de un perfil: la bio y el nombre sobre la tarjeta, los rótulos sobre las pestañas (el elegido sobre
+// el indicador, si es Relleno) y el texto del botón Seguir sobre su color (o sobre la tarjeta, si es Contorno).
+export function profileContrast(s, bio = []) {
+  let r = postContrast(s, [...bio, { t: '', s: s.nameTs }]);
+  const c = tabColors(s);
+  const xs = [0.125, 0.375, 0.625, 0.875];
+  for (const x of xs) {
+    const bg = bgHex(s, x, 0.5, 'tabs');
+    r = Math.min(r, ratio(mixHex(bg, c.off, 0.72), bg), ratio(c.on, s.tabMark === 'fill' ? c.mark : bg));
+  }
+  const f = followLook(s);
+  if (!f.outline) return Math.min(r, ratio(f.text, f.color));
+  const [x, y] = s.layout === 'center' ? [0.5, 0.88] : [0.85, 0.2];
+  return Math.min(r, ratio(f.color, bgHex(s, x, y)));
 }
 
 export function contrastLabel(r) {

@@ -28,6 +28,11 @@ export function snapshot(section = null) {
   while (saved.size > MAX) saved.delete(saved.keys().next().value);
   if (section) sections.set(section, o);
 }
+// al cerrar sesión, se olvida todo
+export function clearViews() {
+  saved.clear();
+  sections.clear();
+}
 // la barra de abajo avisa que el próximo cambio de vista es suyo
 export const markSectionNav = () => { viaNav = true; };
 // al llegar a una entrada: si es nueva y se llegó a una sección con la barra de abajo, arranca como se la dejó

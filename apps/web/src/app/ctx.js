@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { postLink } from './router.js';
+import { patchFeeds } from './store.js';
 
 export const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
@@ -11,19 +12,24 @@ export function usePostList(initial = []) {
   const app = useApp();
   const [posts, setPosts] = useState(initial);
   // también el post al que responde, si vino con la respuesta (puede estar en la lista solo por eso)
-  const patch = useCallback((id, f) => setPosts((list) => list.map((p) => {
-    const q = p.id === id ? { ...p, ...f(p) } : p;
-    return q.replyTo && q.replyTo.id === id ? { ...q, replyTo: { ...q.replyTo, ...f(q.replyTo) } } : q;
-  })), []);
+  const patch = useCallback((id, f) => {
+    patchFeeds(id, f); // Inicio no se vuelve a pedir al volver: tiene que enterarse
+    setPosts((list) => list.map((p) => {
+      const q = p.id === id ? { ...p, ...f(p) } : p;
+      return q.replyTo && q.replyTo.id === id ? { ...q, replyTo: { ...q.replyTo, ...f(q.replyTo) } } : q;
+    }));
+  }, []);
   const act = useMemo(() => ({
     onLike: async (p) => {
+      const pending = { do: 'like', id: p.id };
+      if (!app.gate(pending)) return;
       const on = !p.likedByMe;
       patch(p.id, (x) => ({ likedByMe: on, likeCount: x.likeCount + (on ? 1 : -1) }));
       try {
         await (on ? api.like(p.id) : api.unlike(p.id));
       } catch (e) {
         patch(p.id, (x) => ({ likedByMe: !on, likeCount: x.likeCount + (on ? -1 : 1) }));
-        app.toast(e.message);
+        app.fail(e, on ? pending : { do: 'enter' });
       }
     },
     onStyle: (p) => app.openStyle(p),
@@ -43,6 +49,9 @@ export function usePostList(initial = []) {
 const LAST = 'soulnet-last-style';
 export function lastStyle() {
   try { return JSON.parse(localStorage.getItem(LAST)) || null; } catch { return null; }
+}
+export function clearLastStyle() {
+  try { localStorage.removeItem(LAST); } catch { /* sin almacenamiento */ }
 }
 export function setLastStyle(v) {
   try { localStorage.setItem(LAST, JSON.stringify(v)); } catch { /* sin almacenamiento */ }

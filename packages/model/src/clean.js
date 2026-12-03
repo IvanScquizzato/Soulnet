@@ -1,7 +1,7 @@
 // Todo estilo pasa por clean() antes de guardarse y antes de renderizarse:
 // solo claves conocidas, enums válidos, números acotados, colores hex y valores por defecto para lo que falta.
 import {
-  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, FONT_REF, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
+  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, FONT_REF, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, PROFILE_SPACES, COLOR_REF, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
   AFXK, ABYK, MAX_ANIMS, MAX_LEN, MAX_FIELD, STYLE_VERSION, GAL_MAX, MEDIA_ID, clamp,
 } from './constants.js';
 
@@ -14,9 +14,12 @@ export const DEF_FEED = [
   { shape: 'circle', color: '#c9d3ff', x: 0.85, y: 0.15, w: 0.7, h: 0.7, soft: 0.35 },
 ];
 
+export const DEF_TABS = [{ shape: 'rect', color: '#ffffff', x: 0.5, y: 0.5, w: 1, h: 1, soft: 0 }];
+
 // `text` es el color del texto Base.
 export const DEF = {
   version: STYLE_VERSION,
+  type: 'post',
   font: 'inter', size: 18, bold: false, italic: false, upper: false, tracking: 0, leading: 1.5, align: 'left',
   text: '#1b1d1c', accent: '#3a55e8', textFx: 'none',
   // tipografía del nombre visible en el encabezado del post: 'base' (la del texto Base) o una de las familias
@@ -30,6 +33,22 @@ export const DEF = {
     { id: 't2', name: 'Susurro', font: 'base', scale: 0.9, color: 'accent', bold: false, italic: true, upper: false, tracking: 0, fx: 'base' },
   ],
 };
+
+// Un estilo de perfil (docs/editor-de-perfil.md) tiene lo mismo, menos la galería y la tipografía del nombre, y suma la
+// tarjeta y la barra de pestañas. El marco (border … tilt) es el de la tarjeta.
+export const PROFILE_ONLY = {
+  layout: 'side', nameTs: 'base',
+  avShape: 'circle', avSize: 64, avRing: 0, avRingColor: 'accent',
+  followShape: 'pill', followColor: 'accent', followText: 'auto',
+  tabGap: 12, tabFont: 'app', tabBold: false, tabUpper: false,
+  tabMark: 'fill', tabMarkRadius: 22, tabMarkColor: 'accent', tabOn: 'auto', tabOff: 'text',
+  tabBorder: 0, tabBorderStyle: 'solid', tabBorderColor: '#1b1d1c', tabBorderLayer: 'over', tabRadius: 26, tabShadow: 'none', tabTilt: 0,
+};
+export const POST_ONLY = ['nameFont', 'galShape', 'galRadius', 'galRatio', 'galFit', 'galWide', 'galDots'];
+export const DEF_PROFILE = {
+  ...Object.fromEntries(Object.entries(DEF).filter(([k]) => !POST_ONLY.includes(k))), type: 'profile', ...PROFILE_ONLY,
+};
+export const isProfile = (s) => !!s && s.type === 'profile';
 
 const CTRL = /[\u0000-\u001f\u007f]/g; // todos los caracteres de control
 const CTRL_KEEP_NL = /[\u0000-\u0009\u000b-\u001f\u007f​]/g; // menos el salto de línea (y el espacio de ancho cero)
@@ -75,12 +94,13 @@ export function cleanAnims(a) {
 // Un elemento. Su ubicación (space):
 //  feed   = Fondo de la pantalla (fracciones de la pantalla visible, 0–1)
 //  around = Alrededor del post (fracciones del post, −1–2 para poder salir); front=true va delante
-//  post   = dentro del post (fracciones del post, 0–1)
+//  post   = dentro del post (fracciones del post, 0–1); en un perfil, dentro de la tarjeta
+//  tabs   = dentro de la barra de pestañas (fracciones de la barra, 0–1), solo en un perfil
 // Si está dentro de otro elemento (`in`), su posición y tamaño son fracciones de la caja del contenedor;
 // cleanLayers() le iguala la ubicación a la del contenedor y acota la posición según el contenedor.
 // `forceSpace` se usa al migrar estilos viejos, donde la ubicación la da la clave de origen.
 export function cleanLayer(o, forceSpace) {
-  const sp = forceSpace || (SPACES.includes(o.space) ? o.space : 'post');
+  const sp = forceSpace || (PROFILE_SPACES.includes(o.space) ? o.space : 'post');
   const kind = KINDS.includes(o.kind) ? o.kind : 'fig'; // 'color' (o sin kind) pasa a figura
   const hasIn = typeof o.in === 'string' && ELEM_ID.test(o.in);
   const lo = sp === 'around' || hasIn ? -1 : 0;
@@ -154,13 +174,14 @@ function legacyBg(v, o, def, space) {
   return out;
 }
 
-export function cleanLayers(o) {
+export function cleanLayers(o, profile = false) {
   let out = Array.isArray(o.layers)
     ? objs(o.layers).map((l) => cleanLayer(l))
     : [
       ...legacyBg(o.feedBg, null, DEF_FEED, 'feed'),
       ...objs(o.around).map((l) => cleanLayer(l, 'around')),
       ...legacyBg(o.bg, o, DEF_POST, 'post'),
+      ...(profile ? DEF_TABS.map((l) => cleanLayer(l, 'tabs')) : []),
     ];
   if (!out.length) out = [cleanLayer({ kind: 'fig' })];
 
@@ -223,22 +244,29 @@ export function cleanLayers(o) {
     }
     for (const k of kids.get(l.id) || []) walk(k, root, l, l.kind === 'group' ? l : grp);
   };
-  for (const sp of SPACES) for (const l of out) if (!l.in && l.space === sp) walk(l, l, null, null);
-  return res;
+  // (en un estilo de post no hay pestañas: lo de `tabs` se quita con lo que tiene dentro)
+  for (const sp of profile ? PROFILE_SPACES : SPACES) for (const l of out) if (!l.in && l.space === sp) walk(l, l, null, null);
+  return res.length ? res : [{ ...cleanLayer({ kind: 'fig' }), id: 'e1' }];
 }
 
+/** @param {any} o @returns {Record<string, any>} */
 export function clean(o) {
-  const s = { ...DEF };
+  const profile = isProfile(o);
+  const def = profile ? DEF_PROFILE : DEF;
+  const s = { ...def };
   if (!o || typeof o !== 'object' || Array.isArray(o)) {
     return { ...s, textStyles: cleanTS(), layers: cleanLayers({}) };
   }
-  for (const k in DEF) {
+  for (const k in def) {
     const v = o[k];
-    const d = DEF[k];
-    if (k === 'version') s[k] = STYLE_VERSION;
+    const d = def[k];
+    if (k === 'type') continue;
+    else if (k === 'version') s[k] = STYLE_VERSION;
     else if (k === 'textStyles') s[k] = cleanTS(v);
-    else if (k === 'layers') s[k] = cleanLayers(o);
+    else if (k === 'layers') s[k] = cleanLayers(o, profile);
     else if (k === 'nameFont') s[k] = v === 'base' || ENUM.font.includes(v) ? v : 'base';
+    else if (k === 'nameTs') s[k] = typeof v === 'string' && RUN_STYLE.test(v) ? v : 'base'; // si no existe, se ve como Base
+    else if (COLOR_REF[k]) s[k] = COLOR_REF[k].includes(v) ? v : hexOr(v, d);
     else if (ENUM[k]) { if (ENUM[k].includes(v)) s[k] = v; }
     else if (RANGE[k]) s[k] = clamp(v, RANGE[k][0], RANGE[k][1], d);
     else if (typeof d === 'boolean') { if (typeof v === 'boolean') s[k] = v; }
@@ -248,13 +276,14 @@ export function clean(o) {
 }
 
 // El texto: fragmentos { t, s }, s = 'base' o id de un estilo de texto. Nunca HTML.
-export function cleanRuns(a) {
+// `max`: cuántos caracteres (la bio de un perfil usa MAX_BIO).
+export function cleanRuns(a, max = MAX_LEN) {
   if (!Array.isArray(a)) return null;
   const out = [];
   let n = 0;
   for (const r of a) {
-    if (!r || typeof r !== 'object' || typeof r.t !== 'string' || n >= MAX_LEN) continue;
-    const t = r.t.replace(/\r\n?/g, '\n').replace(CTRL_KEEP_NL, '').slice(0, MAX_LEN - n);
+    if (!r || typeof r !== 'object' || typeof r.t !== 'string' || n >= max) continue;
+    const t = r.t.replace(/\r\n?/g, '\n').replace(CTRL_KEEP_NL, '').slice(0, max - n);
     const s = typeof r.s === 'string' && RUN_STYLE.test(r.s) ? r.s : 'base';
     // fuente propia del fragmento (opcional): el estilo de texto no cambia, solo la tipografía
     const f = typeof r.f === 'string' && FONT_REF.test(r.f) ? r.f : null;

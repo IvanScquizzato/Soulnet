@@ -67,6 +67,17 @@ export function morph(A, B, t) {
   return out;
 }
 
+// El avance de un perfil y, mientras el primer post no llegó al centro, cuánto pesa su Fondo y cuál se ve
+// (docs/editor-de-perfil.md, "Al recorrer el perfil"). `top`: cuánto se deslizó; `s1`: el desplazamiento con el que el
+// primer post queda al centro (null: no hay posts, el Fondo queda fijo).
+const smooth = (t) => t * t * (3 - 2 * t);
+export function profileScroll(top, s1) {
+  const p = s1 === null ? 0 : Math.max(0, top) / Math.max(1, s1);
+  return { p, w: 1 - smooth(Math.min(1, p)) };
+}
+// enfoque: cuánto se ve lo que está a una distancia `d` del centro (hasta 25%)
+export const focusOf = (d) => 1 - 0.75 * smooth(Math.min(1, Math.max(0, (d - 0.15) / 0.45)));
+
 export const hasAnim = (l) => l.anim.some((a) => a.list.length) || l.kids.some(hasAnim);
 
 // ---------- el Fondo al pasar de una vista a otra ----------

@@ -1,10 +1,10 @@
-// Subir una imagen: se achica a 900 px de lado como máximo y se guarda como data URL (aparte del estilo).
-export function readImage(file) {
+// Subir una imagen: se achica a `max` px de lado como máximo (900; la foto del perfil, 512) y se guarda como data URL (aparte del estilo).
+export function readImage(file, max = 900) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file);
     const im = new Image();
     im.onload = () => {
-      const k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight));
+      const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(im.naturalWidth * k));
       c.height = Math.max(1, Math.round(im.naturalHeight * k));
