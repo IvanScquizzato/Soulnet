@@ -16,7 +16,7 @@ Hay tres feeds:
 - **Ninguna feed tiene respuestas** (ver "Modelo de dominio") ni posts borrados. Si un post se borra después de quedar en un lote ya armado, el servidor lo saltea al servir la página.
 - **Los estilos son lo que más se premia.** Guardar el estilo de un post o usarlo para publicar es la interacción que más suma: el algoritmo favorece los posts que hacen que otros quieran expresarse con su estilo, no solo los que reciben más me gusta.
 - **Variedad ante todo.** La feed tiene que mostrar muchas estéticas distintas. El parecido con lo que le gusta al usuario suma poco, y el reordenamiento castiga poner seguidos posts que se parecen.
-- **El usuario no controla el algoritmo:** no hay "No me interesa", ni "Por qué veo esto", ni ajustes de la feed. Filtrar por estilos queda para una búsqueda, más adelante.
+- **El usuario no controla el algoritmo:** no hay "No me interesa", ni "Por qué veo esto", ni ajustes de la feed. Filtrar por estilos se hace en la búsqueda (ver "Búsqueda"), que no cambia la feed.
 
 ### Puntos de un post
 Cada post tiene **puntos** (`P`): la suma, con pesos, de los usuarios distintos que interactuaron con él. **El autor no cuenta**, y cada usuario cuenta una vez por tipo de interacción (cinco respuestas de la misma persona suman como una).

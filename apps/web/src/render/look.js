@@ -1,7 +1,7 @@
 // Renderer: funciones puras estilo (datos) -> presentación (objetos de estilo de React).
 // El mismo estilo se ve igual en cualquier plataforma: nada de acá lee el DOM.
 import { fontStack } from '@soulnet/model/constants';
-import { rgb, rgba, tsColor, ratio, bgHex } from '@soulnet/model/color';
+import { rgb, rgba, tsColor, ratio, bgHex, autoOn } from '@soulnet/model/color';
 import { POLY, isPoly, polyCSS, clipOf } from '@soulnet/model/shapes';
 
 export function textShadow(fx, a, size) {
@@ -191,6 +191,17 @@ export function containerCss(l) {
 
 // la caja del elemento (con lo de adentro) gira y escala alrededor de su centro
 export const groupCss = (l) => ({ position: 'absolute', inset: 0, pointerEvents: 'none', transformOrigin: `${l.x * 100}% ${l.y * 100}%` });
+
+// Las palabras que coinciden con una búsqueda (docs/busqueda.md, "Resultados"): el acento del post detrás y, adelante, el
+// color de la tarjeta (el de su figura de Dentro del post más grande). Si ese par no llega al contraste mínimo, la letra va
+// en negro o en blanco, el que contraste más.
+const MIN_CONTRAST = 4.5;
+export function markLook(s) {
+  const figs = s.layers.filter((l) => l.kind === 'fig' && l.space === 'post' && !l.in);
+  const big = figs.reduce((a, l) => (!a || l.w * l.h > a.w * a.h ? l : a), null);
+  const card = big ? big.color : bgHex(s);
+  return { background: s.accent, color: ratio(card, s.accent) >= MIN_CONTRAST ? card : autoOn(s.accent) };
+}
 
 // ---------- tarjeta ----------
 export function cardCss(s) {

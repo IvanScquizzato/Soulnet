@@ -23,7 +23,7 @@ const share = (list, items, f) => {
 
 // Saturación y tono de un color. La saturación es la diferencia entre el canal más fuerte y el más débil (0–1): así los
 // casi blancos y los casi negros cuentan como grises, que es como se ven.
-function satHue(hex) {
+export function satHue(hex) {
   const [r, g, b] = rgb(hex).map((v) => v / 255);
   const mx = Math.max(r, g, b);
   const sat = mx - Math.min(r, g, b);
@@ -39,9 +39,16 @@ const typography = (s) => [
   ...oneHot(ENUM.textFx, s.textFx),
 ];
 
+// Los colores de un estilo con su peso: figuras y texturas por su área (la parte que entra en su referencia) y el acento.
+// Con `space`, solo los de esa ubicación (sin el acento, que no está en ninguna).
+export function colorWeights(s, space = null) {
+  const list = space ? [] : [[s.accent, ACCENT_WEIGHT]];
+  for (const l of s.layers) if ((l.kind === 'fig' || l.kind === 'tex') && (!space || l.space === space)) list.push([l.color, Math.min(1, l.w) * Math.min(1, l.h)]);
+  return list;
+}
+
 function color(s) {
-  const list = [[s.accent, ACCENT_WEIGHT]];
-  for (const l of s.layers) if (l.kind === 'fig' || l.kind === 'tex') list.push([l.color, Math.min(1, l.w) * Math.min(1, l.h)]);
+  const list = colorWeights(s);
   const total = list.reduce((t, [, w]) => t + w, 0);
   const hues = new Array(HUES).fill(0);
   let light = 0;

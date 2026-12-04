@@ -27,6 +27,7 @@ import { cleanText } from './text.js';
 import { readyFiles } from './files.controller.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
+import { searchOf } from './search/text.js';
 import { visibleTo } from './styles.controller.js';
 import { Known, listResponse, postResponse } from './versions.js';
 import { postSelect, postView, userSelect, userView } from './views.js';
@@ -106,6 +107,7 @@ export class PostsController {
           text: text as Prisma.InputJsonValue,
           gallery: gallery ? (gallery as Prisma.InputJsonValue) : Prisma.JsonNull,
           galleryFiles: { create: links },
+          ...searchOf(text, gallery),
         },
         select: postSelect(me),
       });

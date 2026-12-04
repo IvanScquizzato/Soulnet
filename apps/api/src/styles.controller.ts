@@ -26,7 +26,7 @@ import { Me, Public } from './auth.js';
 import { readyFiles } from './files.controller.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
-import { vectorOf } from './style-vectors.js';
+import { lookOf } from './style-vectors.js';
 import { Known, listResponse } from './versions.js';
 import { postSelect, postView, userSelect, userView, versionFullSelect, versionFullView, versionSelect, versionView, visibleTo } from './views.js';
 import { Page, PageQuery, Zod, page } from './zod.js';
@@ -178,9 +178,7 @@ export class StylesController {
     const pairs = Object.entries(imgs ?? {}).filter(([k]) => ASSET_ID.test(k) && used.has(k));
     await readyFiles(this.db, pairs.map(([, f]) => f), ['image']);
     const type: 'post' | 'profile' = data.type === 'profile' ? 'profile' : 'post';
-    // la feed no usa las versiones de perfil: no tienen vector estético
-    const vector = type === 'post' ? vectorOf(data) : {};
-    return { row: { type, data: data as Prisma.InputJsonValue, ...vector }, images: pairs.map(([assetId, fileId]) => ({ assetId, fileId })) };
+    return { row: { type, data: data as Prisma.InputJsonValue, ...lookOf(data) }, images: pairs.map(([assetId, fileId]) => ({ assetId, fileId })) };
   }
 
   private async findVersion<S extends Prisma.StyleVersionSelect>(styleId: string, n: number, me: string | undefined, select: S) {

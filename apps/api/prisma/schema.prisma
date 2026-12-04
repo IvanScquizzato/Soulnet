@@ -95,19 +95,22 @@ model CodeSend {
 
 // El perfil público.
 model User {
-  id               String        @id @default(cuid())
-  accountId        String        @unique
-  account          Account       @relation(fields: [accountId], references: [id])
-  username         String        @unique // nombreDeUsuario
+  id               String                   @id @default(cuid())
+  accountId        String                   @unique
+  account          Account                  @relation(fields: [accountId], references: [id])
+  username         String                   @unique // nombreDeUsuario
   displayName      String // nombreVisible
   // texto con estilos (cleanRuns(), hasta 300 caracteres): usa los estilos de texto de la versión de perfil puesta
-  bio              Json          @default("[]")
+  bio              Json                     @default("[]")
   avatarId         String?
-  avatar           File?         @relation("Avatar", fields: [avatarId], references: [id])
-  createdAt        DateTime      @default(now())
+  avatar           File?                    @relation("Avatar", fields: [avatarId], references: [id])
+  createdAt        DateTime                 @default(now())
   // la versión de perfil puesta (perfil): de tipo profile y pública. Sin ninguna, el aspecto de la aplicación.
   profileVersionId String?
-  profileVersion   StyleVersion? @relation("ProfileVersion", fields: [profileVersionId], references: [id])
+  profileVersion   StyleVersion?            @relation("ProfileVersion", fields: [profileVersionId], references: [id])
+  // para buscar: las palabras de la bio, sin acentos ni mayúsculas (sale sola de `bio`). El @usuario, el nombre visible y
+  // los nombres de los estilos y sus versiones tienen índices de trigramas, que están solo en la migración.
+  bioSearch        Unsupported("tsvector")? @default(dbgenerated())
 
   posts         Post[]
   following     Follow[]       @relation("Follower")
@@ -120,6 +123,7 @@ model User {
   fonts         Font[]         @relation("SavedFonts") // fuentesGuardadas
 
   @@index([profileVersionId])
+  @@index([bioSearch], type: Gin)
 }
 
 // Único por seguidor + seguido; nadie se sigue a sí mismo (restricción CHECK en la migración).
@@ -135,45 +139,53 @@ model Follow {
 }
 
 model Post {
-  id             String        @id @default(cuid())
+  id             String                   @id @default(cuid())
   authorId       String
-  author         User          @relation(fields: [authorId], references: [id])
+  author         User                     @relation(fields: [authorId], references: [id])
   // Una respuesta es un post que apunta al que responde. Solo se fija al crearlo y siempre a un post anterior,
   // así que no puede haber ciclos.
   replyToId      String?
-  replyTo        Post?         @relation("Replies", fields: [replyToId], references: [id])
-  replies        Post[]        @relation("Replies")
+  replyTo        Post?                    @relation("Replies", fields: [replyToId], references: [id])
+  replies        Post[]                   @relation("Replies")
   // Una cita: el post que este cita. Solo a uno publicado antes y no borrado al citarlo, nunca a sí mismo (restricción
   // CHECK en la migración), así que tampoco puede haber ciclos. Si el citado se borra después, la cita se conserva.
   quoteId        String?
-  quote          Post?         @relation("Quotes", fields: [quoteId], references: [id])
-  quotedBy       Post[]        @relation("Quotes")
+  quote          Post?                    @relation("Quotes", fields: [quoteId], references: [id])
+  quotedBy       Post[]                   @relation("Quotes")
   styleVersionId String
-  styleVersion   StyleVersion  @relation(fields: [styleVersionId], references: [id])
+  styleVersion   StyleVersion             @relation(fields: [styleVersionId], references: [id])
   text           Json // lista de fragmentos { t, s }, limpia con cleanRuns()
   gallery        Json? // { at, items } limpia con cleanGallery(), o null
   galleryFiles   GalleryItem[]
-  publishedAt    DateTime      @default(now())
+  publishedAt    DateTime                 @default(now())
   deletedAt      DateTime? // borrado: se conservan todos los datos, solo se marca
   // puntos: la suma, con pesos, de quienes interactuaron con él (docs/feed.md, "Puntos de un post"). Los recalcula el
   // proceso programado para los posts de los últimos 30 días.
-  points         Float         @default(0)
+  points         Float                    @default(0)
   // estiloDesde: el post desde el que el autor había guardado el estilo que usa este (docs/feed.md). No cambia.
   styleFromId    String?
-  styleFrom      Post?         @relation("StyleFrom", fields: [styleFromId], references: [id])
-  styleUsedBy    Post[]        @relation("StyleFrom")
+  styleFrom      Post?                    @relation("StyleFrom", fields: [styleFromId], references: [id])
+  styleUsedBy    Post[]                   @relation("StyleFrom")
+  // Para buscar (docs/busqueda.md): se guardan al publicar (searchOf() de src/search/text.ts) y no cambian. El texto es el
+  // de los fragmentos juntos (textoPlano); `search` (busqueda) sale solo de él, sin acentos ni mayúsculas.
+  plainText      String                   @default("")
+  search         Unsupported("tsvector")? @default(dbgenerated())
+  hasPhotos      Boolean                  @default(false) // tieneFotos
+  hasVideos      Boolean                  @default(false) // tieneVideos
 
   likes             Like[]
   stylesSaved       SavedStyle[]
   feedEntries       FeedEntry[]
   globalFeedEntries GlobalFeedEntry[]
+  sampleOf          StyleVersion[]    @relation("Sample")
 
   @@index([publishedAt])
   @@index([styleFromId])
   @@index([authorId, publishedAt])
   @@index([replyToId, publishedAt])
   @@index([quoteId])
-  @@index([styleVersionId])
+  @@index([styleVersionId, publishedAt])
+  @@index([search], type: Gin)
 }
 
 // Une cada elemento de la galería (id "m1", "m2"… dentro del post) con su archivo.
@@ -268,6 +280,8 @@ model Style {
   createdAt        DateTime       @default(now())
   versions         StyleVersion[]
   savedBy          SavedStyle[]
+
+  @@index([originalAuthorId])
 }
 
 // Una versión no se modifica nunca (un trigger de la migración lo impide); solo puede pasar de privada a pública.
@@ -297,6 +311,13 @@ model StyleVersion {
   // (0: todavía sin calcular; `npm run db:vectors` calcula los que no estén con la actual).
   vector        Float[]        @default([]) @db.Real
   vectorVersion Int            @default(0)
+  // Los rasgos (styleTraits() de @soulnet/model), para buscar por cómo se ve (docs/busqueda.md). Como el vector: se
+  // calculan al crear la versión, y `traitsVersion` dice con qué fórmula. Las de perfil también tienen.
+  traits        String[]       @default([])
+  traitsVersion Int            @default(0)
+  // muestra: el post no borrado con más puntos que la usa. La recalcula el proceso programado.
+  sampleId      String?
+  sample        Post?          @relation("Sample", fields: [sampleId], references: [id])
   images        StyleImage[]
   createdAt     DateTime       @default(now())
   isPublic      Boolean        @default(false)
@@ -306,6 +327,8 @@ model StyleVersion {
 
   @@unique([styleId, number])
   @@index([authorId])
+  @@index([traits], type: Gin)
+  @@index([sampleId])
 }
 
 // Une cada imagen de decoración del estilo (id "a1", "a2"… que usan los elementos) con su archivo.

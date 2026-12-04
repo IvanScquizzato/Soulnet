@@ -82,7 +82,7 @@ const clearAround = () => {
 // Las barras de vidrio de cada vista (las de nombre topbar, nav y np-panel): cuáles hay y si son de vidrio. Con eso,
 // app.css pone el desenfoque en la capa que une las dos capturas (html.vtp-<nombre>) o en la captura que entra o sale
 // (html.vto-<nombre>).
-const BARS = { topbar: '.gtop', nav: '.gnav', 'np-panel': '.npsheet, .wbar, .app>.ctl' };
+const BARS = { topbar: '.gtop', nav: '.gnav', sfield: '.sfield', 'np-panel': '.npsheet, .wbar, .app>.ctl' };
 const scanBars = () => Object.fromEntries(Object.entries(BARS).map(([n, q]) => {
   const el = document.querySelector(q);
   return [n, el ? { glass: el.classList.contains('gbar') } : null];

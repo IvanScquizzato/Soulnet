@@ -56,6 +56,7 @@ const seconds = (name: string, description: string, max: number) =>
 export type BatchStep = 'candidatos' | 'espera_hilo' | 'calculo' | 'guardar';
 const batchStep = seconds('soulnet.feed.lote.duracion', 'Duración de cada paso al armar un lote de la feed', 5);
 const batches = once(() => metrics.getMeter(NAME).createCounter('soulnet.feed.lotes', { description: 'Lotes servidos desde el principio, nuevos o reutilizados' }));
+const search = seconds('soulnet.search.duracion', 'Duración de cada búsqueda, por pestaña y orden', 5);
 const job = seconds('soulnet.programado.duracion', 'Duración de cada tarea del proceso programado', 60);
 
 const record = (h: () => Histogram, ms: number, attributes: Attributes) => h().record(Math.max(0, ms) / 1000, attributes);
@@ -64,6 +65,7 @@ export const metric = {
   batchStep: (paso: BatchStep, ms: number) => record(batchStep, ms, { paso }),
   batch: (reutilizado: boolean) => batches().add(1, { reutilizado }),
   job: (tarea: string, ms: number) => record(job, ms, { tarea }),
+  search: (pestana: string, orden: string, ms: number) => record(search, ms, { pestana, orden }),
   // cuántos cálculos esperan un hilo; devuelve cómo dejar de medirlo
   queue: (size: () => number) => {
     const g = metrics.getMeter(NAME).createObservableGauge('soulnet.feed.cola', { description: 'Cálculos de la feed que esperan un hilo' });

@@ -149,6 +149,7 @@ export default function Profile({ username }) {
   const openStyle = () => app.openStyle({ version: user.look, s: look.s, assets: look.assets, user });
   const items = [
     ...(look ? [['Estilo de este perfil', openStyle]] : []),
+    ...(user ? [['Buscar en sus posts', () => app.search({ tab: 'posts', de: user.username })]] : []),
     ...(isMe ? [['Cerrar sesión', () => app.logout(false)], ['Cerrar sesión en todos los dispositivos', () => setConfirm(true)]] : []),
   ];
 

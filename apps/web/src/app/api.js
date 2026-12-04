@@ -19,13 +19,14 @@ let authLost = () => {};
 // `f(código)`: se llama con cada uno de esos 401 (useSession.js)
 export const onAuthLost = (f) => { authLost = f; };
 
-async function req(method, path, body, extra) {
+async function req(method, path, body, extra, signal) {
   const headers = { ...extra };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let r;
   try {
-    r = await fetch(API + path, { method, headers, credentials: 'include', body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch {
+    r = await fetch(API + path, { method, headers, credentials: 'include', signal, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (e) {
+    if (signal && signal.aborted) throw e; // ya no hace falta
     throw new ApiError(0, 'No se pudo conectar con el servidor.');
   }
   if (r.status === 204) return null;
@@ -54,9 +55,9 @@ const enc = encodeURIComponent;
 // ---------- posts y versiones de estilo ----------
 // Cada post trae solo la clave de su versión (`styleVersion`); las versiones van aparte, una sola vez, y se guardan en
 // el caché (versions.js). El pedido avisa con X-Known-Versions cuáles ya se tienen.
-async function withKnown(method, path, body) {
+async function withKnown(method, path, body, signal) {
   const known = await versions.knownKeys();
-  const r = await req(method, path, body, known.length ? { 'X-Known-Versions': known.join(',') } : undefined);
+  const r = await req(method, path, body, known.length ? { 'X-Known-Versions': known.join(',') } : undefined, signal);
   versions.absorb(r && r.versions);
   return r;
 }
@@ -74,17 +75,21 @@ async function hydrate(p) {
   return p;
 }
 
-const postList = async (path) => {
-  const r = await withKnown('GET', path);
+const postList = async (path, signal) => {
+  const r = await withKnown('GET', path, undefined, signal);
   await Promise.all(r.items.map(hydrate));
   return { items: r.items, next: r.next };
 };
+const lookOf = async (key) => {
+  const look = key ? await versions.get(key, fetchVersion) : null;
+  if (look) versions.touch(look.key);
+  return look;
+};
 // Un usuario con los datos de su versión de perfil (en `look`; null: el perfil se ve con el aspecto de la aplicación).
+const dressed = async (u) => u && { ...u, look: await lookOf(u.profileVersion) };
 const withLook = async (method, path, body) => {
   const { versions: _v, files: _f, ...u } = await withKnown(method, path, body);
-  const look = u.profileVersion ? await versions.get(u.profileVersion, fetchVersion) : null;
-  if (look) versions.touch(look.key);
-  return { ...u, look };
+  return dressed(u);
 };
 const onePost = async (method, path, body) => hydrate((await withKnown(method, path, body)).post);
 
@@ -116,6 +121,27 @@ export const api = {
   // feed
   feed: (cursor) => postList(`/feed${qs({ cursor })}`),
   following: (cursor) => postList(`/feed/following${qs({ cursor })}`),
+
+  // búsqueda (docs/busqueda.md): `p` son los parámetros de la ruta de la aplicación (searchParams)
+  searchPosts: (p, cursor, signal) => postList(`/search/posts${qs({ ...p, tab: null, cursor })}`, signal),
+  searchUsers: async (p, cursor, signal) => {
+    const r = await withKnown('GET', `/search/users${qs({ ...p, tab: null, cursor })}`, undefined, signal);
+    return { items: await Promise.all(r.items.map(dressed)), next: r.next };
+  },
+  // cada estilo, con la versión que coincide en `look` y, de muestra, un post o (en las de perfil) un usuario
+  searchStyles: async (p, cursor, signal) => {
+    const r = await withKnown('GET', `/search/styles${qs({ ...p, tab: null, cursor })}`, undefined, signal);
+    const items = await Promise.all(r.items.map(async (x) => ({ ...x, look: await lookOf(x.version), sample: await hydrate(x.sample), sampleUser: await dressed(x.sampleUser) })));
+    return { items, next: r.next };
+  },
+  suggest: async (q, signal) => {
+    const r = await withKnown('GET', `/search/suggest${qs({ q })}`, undefined, signal);
+    return {
+      users: await Promise.all(r.users.map(dressed)),
+      styles: await Promise.all(r.styles.map(async (x) => ({ ...x, look: await lookOf(x.version) }))),
+    };
+  },
+  versionByKey: (key) => lookOf(key),
 
   // posts
   post: (id) => onePost('GET', `/posts/${enc(id)}`),

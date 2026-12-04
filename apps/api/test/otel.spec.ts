@@ -67,13 +67,29 @@ describe('trazas', () => {
     expect(named('soulnet.feed.calculo')).toEqual([]);
   });
 
+  it('cada búsqueda es un span, con la espera y el cálculo del hilo si es de parecidos, y sin nada de lo buscado', async () => {
+    const { b, p } = await world();
+    spans.reset();
+    await as(c, b).get(`/search/posts?q=muy+secreto&de=ana&colores=rojo&coloresModo=cualquiera&like=${p.styleVersion}`);
+    await as(c, b).get('/search/users?q=ana');
+    await as(c, b).get('/search/styles');
+    await as(c, b).get('/search/suggest?q=ana');
+    const posts = one('soulnet.search.posts');
+    expect(posts.attributes).toEqual({ filtros: 3, texto: true, orden: 'parecidos', parecidos: true, parecidas: 1, resultados: 0 });
+    for (const k of ['espera_hilo', 'calculo']) expect(parentOf(one(`soulnet.search.${k}`))).toBe(posts);
+    expect(parentOf(posts)!.name).toBe('SearchController.posts');
+    expect(one('soulnet.search.users').attributes).toEqual({ filtros: 0, texto: true, orden: 'relevantes', parecidos: false, resultados: 1 });
+    expect(one('soulnet.search.styles').attributes).toMatchObject({ filtros: 0, texto: false, orden: 'guardados', resultados: 1 });
+    expect(one('soulnet.search.suggest').attributes).toEqual({ perfiles: 1, estilos: 0 });
+  });
+
   it('cada tarea del proceso programado es una traza propia', async () => {
     await world();
     spans.reset();
     await c.app.get(FeedJobs).run();
-    const roots = ['puntos', 'memoria', 'instantanea', 'limpieza'].map((k) => one(`soulnet.programado.${k}`));
+    const roots = ['puntos', 'memoria', 'instantanea', 'limpieza', 'muestras', 'vectores'].map((k) => one(`soulnet.programado.${k}`));
     expect(roots.every((s) => !s.parentSpanContext)).toBe(true);
-    expect(new Set(roots.map((s) => s.spanContext().traceId)).size).toBe(4);
+    expect(new Set(roots.map((s) => s.spanContext().traceId)).size).toBe(6);
   });
 
   it('firmar URLs y mandar un código tienen su span', async () => {
@@ -106,6 +122,7 @@ describe('datos personales', () => {
     const x = withCookie(c, undefined, '8.8.4.4');
     await x.post('/auth/sign-in/email-otp', { email: 'ana@soulnet.test', otp: '654321' });
     await as(c, b).post('/posts', { styleVersionId: 'x', text: [{ t: 'secreto', s: 'base' }] });
+    for (const t of ['posts', 'users', 'styles', 'suggest']) await as(c, b).get(`/search/${t}?q=${encodeURIComponent('"muy secreto"')}&de=ana`);
     await c.app.get(FeedJobs).run();
 
     for (const s of spans.getFinishedSpans()) {
@@ -115,7 +132,7 @@ describe('datos personales', () => {
 
     const ms = await readMetrics();
     const names = ms.map((m) => m.descriptor.name);
-    for (const k of ['http.server.request.duration', 'soulnet.feed.lote.duracion', 'soulnet.feed.lotes', 'soulnet.feed.cola', 'soulnet.programado.duracion']) expect(names).toContain(k);
+    for (const k of ['http.server.request.duration', 'soulnet.feed.lote.duracion', 'soulnet.feed.lotes', 'soulnet.feed.cola', 'soulnet.programado.duracion', 'soulnet.search.duracion']) expect(names).toContain(k);
     const attrs = JSON.stringify(ms.map((m) => [m.descriptor.name, m.dataPoints.map((d) => d.attributes)]));
     for (const k of [...SECRETS, a, b, p.id]) expect([k, attrs.includes(k)]).toEqual([k, false]);
     // cada ruta, con su plantilla (también las de Better Auth)
@@ -123,6 +140,8 @@ describe('datos personales', () => {
     for (const r of ['/feed', '/users/:username/posts', '/auth/sign-in/email-otp', '/auth/callback/:id']) expect([...routes]).toContain(r);
     const steps = ms.find((m) => m.descriptor.name === 'soulnet.feed.lote.duracion')!.dataPoints.map((d) => d.attributes.paso);
     expect([...new Set(steps)].sort()).toEqual(['calculo', 'candidatos', 'espera_hilo', 'guardar']);
+    const searches = ms.find((m) => m.descriptor.name === 'soulnet.search.duracion')!.dataPoints.map((d) => d.attributes);
+    expect(searches).toContainEqual({ pestana: 'estilos', orden: 'relevantes' });
   });
 
   it('un error dentro de un span guarda solo de qué tipo es', async () => {

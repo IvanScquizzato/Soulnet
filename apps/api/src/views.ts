@@ -22,6 +22,27 @@ export const userView = (u: UserRow) => ({
   createdAt: u.createdAt,
 });
 
+// Un perfil: el usuario, la clave de su versión de perfil puesta y sus cantidades.
+export const profileSelect = (me?: string) =>
+  ({
+    ...userSelect,
+    profileVersion: { select: { key: true } },
+    _count: { select: { followers: true, following: true, posts: { where: { replyToId: null, deletedAt: null } } } },
+    followers: { where: { followerId: me ?? '' }, select: { followerId: true } },
+  }) satisfies Prisma.UserSelect;
+
+type ProfileRow = Prisma.UserGetPayload<{ select: ReturnType<typeof profileSelect> }>;
+
+export const profileView = (u: ProfileRow) => ({
+  ...userView(u),
+  // null: el aspecto de la aplicación
+  profileVersion: u.profileVersion && u.profileVersion.key.toString(36),
+  followerCount: u._count.followers,
+  followingCount: u._count.following,
+  postCount: u._count.posts,
+  followedByMe: u.followers.length > 0,
+});
+
 export const fileView = (f: { id: string; kind: string; mime: string; size: number; status: string; width: number | null; height: number | null; duration: number | null }) => ({
   id: f.id,
   kind: f.kind,
@@ -41,6 +62,7 @@ export const visibleTo = (me?: string): Prisma.StyleVersionWhereInput =>
 
 export const versionSelect = {
   id: true,
+  key: true,
   styleId: true,
   number: true,
   type: true, // de post o de perfil
@@ -60,6 +82,7 @@ type VersionRow = Prisma.StyleVersionGetPayload<{ select: typeof versionSelect }
 
 export const versionView = (v: VersionRow) => ({
   id: v.id,
+  key: v.key.toString(36), // la misma clave corta con la que viaja en los posts
   styleId: v.styleId,
   number: v.number,
   type: v.type,

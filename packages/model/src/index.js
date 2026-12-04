@@ -8,4 +8,6 @@ export * from './color.js';
 export * from './presets.js';
 export * from './keep.js';
 export * from './vector.js';
+export * from './traits.js';
+export * from './search.js';
 export * from './profile.js';

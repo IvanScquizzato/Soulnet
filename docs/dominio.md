@@ -67,6 +67,7 @@ classDiagram
     +publica
     +publicadaEn
     +vectorEstetico
+    +rasgos
   }
   class DatosDeEstilo {
     +version
@@ -178,6 +179,7 @@ classDiagram
 - **Tener un estilo:** `EstiloGuardado` une usuarios y estilos, con la fecha. Un estilo puede estar guardado por muchos usuarios y un usuario puede tener muchos estilos. Copiar el estilo del post de otro usuario es guardar ese mismo estilo: no se crea uno nuevo, así que el autor original queda registrado. Quien crea un estilo lo tiene guardado desde el principio.
 - **De qué post vino un estilo:** `EstiloGuardado.desdePost` es el post desde cuyo pie se guardó el estilo (vacío si se guardó desde otro lugar, si ya se tenía o si el post es propio), y `Post.estiloDesde` copia ese post al publicar con ese estilo. Sirven para sumarle puntos al post que inspiró a otros (ver "Puntos de un post" en "Feed y recomendación").
 - **Vector estético:** cada `VersionDeEstilo` de post guarda un vector que resume cómo se ve, calculado una sola vez al crearla (ver "Vector estético" en "Feed y recomendación"). `Post.puntos` es la suma con pesos de sus interacciones, recalculada cada pocos minutos.
+- **Rasgos:** cada `VersionDeEstilo` (de post y de perfil) guarda también sus rasgos: etiquetas de lo que tiene (tipografías, colores, formas, movimiento, marco…), calculadas una sola vez al crearla. Los usa la búsqueda (ver "Rasgos de un estilo" en "Búsqueda").
 - **Nadie elimina un estilo:** un usuario solo puede dejar de tenerlo (se borra su `EstiloGuardado`). El estilo y sus versiones siguen existiendo, porque hay posts que las usan; esto vale también para el autor.
 - **Métricas:** cuántos usuarios tienen guardado un estilo (la cantidad de sus `EstiloGuardado`) y qué posts usa cada versión (`VersionDeEstilo` → posts).
 - **Tipografías:** catálogo global de fuentes (hoy, las 13 familias); no pertenecen a ningún estilo, así que cualquier estilo puede usar cualquiera. Un estilo usa varias: la del texto Base, la del nombre (vacía = "Como Base") y las de sus estilos de texto extra (vacía = "Como Base"). Además, cada usuario tiene sus **fuentes guardadas** (`Usuario.fuentesGuardadas`), aparte de las que usan sus estilos, y puede usar cualquiera en cualquier estilo. Al escribir un post también puede aplicar sus fuentes guardadas a partes del texto: queda en el fragmento (`f`), no en el estilo. Un usuario puede agregar fuentes nuevas, además de las del catálogo inicial. Las fuentes no tienen versiones, autor ni historial (no se registra quién agregó cada una): guardarlas o dejar de tenerlas solo cambia esa lista.

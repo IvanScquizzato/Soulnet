@@ -14,6 +14,7 @@ import { setHero } from './vt.js';
 import { useApp } from './ctx.js';
 import { peek } from './store.js';
 import { ref, src, useFiles } from './files.js';
+import { clearSearch } from '../search/state.js';
 
 const sv = (d, extra = {}) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...extra}>{d}</svg>
@@ -25,6 +26,12 @@ export const I = {
   more: <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>,
   home: (on) => sv(<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />, on ? { fill: 'currentColor' } : {}),
   styles: (on) => sv(<><path d="m12 3 9 5-9 5-9-5z" fill={on ? 'currentColor' : 'none'} /><path d="m3 13 9 5 9-5" /></>),
+  search: (on) => sv(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.9-3.9" /></>, on ? { strokeWidth: 2.8 } : {}),
+  sliders: sv(<><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>),
+  clock: sv(<><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>),
+  grid: sv(<><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>),
+  card: sv(<><rect x="5" y="4" width="14" height="16" rx="3" /><path d="M8.5 9h7M8.5 13h4.5" /></>),
+  down: sv(<path d="m7 10 5 5 5-5" />, { strokeWidth: 2 }),
   plus: sv(<path d="M12 5v14M5 12h14" />, { strokeWidth: 2.2 }),
   check: sv(<path d="m5 12 5 5 9-10" />, { strokeWidth: 2.2 }),
 };
@@ -76,7 +83,8 @@ export function Seg({ items, value, onChange, label, wide }) {
   );
 }
 
-// Barra inferior: Inicio, Mis estilos y Perfil y, aparte, a la derecha, el "+" para publicar. No hay sección para explorar.
+// Barra inferior: Inicio, Buscar, Mis estilos y Perfil y, aparte, a la derecha, el "+" para publicar. No hay sección para
+// explorar. Tocar Buscar estando en Buscar vuelve a Buscar vacío.
 // Sin cuenta es la misma: Mis estilos, Perfil y "+" piden entrar, sin cambiar de sección.
 export function BottomNav({ me, at }) {
   const { gate } = useApp();
@@ -84,12 +92,14 @@ export function BottomNav({ me, at }) {
   const nav = (path, action) => (e) => {
     if (action && !me) { e.preventDefault(); gate(action); return; }
     if (path && parse().path !== path) markSectionNav();
+    else if (path === '/buscar') clearSearch();
   };
   const mine = me ? '/u/' + me.username : '/';
   return (
     <>
       <nav className="gbar gnav" aria-label="Principal">
         <a href={href('/')} onClick={nav('/')} aria-label="Inicio" aria-current={at === 'home' ? 'page' : undefined}>{I.home(at === 'home')}</a>
+        <a href={href('/buscar')} onClick={nav('/buscar')} aria-label="Buscar" aria-current={at === 'search' ? 'page' : undefined}>{I.search(at === 'search')}</a>
         <a href={href('/estilos')} onClick={nav('/estilos', { do: 'styles' })} aria-label="Mis estilos" aria-current={at === 'styles' ? 'page' : undefined}>{I.styles(at === 'styles')}</a>
         <a href={href(mine)} onClick={nav(mine, { do: 'profile' })} aria-label="Perfil" aria-current={at === 'me' ? 'page' : undefined}><Avatar user={me} /></a>
       </nav>
@@ -137,7 +147,7 @@ export function PostNode({ p, act }) {
     <>
       <AroundBehind s={p.s} assets={p.assets} />
       <PostCard
-        s={p.s} assets={p.assets} meta={p.meta} runs={p.runs} gallery={p.gallery} media={p.media}
+        s={p.s} assets={p.assets} meta={p.meta} runs={p.runs} gallery={p.gallery} media={p.media} marks={p.match}
         onWho={() => go('/u/' + p.author.username)}
         quote={p.quote ? <Quote q={p.quote} onOpen={act.noOpen ? null : openQuote} /> : null}
         footer={<Actions p={p} {...act} />}

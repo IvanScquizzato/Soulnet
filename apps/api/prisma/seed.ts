@@ -8,10 +8,12 @@ import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { FONTS, SAMPLE, clean, cleanRuns, postToProfile } from '@soulnet/model';
 import { PrismaClient } from '../src/generated/prisma/client.js';
-import { vectorOf } from '../src/style-vectors.js';
+import { searchOf } from '../src/search/text.js';
+import { lookOf } from '../src/style-vectors.js';
 
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
 
+type Run = { t: string; s: string };
 type Sample = { preset: string; name: string; handle: string; runs: unknown; s: unknown };
 
 const PROFILES = [
@@ -45,12 +47,13 @@ async function main() {
           originalAuthorId: u.id,
           createdAt: at,
           savedBy: { create: { userId: u.id } },
-          versions: { create: { number: 1, authorId: u.id, data, ...vectorOf(data), isPublic: true, publishedAt: at, createdAt: at } },
+          versions: { create: { number: 1, authorId: u.id, data, ...lookOf(data), isPublic: true, publishedAt: at, createdAt: at } },
         },
         include: { versions: true },
       });
+      const text = (cleanRuns(p.runs) ?? []) as Run[];
       post = await db.post.create({
-        data: { authorId: u.id, styleVersionId: style.versions[0].id, text: cleanRuns(p.runs) ?? [], publishedAt: at },
+        data: { authorId: u.id, styleVersionId: style.versions[0].id, text, publishedAt: at, ...searchOf(text) },
       });
     }
     users.push({ id: u.id, post: post.id });
@@ -64,10 +67,11 @@ async function main() {
     const { styleId, id, data: post } = v.styleVersion;
     if (await db.styleVersion.findFirst({ where: { type: 'profile', authorId: u.id } })) continue;
     const last = await db.styleVersion.aggregate({ where: { styleId }, _max: { number: true } });
+    const data = clean({ ...postToProfile(clean(post)), ...look.style });
     const pv = await db.styleVersion.create({
       data: {
         styleId, number: last._max.number! + 1, type: 'profile', authorId: u.id, basedOnId: id, isPublic: true, publishedAt: new Date(),
-        data: clean({ ...postToProfile(clean(post)), ...look.style }),
+        data, ...lookOf(data),
       },
     });
     await db.user.update({ where: { id: u.id }, data: { profileVersionId: pv.id, bio: cleanRuns(look.bio) ?? [] } });
@@ -96,8 +100,9 @@ async function main() {
   const [lu, martu] = users;
   if (lu && martu && !(await db.post.findFirst({ where: { replyToId: lu.post } }))) {
     const v = await db.post.findUniqueOrThrow({ where: { id: martu.post }, select: { styleVersionId: true } });
+    const text = [{ t: 'eso es sospechoso. revisá los tests.', s: 'base' }];
     await db.post.create({
-      data: { authorId: martu.id, replyToId: lu.post, styleVersionId: v.styleVersionId, text: [{ t: 'eso es sospechoso. revisá los tests.', s: 'base' }] },
+      data: { authorId: martu.id, replyToId: lu.post, styleVersionId: v.styleVersionId, text, ...searchOf(text) },
     });
   }
 
@@ -105,8 +110,9 @@ async function main() {
   const third = users[2];
   if (lu && third && !(await db.post.findFirst({ where: { quoteId: lu.post } }))) {
     const v = await db.post.findUniqueOrThrow({ where: { id: third.post }, select: { styleVersionId: true } });
+    const text = [{ t: 'esto lo tienen que ver todos', s: 'base' }];
     await db.post.create({
-      data: { authorId: third.id, quoteId: lu.post, styleVersionId: v.styleVersionId, text: [{ t: 'esto lo tienen que ver todos', s: 'base' }] },
+      data: { authorId: third.id, quoteId: lu.post, styleVersionId: v.styleVersionId, text, ...searchOf(text) },
     });
   }
 

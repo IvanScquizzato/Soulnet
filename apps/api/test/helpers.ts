@@ -4,6 +4,8 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { FeedMemory } from '../src/feed/memory.js';
 import { FontsController } from '../src/fonts.controller.js';
+import { SearchMemory } from '../src/search/memory.js';
+import { SearchLimit } from '../src/search/search.controller.js';
 import { PrismaService } from '../src/prisma.service.js';
 import { OPTIONS, setup } from '../src/setup.js';
 
@@ -24,7 +26,11 @@ export async function reset(c: Ctx) {
   );
   await c.db.$executeRawUnsafe(`TRUNCATE ${t.map((x) => `"${x.tablename}"`).join(', ')} CASCADE`);
   await c.app.get(FontsController).onApplicationBootstrap();
-  c.app.get(FeedMemory).clear(); // lo que las feeds tienen en memoria era de la base de antes
+  // lo que las feeds y la búsqueda tienen en memoria era de la base de antes
+  c.app.get(FeedMemory).clear();
+  c.app.get(SearchMemory).clear();
+  c.app.get(SearchLimit).searches.clear();
+  c.app.get(SearchLimit).suggestions.clear();
 }
 
 export const ORIGIN = 'http://app.test'; // el origen de la aplicación en los tests (env.ts)

@@ -10,7 +10,7 @@ import { Posts, unit } from './rank.js';
 const shared = <A>(C: new (b: SharedArrayBuffer) => A, n: number, bytes: number) => new C(new SharedArrayBuffer(Math.max(1, n) * bytes));
 
 // Los vectores por versión, uno por fila, llevados a largo 1. Solo crece: una versión no cambia nunca.
-class Vectors {
+export class Vectors {
   readonly size = VECTOR_SIZE;
   private readonly rows = new Map<string, number>();
   private capacity: number;
@@ -24,8 +24,13 @@ class Vectors {
   // la fila de una versión, o −1
   row = (id: string) => this.rows.get(id) ?? -1;
 
+  get count() {
+    return this.rows.size;
+  }
+
+  // false: ya estaba o no es un vector de los de ahora
   add(id: string, vector: ArrayLike<number>) {
-    if (this.rows.has(id) || vector.length !== this.size) return;
+    if (this.rows.has(id) || vector.length !== this.size) return false;
     if (this.rows.size === this.capacity) {
       // los cálculos que ya salieron siguen leyendo la de antes
       const old = this.data;
@@ -35,6 +40,7 @@ class Vectors {
     }
     this.data.set(unit(vector), this.rows.size * this.size);
     this.rows.set(id, this.rows.size);
+    return true;
   }
 }
 

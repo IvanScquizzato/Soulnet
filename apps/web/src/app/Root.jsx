@@ -27,6 +27,8 @@ import Thread from './screens/Thread.jsx';
 import Profile from './screens/Profile.jsx';
 import MyStyles from './screens/MyStyles.jsx';
 import NewPost from './screens/NewPost.jsx';
+import Search from '../search/Search.jsx';
+import { startSearch } from '../search/state.js';
 
 let booted = false;
 
@@ -61,7 +63,7 @@ export default function Root() {
   }, [toastMsg]);
 
   // ---------- la sesión ----------
-  // lo que se quería hacer y hace la pantalla que se ve (useSession.js): 'reply', 'following' o 'publish'
+  // lo que se quería hacer y hace la pantalla que se ve (useSession.js): 'reply', 'following', 'filter' o 'publish'
   const [intent, setIntent] = useState(null);
   // el post que se estaba escribiendo al salir a la página de Google o Apple (undefined: se está leyendo; null: ninguno)
   const [draft, setDraft] = useState(returned && returned.action.do === 'publish' ? undefined : null);
@@ -84,6 +86,9 @@ export default function Root() {
         if (!(at.parts[0] === 'post' && at.parts[1] === a.id)) go('/post/' + encodeURIComponent(a.id));
         break;
       case 'following': cache.homeTab = 'sig'; setIntent(a); break;
+      case 'filter':
+        if (at.parts[0] === 'buscar') setIntent({ ...a }); else startSearch(a.p);
+        break;
       case 'publish': setIntent({ ...a }); break;
       default: // 'enter' y 'stay': quedarse donde se estaba
     }
@@ -282,6 +287,8 @@ export default function Root() {
   const ctx = useMemo(() => ({
     me, epoch, loadMe, gate, fail, resumed, logout, intent, setIntent, draft, setDraft, toast, design, editProfile, designProfile, useInProfile, profTick,
     openStyle: (p) => setStyleFor(p),
+    // abre Buscar ya armado, como una búsqueda nueva (docs/busqueda.md, "Otras entradas")
+    search: (p) => { setStyleFor(null); startSearch(p); },
   }), [me, epoch, loadMe, gate, fail, resumed, logout, intent, draft, toast, design, editProfile, designProfile, useInProfile, profTick]);
 
   let screen;
@@ -292,6 +299,7 @@ export default function Root() {
     : <div className="scr gpage"><Loading /></div>;
   if (a === 'post' && b) screen = <Thread key={b + '|' + (route.query.first || '')} id={b} first={route.query.first || null} />;
   else if (a === 'u' && b) screen = <Profile key={b} username={b} />;
+  else if (a === 'buscar') screen = <Search key={route.vk} query={route.query} />;
   else if (a === 'estilos') screen = who ? <MyStyles /> : waitMe;
   else if (a === 'nuevo') screen = !who && !draft ? waitMe : <NewPost key={route.path + JSON.stringify(route.query)} query={route.query} />;
   else screen = <Home />;

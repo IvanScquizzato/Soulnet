@@ -6,6 +6,7 @@ import { idbClear, idbDelete, idbGet, idbPut } from '../editor/media.js';
 import { api } from './api.js';
 import { clearLastStyle } from './ctx.js';
 import * as files from './files.js';
+import { forgetSearch } from '../search/state.js';
 import { forgetVersions } from './SaveSheet.jsx';
 import { clearCache, peek } from './store.js';
 import * as versions from './versions.js';
@@ -13,7 +14,8 @@ import { clearViews } from './viewstate.js';
 
 // ---------- acciones pendientes ----------
 // Una acción es { do, …datos }: 'enter' (solo entrar), 'like', 'reply', 'quote', 'new', 'publish', 'saveStyle', 'follow',
-// 'following', 'styles', 'profile', 'stay' (quedarse: la pantalla vuelve a pedir lo suyo) y 'retry' (`run`, repetir algo).
+// 'following', 'styles', 'profile', 'filter' (aplicar una búsqueda con un filtro que depende de quién mira: `p`, sus
+// parámetros; `mine`, si es por los estilos propios), 'stay' (quedarse: la pantalla vuelve a pedir lo suyo) y 'retry' (`run`, repetir algo).
 // Además puede traer: `why` (el motivo, si no es el de siempre), `onCancel` (si se cierra sin entrar) y `keep` (guardar
 // lo que haga falta antes de salir de la aplicación). Las hace Root.jsx (runAction).
 const WHY = {
@@ -27,6 +29,7 @@ const WHY = {
   following: () => 'ver los posts de quienes seguís',
   styles: () => 'tener tus estilos',
   profile: () => 'tener tu perfil',
+  filter: (a) => (a.mine ? 'filtrar por tus estilos' : 'filtrar por las cuentas que seguís'),
 };
 export function reasonOf(action) {
   const why = action && (action.why || (WHY[action.do] && WHY[action.do](action)));
@@ -99,6 +102,7 @@ export async function takeDraft() {
 export async function forgetUser() {
   clearCache();
   clearViews();
+  forgetSearch();
   peek.clear();
   forgetVersions();
   files.clear();

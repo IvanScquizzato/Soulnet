@@ -1,5 +1,6 @@
 // El proceso programado de las feeds (docs/feed.md), cada 5 minutos: recalcula los puntos, renueva lo que se tiene en
-// memoria, arma la instantánea sin cuenta y borra los lotes viejos. Cada tarea es una traza propia.
+// memoria, arma la instantánea sin cuenta y borra los lotes viejos. Otros módulos le suman las suyas (`add`): la búsqueda,
+// las muestras de los estilos y los vectores de todas las versiones. Cada tarea es una traza propia.
 // Con varias instancias del servidor, un lock de PostgreSQL hace que las tareas de la base corran en una sola; la memoria la
 // renueva cada una.
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
@@ -19,8 +20,14 @@ const LOCK = 7_630_001; // el número del lock (cualquiera, siempre el mismo)
 export class FeedJobs implements OnApplicationBootstrap {
   private readonly log = new Logger('Feed');
   private running: Promise<void> | null = null;
+  private readonly more: { name: string; each: boolean; f: (now: number) => Promise<unknown> }[] = [];
 
   constructor(private readonly db: PrismaService, private readonly feed: FeedService, private readonly memory: FeedMemory) {}
+
+  // Suma una tarea al final. `each`: la corre cada instancia (algo en memoria); si no, una sola (algo de la base).
+  add(name: string, each: boolean, f: (now: number) => Promise<unknown>) {
+    this.more.push({ name, each, f });
+  }
 
   // al arrancar, enseguida (sin frenar el arranque)
   onApplicationBootstrap() {
@@ -44,9 +51,11 @@ export class FeedJobs implements OnApplicationBootstrap {
     try {
       if (unlock) await this.task('puntos', () => recalcPoints(this.db, now - FEED.pointsWindow));
       await this.task('memoria', () => this.memory.refresh(now));
-      if (!unlock) return;
-      await this.task('instantanea', () => this.feed.snapshot(now));
-      await this.task('limpieza', () => this.feed.cleanup(now));
+      if (unlock) {
+        await this.task('instantanea', () => this.feed.snapshot(now));
+        await this.task('limpieza', () => this.feed.cleanup(now));
+      }
+      for (const t of this.more) if (t.each || unlock) await this.task(t.name, () => t.f(now));
     } finally {
       await unlock?.();
     }

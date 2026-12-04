@@ -1,12 +1,17 @@
 // Rutas de la aplicación en el hash de la URL (#/post/abc), así compartir un post no cambia el dominio.
 import { useEffect, useRef, useState } from 'react';
 import { vt, setHero } from './vt.js';
-import { snapshot, setEntry, newEntryKey, arrive } from './viewstate.js';
+import { snapshot, setEntry, newEntryKey, arrive, entryKey } from './viewstate.js';
 
 export const href = (path) => '#' + path;
 export const go = (path) => { location.hash = path; };
 // reemplaza la pantalla actual en el historial (Atrás no vuelve a ella): se usa al salir de un formulario
 export const replace = (path) => { location.replace(location.pathname + location.search + '#' + path); };
+
+// Cambia la dirección del lugar actual del historial sin cambiar de vista: lo usa Buscar al cambiar de pestaña o de
+// filtros (la pantalla es la misma, y Atrás no los recorre).
+let shown = typeof window === 'undefined' ? '' : location.hash; // la dirección que se ve
+export const rewrite = (path) => { history.replaceState(history.state, '', location.pathname + location.search + '#' + path); shown = location.hash; };
 
 // La pantalla de creación (el editor) es un formulario: mientras está abierta tiene su propia entrada en el historial,
 // con la misma dirección, así Atrás (el de la aplicación o el del sistema) la cierra sin publicar ni guardar.
@@ -23,7 +28,7 @@ export function parse(hash = location.hash) {
 }
 
 // Para dónde va el cambio de vista (ver vt.js): Atrás vuelve; "+" (Nuevo post) sube y, al volver, baja; entre las
-// secciones de la barra de abajo (Inicio, Mis estilos, Perfil) se desliza según su orden; lo demás avanza.
+// secciones de la barra de abajo (Inicio, Buscar, Mis estilos, Perfil) se desliza según su orden; lo demás avanza.
 // Cada entrada del historial guarda su posición (`i`): al cambiar de dirección se sabe si se volvió (una posición
 // menor) o se avanzó (mayor, o una entrada nueva). Y su clave (`vk`), con la que se guarda cómo estaba la vista al irse
 // de ella (viewstate.js), para que al volver arranque igual.
@@ -53,11 +58,11 @@ function stepDir() {
   setEntry(vk);
   return false;
 }
-const RANK = { '': 0, estilos: 1, u: 2 };
-// las secciones de la barra de abajo: Inicio, Mis estilos y los perfiles (la barra lleva al tuyo)
+const RANK = { '': 0, buscar: 1, estilos: 2, u: 3 };
+// las secciones de la barra de abajo: Inicio, Buscar, Mis estilos y los perfiles (la barra lleva al tuyo)
 function sectionOf(r) {
   const a = r.parts[0] || '';
-  if (a === '' || a === 'estilos') return '/' + a;
+  if (a === '' || a === 'buscar' || a === 'estilos') return '/' + a;
   if (a === 'u' && r.parts[1]) return '/u/' + r.parts[1];
   return null;
 }
@@ -72,7 +77,8 @@ function dirOf(prev, next, back) {
 }
 
 export function useRoute() {
-  const [r, setR] = useState(parse);
+  // `vk`: la clave de ese lugar del historial
+  const [r, setR] = useState(() => ({ ...parse(), vk: entryKey() }));
   const cur = useRef(r);
   useEffect(() => {
     const on = () => {
@@ -80,6 +86,8 @@ export function useRoute() {
       snapshot(sectionOf(cur.current));
       const next = parse();
       const dir = dirOf(cur.current, next, stepDir());
+      next.vk = entryKey();
+      shown = location.hash;
       arrive(sectionOf(next), isNew);
       // el post que viaja: al avanzar, el de las respuestas a las que se entra; al volver, el de las que se dejan.
       // Si no hay un post de por medio, ninguno (si quedara marcado el de antes, flotaría sobre la vista que se va).
@@ -89,8 +97,11 @@ export function useRoute() {
       cur.current = next;
       vt(() => setR(next), dir);
     };
+    // dos lugares seguidos del historial pueden tener la misma dirección (ver rewrite): ir de uno al otro no la cambia
+    const pop = () => { const st = history.state; if (location.hash === shown && st && typeof st.i === 'number' && st.i !== curI) on(); };
     window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
+    window.addEventListener('popstate', pop);
+    return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', pop); };
   }, []);
   return r;
 }

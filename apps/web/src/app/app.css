@@ -55,6 +55,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:rgba(255,255,255,.12);pad
 .gnav a{width:52px;height:52px;display:grid;place-items:center}
 .gnav a[aria-current=page]{color:#fff}
 .gnav svg{width:24px;height:24px}
+@media(max-width:345px){.gnav{gap:0;padding:0 6px}}
 .gnav a[aria-current=page] .gav{box-shadow:0 0 0 2px #fff}
 .gfab{position:absolute;z-index:20;bottom:calc(16px + var(--sb));right:12px;width:64px;height:64px;border-radius:50%;background:#fff;color:#101014!important;box-shadow:0 8px 24px rgba(0,0,0,.28);display:grid;place-items:center}
 .gfab svg{width:26px;height:26px}

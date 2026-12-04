@@ -4,7 +4,7 @@
 // (StyleShow.jsx): su muestra, nombre, autor, cuántos lo tienen guardado y cuántos posts lo usan, un post de ejemplo con
 // la versión elegida y sus versiones. Abajo, dos botones: Usar en un post (en una versión de perfil, Usar en mi perfil) y
 // Dejar de tener. Y, para el perfil (docs/editor-de-perfil.md): Crear versión de perfil en las de post; Modificar y Crear
-// versión de post en las de perfil.
+// versión de post en las de perfil. Y Ver posts con este estilo, que los busca (docs/busqueda.md, "Otras entradas").
 // TODO(producto): pedido del usuario, todavía no está en CLAUDE.md (que describe Mis estilos con la lista de versiones
 // y las acciones Usar en un post, Modificar, Hacer pública y Dejar de tener).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -18,6 +18,7 @@ import { StyleShow } from '../StyleShow.jsx';
 import { loadVersion } from '../SaveSheet.jsx';
 import { Seg, BottomNav, StyleTile, Loading, ErrorNote, Sheet, I } from '../ui.jsx';
 import { fontFace } from '../fonts.js';
+import { learnStyle } from '../../search/names.js';
 
 // si la sesión venció: al volver a entrar se sigue acá (y lo que no se llegó a ver se pide de nuevo); si no, a Inicio
 const STAY = { do: 'stay', why: 'tener tus estilos' };
@@ -96,6 +97,7 @@ function Styles() {
             {isProf && <button type="button" className="gbtn" onClick={() => create('profile')}>Modificar</button>}
             <button type="button" className="gbtn" onClick={() => create(isProf ? 'post' : 'profile')}>{isProf ? 'Crear versión de post' : 'Crear versión de perfil'}</button>
           </div>
+          <button type="button" className="gbtn" onClick={() => { learnStyle(st.id, st.name); app.search({ tab: 'posts', estilo: st.id }); }}>Ver posts con este estilo</button>
         </section>
       )}
       {confirm && st && (

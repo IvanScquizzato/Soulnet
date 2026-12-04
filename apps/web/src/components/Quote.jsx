@@ -77,7 +77,7 @@ const GAL_M = 24; // el margen de arriba y de abajo de la galería (12 px cada u
 // El contenido de la mini, cortado si no entra. Primero se dibuja entero; si es más alto que `maxH`, se mide hasta dónde
 // entra y se dibuja cortado con "…", quitando letras (buscando por mitades) si los puntos no entran. Todo pasa antes de
 // pintar.
-function CutBody({ s, runs, gallery, media, maxH, onLayout }) {
+export function CutBody({ s, runs, gallery, media, maxH, onLayout }) {
   const ref = useRef(null);
   const fv = useSyncExternalStore(onFonts, fontsVersion, fontsVersion);
   const [st, setSt] = useState(null);

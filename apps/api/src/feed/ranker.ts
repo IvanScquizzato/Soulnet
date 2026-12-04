@@ -1,4 +1,4 @@
-// El grupo de worker threads que calcula las feeds (docs/feed.md, "Fuera del hilo principal"): Node atiende todos los
+// El grupo de worker threads que calcula las feeds (docs/feed.md, "Fuera del hilo principal") y los parecidos de la búsqueda: Node atiende todos los
 // pedidos con un solo hilo, y un cálculo de decenas de milisegundos ahí los frenaría a todos.
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
@@ -7,7 +7,8 @@ import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Piscina } from 'piscina';
 import { metric } from '../telemetry.js';
 import type { BatchQuery, Posts } from './rank.js';
-import type { Timed } from './worker.js';
+import type { SimilarQuery } from '../search/score.js';
+import type { Timed, TimedSimilar } from './worker.js';
 
 // Sin compilar (en los tests), los hilos cargan el TypeScript con tsx. Compilado, nada: los hilos no heredan los argumentos
 // del proceso (--import ./instrumentation.js), porque no inicializan OpenTelemetry.
@@ -18,7 +19,7 @@ const buffers = (p: Posts) => [p.points, p.publishedAt, p.author, p.style, p.ver
 
 @Injectable()
 export class Ranker implements OnModuleDestroy {
-  private readonly pool = new Piscina<BatchQuery, Timed>({
+  private readonly pool = new Piscina({
     filename: new URL(source ? './worker.ts' : './worker.js', import.meta.url).href,
     minThreads: 1,
     maxThreads: Math.max(1, availableParallelism() - 1),
@@ -32,7 +33,14 @@ export class Ranker implements OnModuleDestroy {
     const transferList = [...buffers(q.candidates), q.candidates.sources.buffer as ArrayBuffer];
     if (q.pool) transferList.push(q.pool.skip.buffer as ArrayBuffer, q.pool.candidate.buffer as ArrayBuffer);
     const queuedAt = performance.timeOrigin + performance.now();
-    const r = await this.pool.run(q, { transferList });
+    const r: Timed = await this.pool.run(q, { transferList });
+    return { ...r, queuedAt };
+  }
+
+  // Las versiones más parecidas a una, entre las primeras `n` filas de la matriz (memoria compartida).
+  async similar(q: SimilarQuery): Promise<TimedSimilar & { queuedAt: number }> {
+    const queuedAt = performance.timeOrigin + performance.now();
+    const r: TimedSimilar = await this.pool.run(q, { name: 'similar' });
     return { ...r, queuedAt };
   }
 

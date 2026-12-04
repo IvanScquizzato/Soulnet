@@ -23,8 +23,8 @@ import { PrismaService } from './prisma.service.js';
 import { styleSummary } from './styles.controller.js';
 import { UsernameReason, suggestUsername, usernameProblem } from './usernames.js';
 import { cleanText } from './text.js';
-import { Known, keyText, listResponse, profileResponse } from './versions.js';
-import { postSelect, postView, userSelect, userView, visibleTo } from './views.js';
+import { Known, listResponse, profileResponse } from './versions.js';
+import { postSelect, postView, profileSelect, profileView, userSelect, userView, visibleTo } from './views.js';
 import { Page, PageQuery, Zod, page } from './zod.js';
 
 const username = z.string().max(200).transform((s) => s.toLowerCase());
@@ -249,23 +249,6 @@ export class UsersController {
   }
 
   private async profile(id: string, me?: string) {
-    const u = await this.db.user.findUniqueOrThrow({
-      where: { id },
-      select: {
-        ...userSelect,
-        profileVersion: { select: { key: true } },
-        _count: { select: { followers: true, following: true, posts: { where: { replyToId: null, deletedAt: null } } } },
-        followers: { where: { followerId: me ?? '' }, select: { followerId: true } },
-      },
-    });
-    return {
-      ...userView(u),
-      // la clave de la versión de perfil puesta, o null: el aspecto de la aplicación
-      profileVersion: u.profileVersion && keyText(u.profileVersion.key),
-      followerCount: u._count.followers,
-      followingCount: u._count.following,
-      postCount: u._count.posts,
-      followedByMe: u.followers.length > 0,
-    };
+    return profileView(await this.db.user.findUniqueOrThrow({ where: { id }, select: profileSelect(me) }));
   }
 }

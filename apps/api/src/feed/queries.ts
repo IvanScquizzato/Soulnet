@@ -6,7 +6,7 @@ import type { Source } from './rank.js';
 type Db = Pick<PrismaClient, '$queryRaw' | '$executeRaw'>;
 
 // Las fechas se guardan en UTC, sin zona: así la comparación no depende de la zona horaria de la conexión.
-const ts = (d: Date | number) => Prisma.sql`${new Date(d).toISOString().slice(0, -1)}::timestamp`;
+export const ts = (d: Date | number) => Prisma.sql`${new Date(d).toISOString().slice(0, -1)}::timestamp`;
 const W = FEED.weights;
 const w = (n: number) => Prisma.sql`${n}::float8`;
 
@@ -75,7 +75,7 @@ const TABLES = Prisma.sql`"Post" p JOIN "StyleVersion" v ON v."id" = p."styleVer
 const LISTED = Prisma.sql`p."replyToId" IS NULL AND p."deletedAt" IS NULL`;
 const RECENT = Prisma.sql`p."publishedAt" DESC, p."id" DESC`;
 
-const popularitySql = (now: number) => {
+export const popularitySql = (now: number) => {
   const { gain, delay, decay } = FEED.popularity;
   return Prisma.sql`power(1 + p."points", ${w(gain)}) / power(greatest(0, extract(epoch FROM ${ts(now)} - p."publishedAt")::float8 / 3600) + ${w(delay)}, ${w(decay)})`;
 };

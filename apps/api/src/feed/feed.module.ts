@@ -15,5 +15,6 @@ import { Ranker } from './ranker.js';
   imports: [DbModule, ScheduleModule.forRoot({ cronJobs: config.jobs })],
   controllers: [FeedController],
   providers: [FeedService, Candidates, FeedMemory, Ranker, FeedJobs, FeedLimit],
+  exports: [Ranker, FeedJobs], // los usa la búsqueda
 })
 export class FeedModule {}

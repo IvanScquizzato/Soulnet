@@ -9,10 +9,10 @@
 
 ### Sin cuenta
 - **Al abrir:** el cliente pide la feed enseguida, sin esperar a saber si hay sesión, y en paralelo pide `GET /me`. Si la cookie trae una sesión válida, el servidor responde con la feed de ese usuario; si no, con la feed sin cuenta. No hay que tocar nada para "volver a entrar": la sesión guardada se usa sola.
-- **Se puede, sin cuenta:** recorrer "Para vos", abrir las respuestas de un post, ver perfiles (con sus pestañas Posts, Respuestas, Estilos y Me gusta), abrir la hoja de Estilo y sus versiones, deslizar galerías y ver videos (también con sonido), "Ver más", abrir citas y Compartir.
+- **Se puede, sin cuenta:** recorrer "Para vos", abrir las respuestas de un post, ver perfiles (con sus pestañas Posts, Respuestas, Estilos y Me gusta), abrir la hoja de Estilo y sus versiones, deslizar galerías y ver videos (también con sonido), "Ver más", abrir citas, Compartir y Buscar (salvo los filtros que dependen de quién mira: ver "Sin cuenta" en "Búsqueda").
 - **Pide cuenta:** Me gusta, Responder, Citar, publicar ("+"), Guardar un estilo, Seguir, la pestaña "Siguiendo", y Mis estilos y Perfil de la barra inferior.
 - **Nada se esconde ni se ve desactivado:** los botones están en su lugar, con sus cantidades, igual que con cuenta. Tocar uno de los que piden cuenta abre la **hoja para entrar** (ver abajo) y no hace nada más.
-- **Barra inferior:** la misma (Inicio, Mis estilos, Perfil y "+"). En lugar del avatar, Perfil muestra un círculo vacío. Tocar Mis estilos, Perfil o "+" abre la hoja para entrar sin cambiar de sección.
+- **Barra inferior:** la misma (Inicio, Buscar, Mis estilos, Perfil y "+"). En lugar del avatar, Perfil muestra un círculo vacío. Tocar Mis estilos, Perfil o "+" abre la hoja para entrar sin cambiar de sección.
 - **Barra superior:** a la derecha, una pastilla **"Entrar"** que abre la hoja para entrar (sin una acción pendiente).
 - **Feed sin cuenta:** "Para vos" sin cuenta es la misma para todos, ordenada por popularidad (ver "Para vos (sin cuenta)" en "Feed y recomendación"). Reemplaza a la provisoria, que mostraba los posts más recientes.
 - Sin cuenta no se guarda nada en el dispositivo como si fuera del usuario (ni me gusta, ni estilos, ni borradores).

@@ -602,6 +602,28 @@
           "legendFormat": "limpieza",
           "range": true,
           "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(soulnet_programado_duracion_seconds_sum{service_name=\"soulnet-api\", tarea=\"muestras\"}[$__rate_interval])) / sum(rate(soulnet_programado_duracion_seconds_count{service_name=\"soulnet-api\", tarea=\"muestras\"}[$__rate_interval]))",
+          "legendFormat": "muestras",
+          "range": true,
+          "refId": "E"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(soulnet_programado_duracion_seconds_sum{service_name=\"soulnet-api\", tarea=\"vectores\"}[$__rate_interval])) / sum(rate(soulnet_programado_duracion_seconds_count{service_name=\"soulnet-api\", tarea=\"vectores\"}[$__rate_interval]))",
+          "legendFormat": "vectores",
+          "range": true,
+          "refId": "F"
         }
       ],
       "fieldConfig": {
@@ -678,6 +700,36 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "muestras"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9d70e0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "vectores"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d8569b"
                 }
               }
             ]

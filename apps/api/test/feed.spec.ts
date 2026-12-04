@@ -4,7 +4,7 @@ import pg from 'pg';
 import { DAY, HOUR, MINUTE } from '../src/feed/config.js';
 import { FeedJobs } from '../src/feed/jobs.js';
 import { FeedMemory } from '../src/feed/memory.js';
-import { refreshVectors, vectorOf } from '../src/style-vectors.js';
+import { refreshVectors, lookOf } from '../src/style-vectors.js';
 import { clean } from '@soulnet/model';
 import { as, Ctx, makeApp, newPost, newStyle, reset, styleData, user } from './helpers.js';
 
@@ -30,7 +30,7 @@ async function author(data: object = {}) {
 async function version(owner: string, data: object = {}) {
   const d = clean(styleData(data));
   const s = await c.db.style.create({
-    data: { name: 'x', originalAuthorId: owner, versions: { create: { number: 1, authorId: owner, data: d, ...vectorOf(d), isPublic: true, publishedAt: new Date() } } },
+    data: { name: 'x', originalAuthorId: owner, versions: { create: { number: 1, authorId: owner, data: d, ...lookOf(d), isPublic: true, publishedAt: new Date() } } },
     include: { versions: true },
   });
   return s.versions[0].id;
@@ -209,7 +209,7 @@ describe('"Para vos" con cuenta', () => {
     const mine = await post({ ...b, version: await version(me, { font: 'comic' }) }, 2 * HOUR);
     const d = clean(styleData({ font: 'pacifico' }));
     const v2 = await c.db.styleVersion.create({
-      data: { styleId: (await c.db.styleVersion.findUniqueOrThrow({ where: { id: b.version } })).styleId, number: 2, authorId: me, data: d, ...vectorOf(d), isPublic: true, publishedAt: new Date() },
+      data: { styleId: (await c.db.styleVersion.findUniqueOrThrow({ where: { id: b.version } })).styleId, number: 2, authorId: me, data: d, ...lookOf(d), isPublic: true, publishedAt: new Date() },
     });
     const mine2 = await post({ ...(await author()), version: v2.id }, 2 * HOUR);
     const got = ids(await as(c, me).get('/feed'));

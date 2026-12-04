@@ -12,7 +12,7 @@ import { aroundOf, roots } from '@soulnet/model/tree';
 import { bodyCss, borderCss, boxShadow, cardCss, nameCss, tabFontCss, tabsBorderCss } from '../render/look.js';
 import { fontsVersion, onFonts } from '../render/letters.js';
 import { src, useFiles } from '../app/files.js';
-import { AroundBehind, LayerList, Runs, hasKeep, useBox } from './Post.jsx';
+import { AroundBehind, LayerList, Runs, hasKeep, useBox, useKeepStyle } from './Post.jsx';
 
 export const PROFILE_TABS = [['posts', 'Posts'], ['resp', 'Respuestas'], ['estilos', 'Estilos'], ['megusta', 'Me gusta']];
 const TAB_GAP = 2; // entre los botones de las pestañas (px)
@@ -50,6 +50,35 @@ function gridOf(layout, bio) {
   if (layout === 'center') return { cols: 'minmax(0,1fr)', areas: ['av', 'who', ...(bio ? ['bio'] : []), 'st', 'fol'] };
   if (layout === 'big') return { cols: 'minmax(0,1fr) auto', areas: ['av fol', 'who who', ...(bio ? ['bio bio'] : []), 'st st'] };
   return { cols: 'auto minmax(0,1fr) auto', areas: ['av who fol', ...(bio ? ['bio bio bio'] : []), 'st st st'] };
+}
+
+// El nombre se parte entre palabras; si una sola no entra en su lugar, se achica hasta que entra (hasta la mitad).
+// Devuelve la referencia de su caja y cómo se ve.
+function useNameFit(s, name) {
+  const who = useRef(null);
+  const fv = useSyncExternalStore(onFonts, fontsVersion, fontsVersion);
+  const nm = nameCss(s);
+  const nmKey = JSON.stringify(nm);
+  useLayoutEffect(() => {
+    const box = who.current;
+    const fit = () => {
+      const h = box.querySelector('h1');
+      if (!h) return;
+      h.style.setProperty('--nk', 1);
+      h.style.overflowWrap = 'normal';
+      // (las medidas vienen redondeadas y el texto no se achica justo en proporción: se ajusta hasta que entra)
+      for (let k = 1, i = 0; i < 4 && k > 0.5 && h.scrollWidth > h.clientWidth; i++) {
+        k = Math.max(0.5, Math.floor(((k * (h.clientWidth - 1)) / h.scrollWidth) * 100) / 100);
+        h.style.setProperty('--nk', k);
+      }
+      h.style.overflowWrap = '';
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [nmKey, name, s.layout, s.avSize, s.avRing, fv]);
+  return [who, nm];
 }
 
 // user: { name, handle, photo (referencia o URL, o null), stats: [[número o null, texto]] }
@@ -100,29 +129,7 @@ export function ProfileHead({ s, assets, user, runs, follow, tab, from, onTab, o
     return () => ro.disconnect();
   }, [fam.fontFamily, fam.fontWeight, fam.textTransform, fv]);
 
-  // el nombre se parte entre palabras; si una sola no entra en su lugar, se achica hasta que entra (hasta la mitad)
-  const who = useRef(null);
-  const nm = nameCss(s);
-  const nmKey = JSON.stringify(nm);
-  useLayoutEffect(() => {
-    const box = who.current;
-    const fit = () => {
-      const h = box.querySelector('h1');
-      if (!h) return;
-      h.style.setProperty('--nk', 1);
-      h.style.overflowWrap = 'normal';
-      // (las medidas vienen redondeadas y el texto no se achica justo en proporción: se ajusta hasta que entra)
-      for (let k = 1, i = 0; i < 4 && k > 0.5 && h.scrollWidth > h.clientWidth; i++) {
-        k = Math.max(0.5, Math.floor(((k * (h.clientWidth - 1)) / h.scrollWidth) * 100) / 100);
-        h.style.setProperty('--nk', k);
-      }
-      h.style.overflowWrap = '';
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, [nmKey, user.name, s.layout, s.avSize, s.avRing, fv]);
+  const [who, nm] = useNameFit(s, user.name);
 
   return (
     <div className="slot prf" data-pid={pid} ref={slotRef}>
@@ -188,6 +195,41 @@ export function ProfileHead({ s, assets, user, runs, follow, tab, from, onTab, o
         </div>
         {tabsOverlay}
       </nav>
+    </div>
+  );
+}
+
+// La tarjeta de un perfil sola (los resultados de una búsqueda): sin Alrededor ni pestañas, con "@usuario · N seguidores" y
+// la bio cortada a 2 líneas. Su alto mínimo lo puede poner quien la usa (cardStyle).
+// follow: como en ProfileHead, o null si no lleva el botón.
+export function ProfileCard({ s, assets, user, sub, runs, follow, cardStyle }) {
+  const own = useRef(null);
+  const rs = useKeepStyle(s, own);
+  const [who, nm] = useNameFit(s, user.name);
+  const f = followLook(s, !!(follow && follow.on));
+  const fol = { borderRadius: f.radius, color: f.text, background: f.outline ? 'transparent' : f.color, boxShadow: f.outline ? `inset 0 0 0 1.5px ${f.color}` : 'none' };
+  const hasBio = !!(runs && runs.length);
+  const g = gridOf(s.layout, hasBio);
+  const areas = g.areas.filter((a) => !a.startsWith('st') && (follow || a !== 'fol'));
+  const inset = `-${s.border}px`;
+  return (
+    <div className="slot prfc">
+      <div className="post" ref={own} style={{ ...cardCss(s), ...cardStyle }}>
+        <div className="bgw" style={{ inset, borderRadius: s.radius + 'px' }}><LayerList list={roots(rs, 'post')} s={rs} assets={assets} /></div>
+        <div className="bdr" style={borderCss(s)} />
+        <div className={'prf-in l-' + s.layout} style={{ gridTemplateColumns: g.cols, gridTemplateAreas: areas.map((a) => `"${a}"`).join(' ') }}>
+          <div className="prf-avb"><ProfileAvatar s={s} name={user.name} photo={user.photo} /></div>
+          <div className="prf-who" ref={who}>
+            <h1 style={nm}>{user.name}</h1>
+            <span className="prf-hd">{sub}</span>
+          </div>
+          {follow && (follow.onClick
+            ? <button type="button" className="prf-fol" onClick={follow.onClick} aria-label={follow.label2} aria-pressed={follow.on ? 'true' : 'false'} style={fol}>{follow.label}</button>
+            // en una muestra es un dibujo: la muestra entera ya es un botón
+            : <span className="prf-fol" aria-hidden="true" style={{ ...fol, display: 'grid', placeItems: 'center' }}>{follow.label}</span>)}
+          {hasBio && <div className="prf-bio"><div className="pb cut2" style={bioCss(s)}><Runs runs={runs} s={s} /></div></div>}
+        </div>
+      </div>
     </div>
   );
 }
