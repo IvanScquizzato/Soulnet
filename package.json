@@ -1,0 +1,19 @@
+{
+  "name": "soulnet",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "postinstall": "npm run build -w @soulnet/model",
+    "dev": "npm run dev -w @soulnet/web",
+    "dev:api": "npm run build -w @soulnet/model && npm run start:dev -w @soulnet/api",
+    "build": "npm run build -w @soulnet/model && npm run build -w @soulnet/web && npm run build -w @soulnet/api",
+    "test": "npm test -w @soulnet/model && npm test -w @soulnet/api",
+    "db:up": "docker compose up -d",
+    "db:migrate": "npm run db:migrate -w @soulnet/api",
+    "db:seed": "npm run db:seed -w @soulnet/api"
+  }
+}
