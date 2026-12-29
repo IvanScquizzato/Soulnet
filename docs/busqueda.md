@@ -149,7 +149,7 @@ Cada `VersionDeEstilo` (de post y de perfil) tiene una lista de **rasgos**: etiq
 | Rasgo | Cuándo |
 |---|---|
 | `tipo:post`, `tipo:perfil` | siempre, uno |
-| `fuente:<familia>` | por cada familia que usa: Base, `nameFont`, estilos de texto, `tabFont` (las que dicen `base` o `app` no suman) |
+| `fuente:<familia>` | por cada una de las 13 familias que usa: Base, `nameFont`, estilos de texto, `tabFont` (las que dicen `base` o `app` y las fuentes agregadas por usuarios no suman) |
 | `efecto:<fx>` | por cada efecto de texto que usa (`textFx` y los de los estilos de texto), salvo none |
 | `color:<nombre>` | cada color que pesa al menos el 15% (*ajustable*) del total. Los pesos son los del vector estético (área `w × h` acotada a 1; el acento, 0.25). Con saturación menor que 0.15 es neutro: blanco (luminosidad > 0.85), negro (< 0.15) o gris. Si no, por tono: rojo 345°–15°, naranja 15°–45°, amarillo 45°–70°, verde 70°–165°, cian 165°–195°, azul 195°–255°, violeta 255°–290°, rosa 290°–345° (*ajustables*) |
 | `luz:clara`, `luz:oscura` | luminosidad media, con pesos, de los elementos de Dentro del post (o de la tarjeta): ≥ 0.6 clara, ≤ 0.3 oscura (*ajustables*) |

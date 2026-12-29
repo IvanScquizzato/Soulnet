@@ -5,7 +5,7 @@
 ## Modelo de estilo (v0)
 | Grupo | Clave | Tipo / rango |
 |---|---|---|
-| Texto | `font` | enum de 13 familias |
+| Texto | `font` | una fuente: una de las 13 familias o una agregada por un usuario (ver "Fuentes" abajo) |
 | | `size` | 12–40 (px) |
 | | `bold`, `italic`, `upper` | boolean |
 | | `tracking` | −0.05–0.3 (em) |
@@ -13,7 +13,7 @@
 | | `align` | left / center / right |
 | | `accent` | hex |
 | | `textFx` | none / soft / hard / glow / outline / 3d |
-| | `nameFont` | `base` o una de las 13 familias: tipografía del nombre visible en el encabezado del post (por defecto `base`: la del texto Base) |
+| | `nameFont` | `base` o una fuente (ver "Fuentes" abajo): tipografía del nombre visible en el encabezado del post (por defecto `base`: la del texto Base) |
 | Elementos | `layers` | lista de elementos (figuras, texturas, textos e imágenes) con su ubicación (ver abajo) |
 | Galería | `galShape` | rect / circle / tri / diamond / pent / hex / star / heart (por defecto rect) |
 | | `galRadius` | 0–40 (px; solo en rect; por defecto 12) |
@@ -43,7 +43,7 @@
 | | `followColor` | `accent` / hex (por defecto accent) |
 | | `followText` | `auto` / hex (por defecto auto) |
 | Pestañas | `tabGap` | 0–32 (px; por defecto 12) |
-| | `tabFont` | `app` (la fuente de la aplicación) / `base` / una de las 13 familias (por defecto app) |
+| | `tabFont` | `app` (la fuente de la aplicación) / `base` / una fuente (ver "Fuentes" abajo) (por defecto app) |
 | | `tabBold`, `tabUpper` | boolean |
 | | `tabMark` | fill / underline / outline / none (por defecto fill) |
 | | `tabMarkRadius` | 0–22 (px; por defecto 22) |
@@ -59,12 +59,14 @@ En un estilo de perfil, el marco (`border` … `tilt`) es el de la tarjeta; en `
 
 **Bio** (`Usuario.bio`, contenido del perfil, aparte del estilo): lista de fragmentos `{ t, s, f? }` como `text`, hasta 300 caracteres, limpia con `cleanRuns()`. Los `s` apuntan a los estilos de texto de la versión de perfil puesta. Las bios viejas (texto plano) se migran a un fragmento Base.
 
+**Fuentes** (`font`, `nameFont`, `tabFont` y el `font` de los estilos de texto): el id de una de las 13 familias o el de una fuente del catálogo agregada por un usuario (el que le da el servidor: `c` y entre 20 y 39 letras minúsculas o números). `clean()` la acepta por su forma y descarta cualquier otra cosa; el servidor, al guardar una versión, cambia las que no existen por el valor por defecto (en un estilo de texto, `base`). No hace falta tenerla guardada: un estilo ajeno se puede modificar sin perder sus fuentes. La familia CSS sale del id (`f-<id>`), así el renderer sigue siendo una función pura del estilo; mientras el archivo llega, el texto se ve en la fuente del sistema.
+
 **Estilos de texto extra** (`textStyles`, lista sin límite de cantidad):
 | Clave | Tipo / rango |
 |---|---|
 | `id` | `t` + número de hasta 6 cifras (`t1`, `t2`…), único y no reutilizado por el texto existente |
 | `name` | texto plano, hasta 18 caracteres |
-| `font` | `base` o una de las 13 familias |
+| `font` | `base` o una fuente (ver "Fuentes" abajo) |
 | `scale` | 0.6–2.5 (multiplicador del `size` de Base) |
 | `color` | `text` / `accent` / hex |
 | `bold`, `italic`, `upper` | boolean |
