@@ -11,6 +11,7 @@
 //   el scroll y los lanzamientos (cuadros presentados, fps y cuadros perdidos según la frecuencia de la pantalla);
 // - las condiciones: batería, temperatura, estado térmico y frecuencia de la pantalla, antes y después.
 import { frameTimeline } from './ftl.mjs';
+import { ventanas } from '../t17/ventanas.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
@@ -267,6 +268,34 @@ async function ftTrace(base) {
   try { return { pid: +pid, ...frameTimeline(`${base}.ft.pftrace`, +pid, { surfaceView: THREAD, hz: +(opt.hz || 60) }).main }; } catch (e) { return { error: String(e && e.message) }; }
 }
 let ftP = null;
+// (decimoséptima prueba) traza=1: durante el scroll, 5 s de Perfetto (ventanas, sched y las marcas) para ver qué ventanas
+// dibujan (tools/t17/ventanas.mjs) y, si el celular lo da, el trabajo de la GPU de cada proceso
+const VT_S = 5;
+async function ventanasTrace(base) {
+  const pid = sh('pidof', PKG).trim().split(/\s+/)[0];
+  if (!pid) return { error: 'sin pid' };
+  say('traza de las ventanas', VT_S, 's');
+  const cfg = `buffers { size_kb: 65536 fill_policy: RING_BUFFER }
+data_sources { config { name: "linux.ftrace" ftrace_config {
+  ftrace_events: "sched/sched_switch" ftrace_events: "power/cpu_frequency" ftrace_events: "power/gpu_frequency" ftrace_events: "power/gpu_work_period"
+  atrace_categories: "gfx" atrace_categories: "view" atrace_apps: "${PKG}" } } }
+data_sources { config { name: "linux.process_stats" } }
+duration_ms: ${VT_S * 1000}
+`;
+  // (FrameTimeline en su propia traza, a la vez: junto con ftrace, en las de la séptima prueba no quedó nada)
+  const cfgF = `buffers { size_kb: 32768 }\ndata_sources { config { name: "android.surfaceflinger.frametimeline" } }\nduration_ms: ${VT_S * 1000}\n`;
+  const remote = '/data/misc/perfetto-traces/sn-t17.pftrace', remoteF = '/data/misc/perfetto-traces/sn-t17-ft.pftrace';
+  const work = () => sh('dumpsys', 'gpu', '--gpuwork');
+  const g0 = work(), t0 = Date.now();
+  await Promise.all([[remote, cfg], [remoteF, cfgF]].map(([o, c]) => adbAsync(['shell', 'perfetto', '--txt', '-c', '-', '-o', o], { input: c, ms: (VT_S + 40) * 1000 })));
+  const g1 = work(), t1 = Date.now();
+  run(['pull', remote, `${base}.pftrace`], 60000);
+  run(['pull', remoteF, `${base}.ft.pftrace`], 60000);
+  sh('rm', '-f', remote, remoteF);
+  writeFileSync(`${base}.gpuwork.txt`, `${g0}\n===== ${t1 - t0} ms =====\n${g1}`);
+  try { return { pid: +pid, ...ventanas(`${base}.ft.pftrace`, g0, g1, t1 - t0) }; } catch (e) { return { pid: +pid, error: String(e && e.message) }; }
+}
+let vtP = null;
 // (decimotercera prueba, paso 5) video=fling o video=scroll: un video de la pantalla en esa fase (<salida>.mp4), para mirar
 let videoP = null;
 const REMOTE_V = '/sdcard/sn-video.mp4';
@@ -285,10 +314,13 @@ const NV = opt.nv === '1';
 if (NV) { sh('rm', '-f', `${FRAMES}/nv.txt`, `${FRAMES}/frames-nvb.csv`, `${FRAMES}/frames-nvs.csv`); runInject('nv', 330, W, H, `${FRAMES}/nv.txt`, opt.pausa || 1400); }
 await wait(800);
 const CMD = opt.cmd || 'run';
+// (decimoséptima prueba) graba=1: la app escribe el recorrido del scroll de esta corrida; recorre=1 (vrecorre): lo reproduce,
+// con la lista quieta (los arrastres se inyectan igual, para que el celular suba las frecuencias como en la otra)
+const RECORRIDO = `${FRAMES}/recorrido-${feed}.csv`;
 // (con cmd=check, `feed` es solo el nombre: las feeds de la verificación son las de la app, salvo que se pidan otras.
 // Antes iba feeds=check, una feed que no existe, y la app se cerraba al empezar el reordenamiento.)
 // img=1: también la verificación de la imagen de la sexta prueba (App.js, imageCheck)
-const q = Object.entries({ feeds: CMD === 'check' ? opt.feeds : feed, variants: variant, secs, fling: FL, dbg: opt.dbg, cap: opt.cap, hz: opt.hz, opt: opt.opt, img: opt.img, iopts: opt.iopts, opts: opt.opts, imodes: opt.imodes, only: opt.only, base: opt.base, dir: opt.dir, ks: opt.ks, corrida: CORRIDA, range: opt.range, still: opt.still, upfake: opt.upfake, ud: G12 ? UDMS.join(',') : null, churn: opt.churn, nv: NV ? 1 : null, azar: opt.azar, px: opt.px })
+const q = Object.entries({ feeds: CMD === 'check' ? opt.feeds : feed, variants: variant, secs, fling: FL, dbg: opt.dbg, cap: opt.cap, hz: opt.hz, opt: opt.opt, img: opt.img, iopts: opt.iopts, opts: opt.opts, imodes: opt.imodes, only: opt.only, base: opt.base, dir: opt.dir, ks: opt.ks, mismo: opt.mismo, corrida: CORRIDA, range: opt.range, still: opt.still, upfake: opt.upfake, ud: G12 ? UDMS.join(',') : null, churn: opt.churn, nv: NV ? 1 : null, azar: opt.azar, px: opt.px, bajar: opt.bajar, graba: opt.graba ? RECORRIDO : null, recorre: opt.recorre ? RECORRIDO : null, stillsecs: opt.stillsecs, reloj: opt.reloj })
   .filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${v}`).join('&');
 const url = `${SCHEME}://${CMD}?${q}`;
 const lc = spawn(ADB, ['logcat', '-v', 'raw', 'ReactNativeJS:I', 'AndroidRuntime:E', 'libc:F', 'DEBUG:F', 'lowmemorykiller:I', '*:S'], { windowsHide: true });
@@ -380,12 +412,13 @@ await new Promise((resolve) => {
       if (ev.ev === 'phase') {
         say(feed, variant, ev.phase);
         smp.set(ev.phase === 'scroll' || ev.phase === 'fling' ? ev.phase : null);
-        if (ev.phase === 'warm' && !opt.still) (opt.range ? rangeDrags : drags)(secs + 3);
+        if (ev.phase === 'warm' && (!opt.still || (opt.bajar === '1' && ev.bajar))) (opt.range ? rangeDrags : drags)(secs + 3);
         if (opt.video && ev.phase === opt.video) videoP = video(ev.phase === 'scroll' ? secs - 1 : FL - 1);
         if (ev.phase === 'scroll') {
           sf = sfPoller();
           // (con 30 s de scroll: empieza a los 3 s y las dos trazas terminan antes del fling)
           if (opt.trace) traceP = wait(3000).then(() => traces(opt.trace)).catch((e) => ({ error: String(e && e.message) }));
+          if (opt.traza) vtP = wait(3000).then(() => ventanasTrace(outFile.replace(/\.json$/, ''))).catch((e) => ({ error: String(e && e.message) }));
           if (opt.ft) ftP = wait(3000).then(() => ftTrace(outFile.replace(/\.json$/, ''))).catch((e) => ({ error: String(e && e.message) }));
         }
         if (ev.phase === 'nv') {
@@ -410,6 +443,7 @@ smp.stop();
 if (sf) sf.stop();
 if (traceP) result.trace = await traceP;
 if (ftP) result.ft = await ftP;
+if (vtP) result.ventanas = await vtP;
 if (videoP) {
   await videoP;
   await wait(1500);
@@ -424,6 +458,7 @@ result.sf = sfRes;
 for (const ph of ['scroll', 'fling']) {
   if (result[ph] && result[ph].frames10 && result[ph].frames10.n > 0) run(['pull', `${FRAMES}/frames-${ph}.csv`, outFile.replace(/\.json$/, `.${ph}.csv`)], 60000);
 }
+if (opt.graba && result.scroll) run(['pull', RECORRIDO, outFile.replace(/\.json$/, '.recorrido.csv')], 60000);
 if (result.nv) for (const k of ['nvb', 'nvs']) run(['pull', `${FRAMES}/frames-${k}.csv`, outFile.replace(/\.json$/, `.${k}.csv`)], 60000);
 // (duodécima prueba, subir y bajar: un registro por lugar)
 if (result.ud) for (const x of result.ud) run(['pull', `${FRAMES}/frames-ud-${x.k}.csv`, outFile.replace(/\.json$/, `.ud-${x.k}.csv`)], 60000);

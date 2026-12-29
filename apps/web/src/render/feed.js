@@ -9,8 +9,9 @@ import { mixHex } from '@soulnet/model/color';
 import { samplePts, polyCSS } from '@soulnet/model/shapes';
 import { kidsOf, roots } from '@soulnet/model/tree';
 import { resolveTS, lookCss, texBackground } from './look.js';
-import { animOut, applyAnim, repaintFeedFor, setFeedKeep } from './anim.js';
+import { animOut, applyAnim, layerHint, repaintFeedFor, setFeedKeep } from './anim.js';
 import { setLetterMask } from './letters.js';
+import { softGrid, paintSoft } from './soft.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -51,7 +52,7 @@ export function morph(A, B, t) {
     if (a && b && compatible(a, b)) {
       const o = {
         ...a, x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: lerp(a.w, b.w, t), h: lerp(a.h, b.h, t), soft: lerp(a.soft, b.soft, t),
-        pts: a.pts.map((q, k) => [lerp(q[0], b.pts[k][0], t), lerp(q[1], b.pts[k][1], t)]),
+        pts: a.pts === b.pts ? a.pts : a.pts.map((q, k) => [lerp(q[0], b.pts[k][0], t), lerp(q[1], b.pts[k][1], t)]),
         op: lerp(a.op ?? 1, b.op ?? 1, t), kids: morph(a.kids, b.kids, t),
         anim: [...a.anim.map((x) => ({ ...x, w: x.w * (1 - t) })), ...b.anim.map((x) => ({ ...x, w: x.w * t }))],
       };
@@ -139,63 +140,93 @@ export function paintFondo(box, ls, RW, RH, ctx) {
   if (hand && hand.go) repaintFeedFor(250);
 }
 
-// Cada elemento: caja (opacidad y animación) > [desenfoque > forma] + caja recortada con lo que tiene dentro.
+// Escribe una propiedad solo si cambió: lo que no cambia de un cuadro al otro no se vuelve a calcular ni a pintar.
+const put = (el, k, v) => {
+  const c = el.put || (el.put = {});
+  if (c[k] === v) return;
+  c[k] = v;
+  el.style[k] = v;
+};
+const puts = (el, o) => { for (const k in o) put(el, k, typeof o[k] === 'number' ? String(o[k]) : o[k]); };
+const pct = (v) => +(v * 100).toFixed(4) + '%';
+const RECT = samplePts('rect');
+const mk = (css, tag = 'div') => { const e = document.createElement(tag); e.style.cssText = css; return e; };
+// lo que se ve de la referencia de un elemento, en la caja de lo que tiene dentro
+const inBox = (v, x, y, w, h, cut) => (cut ? { x0: Math.max(0, v.x0 - x), y0: Math.max(0, v.y0 - y), x1: Math.min(w, v.x1 - x), y1: Math.min(h, v.y1 - y) }
+  : { x0: v.x0 - x, y0: v.y0 - y, x1: v.x1 - x, y1: v.y1 - y });
+
+// Cada elemento: caja (opacidad y animación) > forma (en una figura con transición, un lienzo: soft.js) + caja recortada
+// con lo que tiene dentro. Las cajas del primer nivel son capas del navegador: al deslizar, cambia lo que cambia y lo demás
+// (una textura del tamaño de la ventana, por ejemplo) no se vuelve a pintar.
 // ctx: { assets, t (segundos), dim(f) -> { dim, anc } }
-export function paintFeedList(box, ls, RW, RH, ctx) {
+// vis: la parte de la referencia que se ve (px), o null si no se sabe (algo se mueve con una animación).
+export function paintFeedList(box, ls, RW, RH, ctx, vis = { x0: 0, y0: 0, x1: RW, y1: RH }, deep = false) {
   while (box.children.length < ls.length) {
-    const g = document.createElement('div');
-    const bl = document.createElement('div');
-    g.style.cssText = 'position:absolute;inset:0;pointer-events:none';
-    bl.style.cssText = 'position:absolute;inset:0;pointer-events:none';
-    bl.append(document.createElement('div'));
-    g.append(bl);
+    const g = mk('position:absolute;inset:0;pointer-events:none');
+    g.append(mk('position:absolute'));
     box.append(g);
   }
   while (box.children.length > ls.length) box.lastChild.remove();
-  ls.forEach((l, i) => {
-    const g = box.children[i];
-    const bl = g.firstChild;
-    const el = bl.firstChild;
-    const st = el.style;
+  ls.forEach((l, i) => paintOne(box.children[i], l, RW, RH, ctx, vis, deep));
+}
+
+// cada tipo de elemento se pinta con lo suyo: si cambia, se empieza de cero (no quedan restos del anterior)
+function bodyOf(g, kind) {
+  let el = g.firstChild;
+  if (el.kind !== kind) {
+    const n = mk('position:absolute', kind === 'soft' ? 'canvas' : 'div');
+    if (kind === 'blur') { n.style.inset = 0; n.style.willChange = 'filter'; n.append(mk('position:absolute')); }
+    n.kind = kind;
+    el.replaceWith(n);
+    el = n;
+  }
+  return el;
+}
+
+function paintOne(g, l, RW, RH, ctx, vis, deep) {
+  const blur = l.kind === 'fig' && l.soft > 0.001 ? (l.soft * (RW + RH)) / 8 : 0;
+  const v = l.anim.some((a) => a.list.length) ? null : vis;
+  const grid = blur ? softGrid(l, RW, RH, blur, v) : null;
+  const d = ctx.dim(l);
+  let el = bodyOf(g, grid ? 'soft' : blur ? 'blur' : l.kind);
+  const fx = animOut(l.anim, ctx.t);
+  if (!deep) put(g, 'willChange', layerHint(l.anim));
+  put(g, 'transformOrigin', `${pct(l.x)} ${pct(l.y)}`);
+  g.classList.toggle('sdim', d.dim);
+  el.classList.toggle('sdim', d.anc);
+  if (blur && !grid) { put(el, 'filter', `blur(${blur.toFixed(1)}px)`); el = el.firstChild; } // la forma, adentro del desenfoque
+  if (grid) paintSoft(el, l, RW, RH, grid);
+  else if (l.kind === 'group') put(el, 'display', 'none');
+  else {
     const pad = l.kind === 'text' ? 0 : l.soft;
     const bw = l.w + pad;
     const bh = l.h + pad;
-    g.style.transformOrigin = `${l.x * 100}% ${l.y * 100}%`;
-    const d = ctx.dim(l);
-    g.classList.toggle('sdim', d.dim);
-    el.classList.toggle('sdim', d.anc);
-    st.cssText = 'position:absolute';
-    st.left = (l.x - bw / 2) * 100 + '%';
-    st.top = (l.y - bh / 2) * 100 + '%';
-    st.width = bw * 100 + '%';
-    st.height = bh * 100 + '%';
-    bl.style.filter = 'none';
-    if (l.kind !== 'text') {
-      st.clipPath = polyCSS(l.pts);
-      if (el.firstChild) el.textContent = '';
-    }
-    if (l.kind === 'group') st.display = 'none';
-    else if (l.kind === 'text') {
-      Object.assign(st, lookCss(l.look, l.align, l.leading));
+    puts(el, { left: pct(l.x - bw / 2), top: pct(l.y - bh / 2), width: pct(bw), height: pct(bh) });
+    if (l.kind === 'text') {
+      puts(el, lookCss(l.look, l.align, l.leading));
       if (el.textContent !== l.text) el.textContent = l.text;
-    } else if (l.kind === 'image') {
-      const src = l.url !== undefined ? l.url : ctx.assets && ctx.assets[l.src];
-      Object.assign(st, { backgroundImage: src ? `url("${src}")` : 'none', backgroundColor: src ? '' : 'rgba(127,127,127,.35)', backgroundSize: l.fit, backgroundPosition: 'center', backgroundRepeat: 'no-repeat' });
-    } else if (l.kind === 'tex') {
-      // las texturas no se desenfocan (el patrón se perdería)
-      Object.assign(st, texBackground(l.tex, l.color, l.alpha, Math.round(l.scale)));
     } else {
-      st.background = l.color;
-      if (l.soft > 0.001) bl.style.filter = `blur(${((l.soft * (RW + RH)) / 8).toFixed(1)}px)`;
+      put(el, 'clipPath', l.pts === RECT ? 'none' : polyCSS(l.pts));
+      if (l.kind === 'image') {
+        const src = l.url !== undefined ? l.url : ctx.assets && ctx.assets[l.src];
+        puts(el, { backgroundImage: src ? `url("${src}")` : 'none', backgroundColor: src ? '' : 'rgba(127,127,127,.35)', backgroundSize: l.fit, backgroundPosition: 'center', backgroundRepeat: 'no-repeat' });
+      } else if (l.kind === 'tex') puts(el, texBackground(l.tex, l.color, l.alpha, Math.round(l.scale))); // las texturas no se desenfocan (el patrón se perdería)
+      else put(el, 'backgroundColor', l.color);
     }
-    let clip = g.children[1];
-    if (l.kids && l.kids.length) {
-      if (!clip) { clip = document.createElement('div'); g.append(clip); }
-      clip.style.cssText = `position:absolute;left:${(l.x - l.w / 2) * 100}%;top:${(l.y - l.h / 2) * 100}%;width:${l.w * 100}%;height:${l.h * 100}%;pointer-events:none`
-        + (l.kind === 'group' ? '' : ';overflow:hidden') + (l.kind === 'text' || l.kind === 'group' ? '' : `;clip-path:${polyCSS(l.pts)}`);
-      paintFeedList(clip, l.kids, RW * l.w, RH * l.h, ctx);
-      if (l.kind === 'text') setLetterMask(clip, el);
-    } else if (clip) clip.remove();
-    applyAnim(g, l.kind === 'group' ? (g.children[1] || el) : el, animOut(l.anim, ctx.t), l.op);
-  });
+  }
+  let clip = g.children[1];
+  if (l.kids && l.kids.length) {
+    if (!clip) { clip = mk('position:absolute;pointer-events:none'); g.append(clip); }
+    const cut = l.kind !== 'group';
+    const [x, y, w, h] = [l.x - l.w / 2, l.y - l.h / 2, l.w, l.h];
+    puts(clip, {
+      left: pct(x), top: pct(y), width: pct(w), height: pct(h), overflow: cut ? 'hidden' : 'visible',
+      clipPath: l.kind === 'text' || !cut || l.pts === RECT ? 'none' : polyCSS(l.pts),
+    });
+    const kv = v && inBox(v, x * RW, y * RH, w * RW, h * RH, cut);
+    paintFeedList(clip, l.kids, RW * w, RH * h, ctx, kv || (cut ? { x0: 0, y0: 0, x1: RW * w, y1: RH * h } : null), true);
+    if (l.kind === 'text') setLetterMask(clip, el);
+    else if (clip.style.maskImage) clip.style.webkitMaskImage = clip.style.maskImage = '';
+  } else if (clip) clip.remove();
+  applyAnim(g, l.kind === 'group' ? (g.children[1] || el) : el, fx, l.op);
 }

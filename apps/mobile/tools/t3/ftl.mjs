@@ -18,7 +18,7 @@ function varint(b, o) {
   }
 }
 // los campos de un mensaje: [número, tipo, valor] (valor: BigInt para varint y fijos, [inicio, fin] para los largos)
-function* fields(b, start, end) {
+export function* fields(b, start, end) {
   const o = { p: start };
   while (o.p < end) {
     const key = Number(varint(b, o));
@@ -31,7 +31,7 @@ function* fields(b, start, end) {
     else throw new Error(`tipo de campo ${w} en ${o.p}`);
   }
 }
-const msg = (b, r) => {
+export const msg = (b, r) => {
   const m = {};
   for (const [f, w, v] of fields(b, r[0], r[1])) m[f] = w === 2 ? v : Number(v);
   return m;

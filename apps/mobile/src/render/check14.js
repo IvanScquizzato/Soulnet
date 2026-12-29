@@ -15,6 +15,7 @@ import { Builder3, isMask } from './arm3.js';
 import { packFEl } from './feedc.js';
 import { drawSprite, workers } from './raster.js';
 import { startCpp, addPosts, dropPosts, flatTpl } from './prepcpp.js';
+import { checkMesh } from './check16.js';
 import { feed as makeFeed, rng } from '../data/gen.js';
 import { TEST_PNG, FINE_PNG } from '../data/img.js';
 
@@ -61,6 +62,18 @@ export function randomPost(seed) {
     key: 'r' + seed, name: r.pick(['Ana Paz', 'ß', 'Émile de la Cruz', '']), handle: '@x' + seed, time: 'hace 2 h', likes: r.int(0, 2000), comments: r.int(0, 9), quotes: r.int(0, 9),
     s, runs, assets: { a1: TEST_PNG, a2: FINE_PNG }, gallery: gal ? { at: r.int(0, 6), items: Array.from({ length: r.int(1, 4) }, (_, k) => ({ id: 'm' + (k + 1), type: 'image', ar: r.range(0.4, 2.5) })) } : null, media: gal ? { m1: chance(0.7) ? FINE_PNG : undefined } : null,
   };
+}
+
+// un post al azar con copias de sus elementos (los que no tienen nada adentro), al lado o en el mismo centro: lo que "lo que se mueve igual, junto" junta
+export function conCopias(p, seed) {
+  const r = rng(seed);
+  let id = Math.max(...p.s.layers.map((l) => +l.id.slice(1) || 0));
+  const layers = p.s.layers.flatMap((l) => {
+    if (p.s.layers.some((k) => k.in === l.id) || r() < 0.3) return [l];
+    const d = r() < 0.5 ? 0 : 0.05, k = r.range(0.6, 1);
+    return [{ ...l, soft: 0 }, { ...l, soft: 0, id: 'e' + ++id, x: l.x + d, y: l.y + d, w: l.w * k, h: l.h * k, anims: l.anims ? [...l.anims].reverse().map((a) => ({ ...a })) : undefined }];
+  });
+  return { ...p, key: p.key + 'c', s: clean({ ...p.s, layers }) };
 }
 
 // ---------- lo mismo, en JavaScript ----------
@@ -142,12 +155,12 @@ export async function check14({ feeds, azar, px, view, fonts, note, log }) {
   const pool = workers(2);
   const out = [];
   const sets = feeds.map((f) => [f, makeFeed(f)]);
-  if (azar) sets.push(['al azar', Array.from({ length: azar }, (_, i) => randomPost(1000 + i))]);
+  if (azar) sets.push(['al azar', Array.from({ length: azar }, (_, i) => randomPost(1000 + i))], ['al azar con copias', Array.from({ length: azar / 2 }, (_, i) => conCopias(randomPost(2000 + i), i))]);
   for (const [name, posts] of sets) {
     note(`números ${name}`);
     const ids = addPosts(posts);
-    const args = (i, key) => [ids[i], key, view.W, view.vw, view.vh, view.dpr, TOT.a8, TOT.rgba, low, occl];
-    const R = { feed: name, posts: posts.length, nums: 0, max: 0, badPosts: 0, bad: [], boxes: 0, boxesBad: 0, boxMax: 0, boxDiff: 0, boxList: [], par: 0, parBad: 0, ctl: 0, ctlBad: 0, cover: { anims: 0, kinds: {}, nivel3: 0 } };
+    const args = (i, key) => [ids[i], key, view.W, view.vw, view.vh, view.dpr, TOT.a8, TOT.rgba, low, occl, !!OPTS.merge];
+    const R = { feed: name, posts: posts.length, nums: 0, max: 0, badPosts: 0, bad: [], boxes: 0, boxesBad: 0, boxMax: 0, boxDiff: 0, boxList: [], par: 0, parBad: 0, ctl: 0, ctlBad: 0, mallas: { n: 0, bad: 0, list: [], lados: 0, red: [0, 0, 0], core: 0, rect: 0, rechazadas: 0 }, cover: { anims: 0, kinds: {}, nivel3: 0 } };
     const dumps = [];
     const c0 = Skia.Feed.cpuNow();
     let cJs = 0;
@@ -177,6 +190,12 @@ export async function check14({ feeds, azar, px, view, fonts, note, log }) {
         C[k][at] = old;
       }
       R.nums += d.n;
+      // (lo quieto, junto) cuántos elementos quedaron juntos, en cuántas cajas, y los mosaicos de lo completo (un canal, color)
+      R.juntos = (R.juntos || 0) + J.G.merged;
+      R.juntosMov = (R.juntosMov || 0) + J.G.mergedMov;
+      R.juntas = (R.juntas || 0) + J.G.sprites.filter((x) => x.d.f === 'merged').length;
+      R.els = (R.els || 0) + J.d.m[5];
+      R.mosaicos = [(R.mosaicos ? R.mosaicos[0] : 0) + J.d.tF[2], (R.mosaicos ? R.mosaicos[1] : 0) + J.d.tF[3]];
       if (d.max > R.max) R.max = d.max;
       if (d.bad.length) { R.badPosts++; for (const b of d.bad.slice(0, 3)) if (R.bad.length < 20) R.bad.push({ i, ...b }); }
       if (px && !d.bad.length) {
@@ -193,6 +212,15 @@ export async function check14({ feeds, azar, px, view, fonts, note, log }) {
           drawSprite(c, sp.d);
           c.restore();
           const q = Skia.Feed.prepCmp(key, k, surf, z.w, z.h);
+          // (decimosexta prueba) las mallas de la caja: C++ contra mesh.js, y lo que tienen que cumplir
+          {
+            const M = Skia.Feed.meshCmp(surf, !!sp.a8, z.w, z.h, sp.lw, sp.lh, view.dpr);
+            const T = R.mallas;
+            T.n++;
+            const g = M && checkMesh({ px: new Uint8Array(M.px), m: M.m && new Float64Array(M.m), r250: M.r250 && new Float64Array(M.r250), r1000: M.r1000 && new Float64Array(M.r1000), r4000: M.r4000 && new Float64Array(M.r4000), c: M.c && new Float64Array(M.c), opaco: M.opaco || 0 }, z.w, z.h, sp.a8 ? 1 : 4, sp.lw * view.dpr, sp.lh * view.dpr);
+            if (!g || g.bad.length) { T.bad++; if (T.list.length < 10) T.list.push({ i, k, f: sp.d.f, w: z.w, h: z.h, bad: g ? g.bad : ['sin datos'] }); }
+            if (g) { T.lados += g.lados; g.red.forEach((x, q) => { T.red[q] += x; }); T.core += g.core; T.rect += g.rect; if (M.bad) T.rechazadas++; }
+          }
           // (control: la misma caja con una mancha de más tiene que dar distinta, en todas las cajas de más de 16 px)
           if (z.w > 16 && z.h > 16) {
             const pt = Skia.Paint();
@@ -224,7 +252,7 @@ export async function check14({ feeds, azar, px, view, fonts, note, log }) {
       pair.forEach((x, j) => { R.par++; if (Skia.Feed.prepDump(keys[j]) !== dumps[x]) R.parBad++; Skia.Feed.prepDrop(keys[j]); });
     }
     dropPosts(ids);
-    Object.assign(R, { ms: Math.round(Skia.Feed.cpuNow() - c0), jsPorPost: +(cJs / posts.length).toFixed(1), cppPorPost: +(cCpp / posts.length).toFixed(1), ok: !R.badPosts && !R.boxesBad && !R.parBad && !R.ctlBad && R.ctl > 0 && R.nums > 0 });
+    Object.assign(R, { ms: Math.round(Skia.Feed.cpuNow() - c0), jsPorPost: +(cJs / posts.length).toFixed(1), cppPorPost: +(cCpp / posts.length).toFixed(1), ok: !R.badPosts && !R.boxesBad && !R.mallas.bad && (!px || R.mallas.n > 0) && !R.parBad && !R.ctlBad && R.ctl > 0 && R.nums > 0 });
     out.push(R);
     log({ ev: 'info', what: 'num14', ...R });
   }

@@ -1,0 +1,173 @@
+/* Escritorio (docs/interfaz.md, "Escritorio"): html.desk lo pone desk.js en ventanas de 1000 px de ancho o más, y más anchas
+   que altas. La barra de navegación a la izquierda, el panel de la vista a la derecha y, entre los dos, la columna del
+   celular (390 px) escalada entera por --k, con su centro en --cx. El Fondo y lo que se desliza ocupan toda la ventana. */
+.gpage-c{display:contents}
+.dback{display:none}
+html.desk .scr:not(.npd){max-width:none;box-shadow:none}
+html.desk .scr:not(.npd) .fv>.stage{scrollbar-width:none}
+html.desk .scr:not(.npd) .fv>.stage::-webkit-scrollbar{display:none}
+html.desk .scr:not(.npd) .fvl,html.desk .spage-in,html.desk .gpage-c{width:390px;margin-left:calc(var(--cx) - 195px*var(--k));transform:scale(var(--k));transform-origin:0 0}
+/* páginas de fondo neutro (Mis estilos, Buscar) */
+html.desk .gpage>.gpage-in{display:block;padding:0}
+html.desk .gpage-c{display:flex;flex-direction:column;gap:14px;padding:20px 16px 60px}
+html.desk .spage-in{padding:20px 16px 60px}
+html.desk .gpage>.gpage-in,html.desk .spage{scrollbar-width:none}
+html.desk .gpage>.gpage-in::-webkit-scrollbar,html.desk .spage::-webkit-scrollbar{display:none}
+html.desk .gsview .ssh-demo{height:clamp(220px,calc(100dvh/var(--k) - 470px),480px)}
+html.desk .snone{min-height:calc(100dvh/var(--k) - 80px)}
+/* con el mouse no se desliza de costado: las filas se acomodan en varios renglones */
+html.desk .gsrow,html.desk .spage .grow-x,html.desk .ssh-chips,html.desk .npd .nprow{flex-wrap:wrap;overflow-x:visible}
+html.desk .wfonts{flex-wrap:wrap;overflow:hidden auto;max-height:100px}
+
+/* los menús de los costados */
+.dnav,.dpanel{position:fixed;z-index:20;top:16px;color:#fff;font:15px/1.45 var(--ui)}
+.dnav button,.dpanel button{font-family:var(--ui)}
+.dnav a{color:inherit;text-decoration:none}
+.dnav :focus-visible,.dpanel :focus-visible{outline:2px dashed #fff;outline-offset:3px}
+.dnav{left:16px;width:232px;padding:10px;border-radius:30px;color:rgba(255,255,255,.62);display:flex;flex-direction:column;gap:4px;max-height:calc(100dvh - 32px);overflow-y:auto;scrollbar-width:none}
+.dnav::-webkit-scrollbar{display:none}
+.dnav .logo{height:60px;flex:none;display:flex;align-items:center;padding:0 16px;color:#fff;font-size:32px}
+.dnav>a{height:52px;flex:none;border-radius:26px;padding:0 16px;display:flex;align-items:center;gap:14px;font-size:16px;font-weight:600}
+.dnav>a:hover{color:#fff}
+.dnav>a[aria-current=page]{color:#fff;background:rgba(255,255,255,.12)}
+.dnav>a svg{width:24px;height:24px;flex:none}
+.dnav .gav{margin-right:-4px}
+.dnav>a[aria-current=page] .gav{box-shadow:0 0 0 2px #fff}
+.dnav>.dpub{margin-top:6px;height:56px;border-radius:28px;justify-content:center;gap:8px;background:#fff;color:#101014;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.dnav>.dpub:hover{color:#101014}
+.desk-s .dnav{width:76px}
+.desk-s .dnav .logo{justify-content:center;padding:0;font-size:34px}
+.desk-s .dnav>a{padding:0;justify-content:center}
+.desk-s .dnav .gav{margin:0}
+
+.dpanel{right:16px;bottom:16px;width:340px;display:flex;flex-direction:column;gap:12px;pointer-events:none}
+.desk-s .dpanel{width:300px}
+.dpanel>*>*,.dpanel>.dcard{pointer-events:auto}
+.dpanel .gbar{position:relative;z-index:auto}
+.dtops{flex:none;display:flex;flex-direction:column;gap:12px;position:relative;z-index:2}
+.dtops:empty{display:none}
+.dbody{flex:1;min-height:0;display:flex;flex-direction:column}
+.dbody[hidden]{display:none}
+.dbar{height:56px;border-radius:28px;padding:0 6px;display:flex;align-items:center;gap:6px}
+.dbar .gside:empty,.dbar span.gib{display:none}
+.dbar .gside{min-width:0}
+.dbar .gmid:empty{display:none}
+.dbar .gmid{justify-content:flex-start}
+.dbar .gtitle{padding:0 10px 0 2px}
+.dbar .gside:first-child:empty+.gmid .gtitle,.dbar .gside:has(>span.gib)+.gmid .gtitle{padding-left:14px}
+.dbar .gside.r:has(.gseg){flex:1}
+.dbar .gseg{flex:1;padding:0;background:none;gap:4px}
+.dbar .gseg button{flex:1;height:44px;border-radius:22px;padding:0 6px;font-size:15px}
+.desk-s .dbar .gseg button{font-size:14px}
+.gseg button:not([aria-pressed=true]):hover,.dbar .gib:hover{color:#fff}
+
+/* lo de abajo del panel */
+.dcard{border-radius:28px;display:flex;flex-direction:column}
+.dstyle{flex:none;max-height:100%;overflow-y:auto;scrollbar-width:none;padding:18px;gap:14px;background:rgba(16,16,20,.78)}
+.dstyle-in{display:flex;flex-direction:column;gap:14px}
+.dstyle .ssh-name h2{font-size:20px;line-height:1.25;overflow-wrap:anywhere}
+.dstyle .ssh-name{gap:3px}
+.dstyle-l{display:flex;align-items:center;gap:12px}
+.dstyle-c{display:flex;gap:6px}
+.dstyle-c i{width:20px;height:20px;border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
+.dstyle-f{font-size:19px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dstyle-n{font-size:14px;color:rgba(255,255,255,.72)}
+.dstyle-n b{color:#fff}
+.dstyle-b{display:flex;gap:8px}
+.dstyle-b .gbtn:first-child{flex:1}
+.desk-s .dstyle-b .gbtn{padding:0 12px;font-size:14px}
+.dsheet{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:6px 18px 18px;gap:14px;background:var(--sheet);outline:none!important}
+.dsheet::-webkit-scrollbar,.dstyle::-webkit-scrollbar{display:none}
+.dsheet>*{flex:none}
+.dsheet-h{display:flex;align-items:center;justify-content:space-between}
+.dsheet-h .gib{margin-right:-10px}
+.dsheet .ssh-demo{height:clamp(220px,calc(100dvh - 560px),420px)}
+.dsheet .ssh-chips,.dsheet .grow-x{margin:0;padding:0}
+.dsheet .ssh-acts{flex-wrap:wrap}
+.dsheet .ssh-acts .gbtn{flex:1 1 auto;font-size:14px}
+.gbtn:hover:not(:disabled):not(.light):not(.danger):not(.on){background:rgba(255,255,255,.16)}
+
+/* hojas y menús: diálogos centrados, con un "×" */
+.gmenu-d{display:flex;flex-direction:column;gap:8px}
+.gbtn.no{color:#ff8a75}
+html.desk .gsheet{align-items:center;padding:24px;z-index:40}
+html.desk .genter{z-index:50}
+html.desk .gsheet-in{position:relative;max-width:420px;max-height:calc(100dvh - 48px);border-radius:28px;padding:22px 24px 24px;box-shadow:0 24px 80px rgba(0,0,0,.5)}
+html.desk .gsheet-in .ghandle{position:absolute;z-index:1;top:10px;right:10px;width:44px;height:44px;color:#fff}
+html.desk .gsheet-in .ghandle svg{width:20px;height:20px}
+html.desk .gsheet-in>.gh2{padding-right:40px}
+html.desk .genter .ghandle{display:none}
+html.desk .genter .gsheet-in{box-shadow:0 24px 80px rgba(0,0,0,.5)}
+html.desk .gname{inset:0;margin:auto;width:420px;max-width:none;height:min(660px,calc(100dvh - 48px));border-radius:28px;overflow:hidden;box-shadow:0 0 0 100vmax rgba(8,8,12,.5)}
+html.desk .gtoast{top:24px}
+
+/* Nuevo post y citar: una columna de 390 px sobre la vista en la que se estaba, atenuada */
+html.desk .npd{left:calc(50% - 195px);right:auto;width:390px;margin:0;box-shadow:0 0 80px rgba(0,0,0,.5)}
+html.desk .dback{display:block;position:fixed;inset:0;overflow:hidden}
+html.desk .dback *{animation:none!important;transition:none!important;view-transition-name:none!important;pointer-events:none}
+html.desk .dback>i{position:absolute;inset:0;z-index:30;background:rgba(8,8,12,.62)}
+/* responder, en su lugar: la barra para escribir, al pie de la columna escalada */
+html.desk .scr:not(.npd)>.wbar{left:var(--cx);right:auto;width:390px;margin-left:-195px;transform:scale(var(--k));transform-origin:50% 100%;padding-bottom:12px}
+
+/* ---------- transiciones ----------
+   La barra y el panel no se van ni vuelven: lo que cambia en ellos se funde en su lugar. La columna hace las del celular. */
+.dnav{view-transition-name:dnav}
+.dtops>.dbar:not(.sfield){view-transition-name:dtop}
+.dtops .dbar.sfield{view-transition-name:dfield}
+.dpanel .dcard{view-transition-name:dbody}
+::view-transition-group(dnav),::view-transition-group(dtop),::view-transition-group(dfield),::view-transition-group(dbody){z-index:8}
+html.vtp-dnav::view-transition-group(dnav),html.vtp-dtop::view-transition-group(dtop),html.vtp-dfield::view-transition-group(dfield),html.vtp-dbody::view-transition-group(dbody),
+html.vto-dtop::view-transition-old(dtop):only-child,html.vto-dtop::view-transition-new(dtop):only-child,html.vto-dfield::view-transition-old(dfield):only-child,html.vto-dfield::view-transition-new(dfield):only-child,html.vto-dbody::view-transition-old(dbody):only-child,html.vto-dbody::view-transition-new(dbody):only-child{-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-radius:28px;overflow:hidden}
+html.vtp-dnav::view-transition-group(dnav){border-radius:30px}
+::view-transition-old(dbody),::view-transition-new(dbody){height:100%;object-fit:none;object-position:top}
+/* lo que se abre encima de todo (vt.js, opts.flat): sube o baja entero; lo de atrás es una sola imagen que se funde */
+html.vt-flat body *:not(.npd):not(.ded){view-transition-name:none!important}
+html.vt-flat .npd{view-transition-name:dcol!important}
+html.vt-flat .ded{view-transition-name:dedit!important}
+::view-transition-group(dcol){z-index:10}
+::view-transition-group(dedit){z-index:11}
+@media (prefers-reduced-motion:no-preference){
+  ::view-transition-new(dcol):only-child,::view-transition-new(dedit):only-child{animation:var(--vt-in) var(--vt-e) both vt-dup}
+  ::view-transition-old(dcol):only-child,::view-transition-old(dedit):only-child{animation:var(--vt-out) var(--vt-e) both vt-drop}
+  .dstyle-in{animation:.22s ease-out both g-fade}
+  .dsheet{animation:.22s ease-out both g-fade}
+  html.vting .dstyle-in,html.vting .dsheet{animation:none}
+  html.desk .gsheet-in,html.desk .gname{animation:.26s cubic-bezier(.22,.9,.24,1) both d-pop}
+}
+@keyframes vt-dup{from{opacity:0;transform:translateY(90px)}}
+@keyframes d-pop{from{opacity:0;transform:translateY(14px) scale(.97)}}
+
+/* Buscar: el campo, las pestañas y los filtros, en el panel */
+.dpanel{--edge:0px}
+.dtops>.dfield-w{order:-1;position:relative;z-index:2}
+.dfield-w .sfield{height:56px;border-radius:28px;padding:0 6px 0 18px;z-index:2}
+.dfield-w .sdim{position:fixed;background:none;z-index:1}
+.dfield-w .ssug{box-shadow:0 18px 50px rgba(0,0,0,.45);position:absolute;z-index:3;top:64px;left:0;right:0;max-height:calc(100dvh - 110px);background:rgba(30,30,37,.97)}
+.dpanel .sfield input:focus-visible{outline:none}
+.dbar:not(.sfield):has(.gside.r>button) .gseg button{font-size:14px;padding:0 2px}
+.dfilters{flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:14px 18px 20px;gap:20px;background:rgba(16,16,20,.84)}
+.dfilters::-webkit-scrollbar{display:none}
+.dfilters>*{flex:none}
+.dfilters-h{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin-bottom:-10px}
+.dfilters-h h2{margin:0;font-size:17px;font-weight:700}
+.dfilters .glink{align-self:auto}
+.dfilters .glink:hover{color:#fff}
+.dfilters .sactives{display:flex;flex-wrap:wrap;gap:6px}
+.dfilters .sact,.dfilters .sact button{height:36px}
+.dfilters .sact{border-radius:18px;max-width:100%}
+.dfilters .grow-x{flex-wrap:wrap;overflow:visible}
+.dfilters .scol{margin:0 -6px!important;padding:0!important}
+.dfilters .sfon{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 6px}
+.dfilters .sfon button{width:auto!important}
+.dfilters .sorder{flex-wrap:wrap}
+.dfilters button:focus-visible{outline-offset:1px}
+.dmore{display:flex;align-items:center;gap:8px;height:44px;margin:-6px 0;padding:0;border:0;background:none;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.dmore svg{width:20px;height:20px;margin-left:auto}
+.dmore[aria-expanded=true] svg{transform:rotate(180deg)}
+.dmore b{min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#fff;color:#141418;font-size:12px;line-height:20px;text-align:center}
+.spills button:not([aria-pressed=true]):hover,.sshp button:not([aria-pressed=true]):hover,.sfon button:not([aria-pressed=true]):hover i{background:rgba(255,255,255,.18)}
+
+/* sobre el fondo neutro (Mis estilos, las páginas de Buscar), el vidrio es más claro, como en el celular */
+#root:has(>.gpage) .dnav,#root:has(>.gpage) .dpanel .gbar,#root:has(>.gsearch>.spage) .dnav,#root:has(>.gsearch>.spage) .dpanel .gbar{background:rgba(40,40,48,.88)}
+html.desk .npd *{scrollbar-width:none}
+html.desk .npd ::-webkit-scrollbar{display:none}

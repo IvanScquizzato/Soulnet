@@ -81,6 +81,9 @@ build blur_frag blur.frag frag
 # (novena prueba, vdyn) la pasada que agranda
 build up_vert up.vert vert
 build up_frag up.frag frag
+# (decimoquinta prueba, vritmo) la copia de la textura de un post
+build copy_vert copy.vert vert
+build copy_frag copy.frag frag
 wait
 if [ -f "$TMP/fallos" ]; then
   while read -r n; do echo "ERROR en $n:"; cat "$TMP/$n.log"; done < "$TMP/fallos"

@@ -239,6 +239,53 @@ export function unionesPost(seed) {
   return { s, runs: cleanRuns([{ t: words(r, 60) + '\n'.repeat(18), s: 'base' }]), assets: { a1: TEST_PNG, a2: FINE_PNG }, gallery: null, media: null };
 }
 
+// (lo que se mueve igual, junto) adornos copiados con la misma animación y encimados, como en un post armado a mano. Cada
+// post usa un efecto (i % 9) solo o con otro. Los que giran o escalan son concéntricos; los que se corren, no. Tienen que
+// juntarse todas las tandas menos las de rainbow y las del final del post: la misma animación con otro centro, con otra
+// duración y con blink.
+// La foto es la lisa (a1): la de líneas de 1 px (a2) cambia mucho con un corrimiento de menos de un píxel y tapa lo demás.
+export const JUNTOS_FX = ['float', 'sway', 'orbit', 'rock', 'spin', 'pulse', 'stretch', 'float', 'rainbow'];
+export function juntosPost(i) {
+  const r = rng(800 + i);
+  let id = 0;
+  const layers = [];
+  const add = (o) => { const l = { id: 'e' + ++id, anims: [], soft: 0, shape: 'rect', ...o }; layers.push(l); return l; };
+  const fx = JUNTOS_FX[i % 9];
+  const an = (f, per) => ({ fx: f, by: ['time', 'both', 'scroll'][i % 3], amt: 0.7, per, cyc: 1 });
+  const lista = (per) => [an(fx, per), ...(i % 9 === 7 ? [an('rock', per + 1)] : []), ...(i >= 9 && fx !== 'sway' ? [an('sway', per + 2)] : [])];
+  const centro = ['rock', 'spin', 'pulse', 'stretch'].includes(fx) || i % 9 === 7;
+  add({ space: 'feed', kind: 'fig', color: '#1d1a52', x: 0.5, y: 0.5, w: 1.3, h: 1.3 });
+  add({ space: 'post', kind: 'fig', color: '#f1ede2', x: 0.5, y: 0.5, w: 1, h: 1 });
+  // una tanda: una figura, una textura, una foto, un texto, un grupo y una figura con algo adentro
+  const tanda = (up, x, y, w, h, anims) => {
+    const at = (dx, dy, k) => ({ ...up, x: centro ? x : x + dx * w, y: centro ? y : y + dy * h, w: w * k, h: h * k, anims: anims.map((a) => ({ ...a })) });
+    add({ ...at(0, 0, 1), kind: 'fig', shape: r.pick(SHAPEK), color: r.pick(PAL) });
+    add({ ...at(0.1, 0.05, 0.9), kind: 'tex', tex: r.pick(TEXK), shape: 'circle', color: r.pick(PAL), alpha: 0.7, scale: 14 });
+    add({ ...at(-0.1, 0.05, 0.6), kind: 'image', src: 'a1', fit: 'cover', shape: r.pick(SHAPEK) });
+    const g = add({ ...at(0.05, -0.05, 0.6), kind: 'group', color: r.pick(PAL), ts: 'base' });
+    add({ in: g.id, kind: 'fig', shape: 'star', color: r.pick(PAL), x: 0.3, y: 0.4, w: 0.5, h: 0.6 });
+    add({ in: g.id, kind: 'fig', shape: 'circle', color: r.pick(PAL), x: 0.7, y: 0.6, w: 0.5, h: 0.5 });
+    const c = add({ ...at(0, 0.1, 0.4), kind: 'fig', shape: 'hex', color: r.pick(PAL) });
+    add({ in: c.id, kind: 'tex', tex: 'checker', color: '#ffffff', alpha: 0.6, scale: 10, x: 0.5, y: 0.5, w: 1, h: 1 });
+    add({ ...at(0, 0, 0.9), kind: 'text', text: 'COPIA', ts: 't1', align: 'center' });
+  };
+  tanda({ space: 'post' }, 0.3, 0.3, 0.42, 0.26, lista(4));
+  // dentro de un contenedor que se mueve por su cuenta
+  const box = add({ space: 'post', kind: 'fig', shape: 'circle', color: '#c6ebfc', x: 0.72, y: 0.36, w: 0.46, h: 0.4, anims: [{ fx: 'rock', by: 'time', amt: 0.4, per: 5, cyc: 1 }] });
+  tanda({ in: box.id }, 0.5, 0.5, 0.7, 0.6, lista(3));
+  tanda({ space: 'around', front: true }, 0.9, 0.95, 0.3, 0.2, lista(6));
+  // lo que no se junta
+  const no = (o) => add({ space: 'post', kind: 'fig', shape: 'circle', color: r.pick(PAL), y: 0.78, w: 0.16, h: 0.12, ...o });
+  no({ x: 0.2, anims: [an('spin', 4)] }); no({ x: 0.24, shape: 'star', anims: [an('spin', 4)] });
+  no({ x: 0.45, anims: [an('float', 3)] }); no({ x: 0.45, shape: 'star', anims: [an('float', 4)] });
+  no({ x: 0.7, anims: [an('blink', 3)] }); no({ x: 0.72, shape: 'star', anims: [an('blink', 3)] });
+  const s = clean({
+    ...DEF, font: 'inter', size: 18, text: '#16161a', layers, radius: 18, pad: 24,
+    textStyles: [{ id: 't1', name: 'Copia', font: 'archivo', scale: 1.3, color: '#16161a', bold: true, fx: ['none', '3d', 'outline', 'glow'][i % 4] }],
+  });
+  return { s, runs: cleanRuns([{ t: words(r, 40) + '\n'.repeat(16), s: 'base' }]), assets: { a1: TEST_PNG, a2: FINE_PNG }, gallery: null, media: null };
+}
+
 // Feeds de la prueba. Cada post: { key, name, handle, time, likes, comments, s, runs, assets, gallery, media }
 export const SWEEP = [20, 40, 80, 160, 320];
 export const FEEDS = {
@@ -265,6 +312,7 @@ export function feed(id) {
   if (id === 'ventanas') return Array.from({ length: 30 }, (_, i) => ({ key: 'w' + i, ...meta(i), ...ventanasPost(600 + i) }));
   if (id === 'samples') return samples().map((p, i) => ({ key: 's' + i, ...p }));
   if (id === 'capas') return Array.from({ length: 12 }, (_, i) => ({ key: 'c' + i, ...meta(i), ...capasPost(500 + i) }));
+  if (id === 'juntos') return Array.from({ length: 18 }, (_, i) => ({ key: 'j' + i, ...meta(i), ...juntosPost(i) }));
   if (id === 'uniones') return Array.from({ length: 12 }, (_, i) => ({ key: 'n' + i, ...meta(i), ...unionesPost(700 + i) }));
   if (id === 'imgs') return [0, 1].map((i) => ({ key: 'i' + i, ...meta(i), ...imgsPost(i) }));
   if (id === 'uno') return [{ key: 'u0', ...meta(0), ...extremo(200) }];

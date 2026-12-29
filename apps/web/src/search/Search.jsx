@@ -1,23 +1,27 @@
 // Buscar (docs/busqueda.md): posts, perfiles y estilos, por texto y con filtros. Arriba, las pestañas; abajo, al alcance del
 // pulgar, el campo y la fila de filtros. La búsqueda vive en la ruta: una nueva es otro lugar en el historial; cambiar de
 // pestaña, de vista o de filtros reemplaza el actual.
+// En escritorio (docs/interfaz.md, "Escritorio") el campo, las pestañas y los filtros están en el panel de la derecha.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BY_FOLLOWED, SEARCH_MAX, SEARCH_TABS, cleanSearch, cleanText, countFilters, isEmptySearch, searchParams } from '@soulnet/model/search';
 import FeedView from '../app/FeedView.jsx';
 import { api, authCode } from '../app/api.js';
 import { handleOf, styleOf, toPost } from '../app/convert.js';
 import { useApp, usePostList } from '../app/ctx.js';
+import { useShell } from '../app/desk.js';
 import { useKeyboard } from '../app/dialog.js';
 import { reasonOf } from '../app/enter.js';
 import { go, rewrite } from '../app/router.js';
+import { PanelBody } from '../app/Shell.jsx';
 import { BottomNav, EnterPill, ErrorNote, I, ReplyTo, Seg, TopBar, feedItems } from '../app/ui.jsx';
 import { entryKey, useViewState } from '../app/viewstate.js';
-import { vt } from '../app/vt.js';
+import { vt, vtless } from '../app/vt.js';
 import { Row, ShapedAvatar, SmallStyle } from './bits.jsx';
 import { SEARCH } from './config.js';
 import Empty from './Empty.jsx';
 import FilterRow from './FilterRow.jsx';
-import FilterSheet from './FilterSheet.jsx';
+import FilterSheet, { FilterPanel } from './FilterSheet.jsx';
 import { tabName } from './labels.js';
 import { useNames } from './names.js';
 import Page from './Page.jsx';
@@ -43,14 +47,15 @@ async function fetchPage(s, cursor, signal) {
 // Cuánto tapan las barras, para centrar los posts en el espacio libre entre ellas.
 const freeView = (st) => {
   const r = st.getBoundingClientRect();
-  const a = document.querySelector('.gtop');
-  const b = document.querySelector('.sfilters');
+  const a = document.querySelector('.gsearch .gtop');
+  const b = document.querySelector('.gsearch .sfilters');
   return { top: a ? a.getBoundingClientRect().bottom - r.top : 0, bottom: b ? r.bottom - b.getBoundingClientRect().top : 0 };
 };
 
 export default function Search({ query }) {
   const app = useApp();
   const { me } = app;
+  const shell = useShell();
   const view = useRef(null); // FeedView o Page
   const saved = useViewState(() => ({ search: { s, list, posts, rows, epoch: epoch.current, mem: memory(), at: view.current ? view.current.snap() : null } }));
   const back = saved && saved.search;
@@ -127,7 +132,7 @@ export default function Search({ query }) {
     const cur = sRef.current;
     if (pathOf(n) === pathOf(cur)) return;
     if (keyOf(n) !== keyOf(cur)) at.current = null;
-    vt(() => setS(n), dir);
+    if (dir) vt(() => setS(n), dir); else vtless(() => setS(n));
     rewrite(pathOf(n));
     remember(n);
   };
@@ -136,7 +141,9 @@ export default function Search({ query }) {
     const ix = (x) => SEARCH_TABS.findIndex((y) => y[0] === x);
     apply(inTab(s, t), ix(t) > ix(s.tab) ? 'fwd' : 'back');
   };
-  const clear = (id) => apply(id === 'orden' || id === 'like' ? edit(s, { [id]: null }) : withFilter(s, id, []));
+  // los filtros del panel se aplican al instante, sin transición: mientras dura, no se podría tocar el siguiente
+  const applyNow = (n) => apply(n, null);
+  const clear = (id) => apply(id === 'orden' || id === 'like' ? edit(s, { [id]: null }) : withFilter(s, id, []), shell.on ? null : 'swap');
   const grid = s.vista === 'grilla';
   const turn = () => {
     const v = grid ? 'feed' : 'grilla';
@@ -206,6 +213,9 @@ export default function Search({ query }) {
     if (!checked.current) { checked.current = true; on(); }
     return () => window.removeEventListener('popstate', on);
   }, []);
+
+  // se pasó a la interfaz de escritorio con una hoja abierta: los filtros están en el panel
+  useEffect(() => { if (shell.on && ovRef.current && ovRef.current.kind === 'sheet') close(); }, [shell.on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openSheet = (only) => { setDraft(s); open({ kind: 'sheet', only }); };
 
@@ -293,6 +303,26 @@ export default function Search({ query }) {
   }
 
   const q = cleanText(txt);
+  const hints = writing && q && (
+    <div className="ssug gbar">
+      <Row strong icon={I.search(false)} title={`Buscar «${q}» en ${tabName(s.tab)}`} onClick={() => submit()} />
+      {got.users.length > 0 && <span className="gcap">Perfiles</span>}
+      {got.users.map((u) => <Row key={u.id} icon={<ShapedAvatar user={u} />} title={u.displayName} sub={handleOf(u)} onClick={() => close(() => go('/u/' + u.username))} />)}
+      {got.styles.length > 0 && <span className="gcap">Estilos</span>}
+      {got.styles.map((x) => <Row key={x.id} icon={<SmallStyle look={x.look} />} title={x.name} sub={'de ' + handleOf(x.author)} onClick={() => x.look && close(() => openStyle(x.look, x))} />)}
+    </div>
+  );
+  const field = (
+    <form className={'sfield gbar' + (shell.on ? ' dbar' : '')} role="search" onSubmit={submit}>
+      {I.search(false)}
+      <input
+        ref={input} type="text" inputMode="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} maxLength={SEARCH_MAX.text}
+        placeholder="Buscar en Soulnet" aria-label="Buscar en Soulnet" value={writing ? txt : s.q} onFocus={write} onChange={(e) => setTxt(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}
+      />
+      {(writing ? txt : s.q) && <button type="button" className="gib" aria-label="Borrar el texto" onMouseDown={(e) => e.preventDefault()} onClick={wipe}>{I.close}</button>}
+    </form>
+  );
   return (
     <div className="scr gsearch">
       {body}
@@ -306,29 +336,28 @@ export default function Search({ query }) {
       >
         <Seg items={SEARCH_TABS} value={s.tab} onChange={pickTab} label="Qué buscar" />
       </TopBar>
-      <FilterRow s={s} onOpen={openSheet} onClear={clear} />
+      {!shell.on && <FilterRow s={s} onOpen={openSheet} onClear={clear} />}
       <BottomNav me={me} at="search" />
-      {writing && <div className="sdim" onClick={() => close()} />}
-      <div className={'sfield-w' + (writing ? ' on' : '')} style={writing && kb ? { bottom: kb + 12 } : undefined}>
-        {writing && q && (
-          <div className="ssug gbar">
-            <Row strong icon={I.search(false)} title={`Buscar «${q}» en ${tabName(s.tab)}`} onClick={() => submit()} />
-            {got.users.length > 0 && <span className="gcap">Perfiles</span>}
-            {got.users.map((u) => <Row key={u.id} icon={<ShapedAvatar user={u} />} title={u.displayName} sub={handleOf(u)} onClick={() => close(() => go('/u/' + u.username))} />)}
-            {got.styles.length > 0 && <span className="gcap">Estilos</span>}
-            {got.styles.map((x) => <Row key={x.id} icon={<SmallStyle look={x.look} />} title={x.name} sub={'de ' + handleOf(x.author)} onClick={() => x.look && close(() => openStyle(x.look, x))} />)}
+      {shell.on ? (
+        <>
+          {shell.top && createPortal(
+            <div className="dfield-w">
+              {writing && <div className="sdim" onClick={() => close()} />}
+              {field}
+              {hints}
+            </div>, shell.top,
+          )}
+          <PanelBody><FilterPanel key={s.tab} s={s} onChange={applyNow} onClear={clear} /></PanelBody>
+        </>
+      ) : (
+        <>
+          {writing && <div className="sdim" onClick={() => close()} />}
+          <div className={'sfield-w' + (writing ? ' on' : '')} style={writing && kb ? { bottom: kb + 12 } : undefined}>
+            {hints}
+            {field}
           </div>
-        )}
-        <form className="sfield gbar" role="search" onSubmit={submit}>
-          {I.search(false)}
-          <input
-            ref={input} type="text" inputMode="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" spellCheck={false} maxLength={SEARCH_MAX.text}
-            placeholder="Buscar en Soulnet" aria-label="Buscar en Soulnet" value={writing ? txt : s.q} onFocus={write} onChange={(e) => setTxt(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}
-          />
-          {(writing ? txt : s.q) && <button type="button" className="gib" aria-label="Borrar el texto" onMouseDown={(e) => e.preventDefault()} onClick={wipe}>{I.close}</button>}
-        </form>
-      </div>
+        </>
+      )}
       {ov && ov.kind === 'sheet' && draft && <FilterSheet s={draft} only={ov.only} onChange={setDraft} onClose={() => close()} />}
     </div>
   );

@@ -1,0 +1,16 @@
+# Decimoquinta prueba, "El filtro de Vello" (docs/tecnologia.md): un programa suelto, sin la app ni la feed.
+[package]
+name = "vello-filtro"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+vello = { version = "=0.12.1", features = ["wgpu-profiler"] }
+wgpu-profiler = "0.28"
+pollster = "0.4"
+
+[profile.release]
+debug = false
+lto = "thin"

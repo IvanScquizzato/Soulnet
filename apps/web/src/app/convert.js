@@ -1,7 +1,8 @@
 // De lo que devuelve la API a lo que necesita el renderer. Todo estilo, texto y galería vuelve a pasar por el modelo
 // antes de dibujarse (principio 2), aunque el servidor ya lo haya limpiado.
-import { clean, cleanRuns, cleanGallery } from '@soulnet/model/clean';
+import { clean, cleanRuns, cleanGallery, userFonts } from '@soulnet/model/clean';
 import { MAX_BIO } from '@soulnet/model/constants';
+import { wantFonts } from '../render/fontreg.js';
 import { ref, refsOf } from './files.js';
 
 export const handleOf = (u) => '@' + u.username;
@@ -26,11 +27,22 @@ export const fmtCount = (n) => (n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 
 // Una versión de estilo con sus datos -> { s, assets }. Sus imágenes (a1 → id de archivo) pasan a referencias
 // "file:<id>", que se convierten en URLs firmadas al dibujar (files.js).
 export function styleOf(v) {
-  return { s: clean(v && v.data), assets: refsOf(v && v.images) };
+  return { s: cleanFonts(v && v.data), assets: refsOf(v && v.images) };
 }
+// (las fuentes agregadas que usa se piden si todavía no están)
+export function cleanFonts(data) {
+  const s = clean(data);
+  wantFonts(userFonts(s));
+  return s;
+}
+const runsOf = (a, max) => {
+  const runs = cleanRuns(a, max) || [];
+  wantFonts(runs.filter((r) => r.f).map((r) => r.f));
+  return runs;
+};
 
 // La bio de un usuario: texto con estilos. (Una de antes, guardada en el dispositivo, puede ser texto plano.)
-export const bioOf = (u) => cleanRuns(typeof u.bio === 'string' ? [{ t: u.bio, s: 'base' }] : u.bio, MAX_BIO) || [];
+export const bioOf = (u) => runsOf(typeof u.bio === 'string' ? [{ t: u.bio, s: 'base' }] : u.bio, MAX_BIO);
 
 // Lo que muestra la tarjeta de un perfil, aparte del estilo.
 export const profileUser = (u) => ({
@@ -51,14 +63,14 @@ export function toPost(p) {
   // el post al que responde, si vino con la respuesta (las respuestas de un perfil)
   if (p.replyTo) base.replyTo = toPost(p.replyTo);
   if (p.deleted) return { ...base, deleted: true, s: null };
-  const runs = cleanRuns(p.text) || [];
+  const runs = runsOf(p.text);
   const media = {};
   if (p.gallery) for (const it of p.gallery.items) media[it.id] = ref(it.file);
   return {
     ...base,
     deleted: false,
     // la versión llega del caché de versiones (api.js); si no se pudo conseguir, se dibuja con el estilo por defecto
-    s: clean(p.style && p.style.data),
+    s: cleanFonts(p.style && p.style.data),
     assets: refsOf(p.style && p.style.images),
     runs,
     gallery: cleanGallery(p.gallery, runs),

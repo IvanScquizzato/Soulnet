@@ -276,3 +276,225 @@ export function occOf(px, rw, rh, bpp, rot, cands, lx, ly, lw, lh, w, h) {
   }
   return null;
 }
+
+// ---------- (decimosexta prueba) ----------
+// vmesh3, mallas con los lados justos: un lado se queda solo si ahorra más píxeles de los que cuesta. Se saca, de a uno, el
+// lado que menos área suma al sacarlo (se prolongan los dos vecinos hasta que se cruzan), mientras esa área no pase de `th`
+// (px de la pantalla). Mínimo, 3 lados. m: la malla de meshOf; sx, sy: los px de la pantalla que mide la caja, sin animar.
+// El cruce tiene que caer adentro de la caja (afuera, la textura es de otra) y, con varias franjas, antes de la mitad del
+// espacio con la de al lado: si no, lo de una franja se dibujaría dos veces.
+export function meshReduce(m, sx, sy, th) {
+  'worklet';
+  if (!m || !(th > 0)) return m;
+  const np = m[0];
+  const K = sx * sy;
+  const lo = [];
+  const hi = [];
+  let o = 1;
+  for (let b = 0; b < np; b++) {
+    const n = m[o];
+    let a = Infinity;
+    let c = -Infinity;
+    for (let i = 0; i < n; i++) { const v = m[o + 2 + 2 * i]; if (v < a) a = v; if (v > c) c = v; }
+    lo.push(a);
+    hi.push(c);
+    o += 1 + 2 * n;
+  }
+  const out = [np];
+  o = 1;
+  for (let b = 0; b < np; b++) {
+    let n = m[o];
+    const X = [];
+    const Y = [];
+    for (let i = 0; i < n; i++) { X.push(m[o + 1 + 2 * i]); Y.push(m[o + 2 + 2 * i]); }
+    o += 1 + 2 * n;
+    const y0 = b > 0 ? (hi[b - 1] + lo[b]) / 2 : 0;
+    const y1 = b + 1 < np ? (hi[b] + lo[b + 1]) / 2 : 1;
+    while (n > 3) {
+      let best = Infinity;
+      let bi = -1;
+      let bx = 0;
+      let by = 0;
+      for (let i = 0; i < n; i++) {
+        const ia = (i + n - 1) % n;
+        const ic = (i + 1) % n;
+        const id = (i + 2) % n;
+        // el lado de b a c; los vecinos, de a a b y de d a c, prolongados
+        const rx = X[i] - X[ia];
+        const ry = Y[i] - Y[ia];
+        const qx = X[ic] - X[id];
+        const qy = Y[ic] - Y[id];
+        const ex = X[ic] - X[i];
+        const ey = Y[ic] - Y[i];
+        const d1 = rx * qy;
+        const d2 = ry * qx;
+        const det = d1 - d2;
+        if (Math.abs(det) < 1e-12) continue;
+        const t1 = ex * qy;
+        const t2 = ey * qx;
+        const t = (t1 - t2) / det;
+        const s1 = ex * ry;
+        const s2 = ey * rx;
+        const s = (s1 - s2) / det;
+        if (!(t >= 0) || !(s >= 0)) continue;
+        const tx = rx * t;
+        const ty = ry * t;
+        const px = X[i] + tx;
+        const py = Y[i] + ty;
+        if (px < 0 || px > 1 || py < y0 || py > y1) continue;
+        const a1 = tx * ey;
+        const a2 = ty * ex;
+        // (para adentro, en un vértice que quedó apenas cóncavo al acotarlo a la caja: no, porque sacaría área)
+        if (a1 - a2 < -1e-12) continue;
+        const ar = (Math.abs(a1 - a2) / 2) * K;
+        if (ar < best) { best = ar; bi = i; bx = px; by = py; }
+      }
+      if (bi < 0 || !(best <= th)) break;
+      const ic = (bi + 1) % n;
+      X[bi] = bx;
+      Y[bi] = by;
+      X.splice(ic, 1);
+      Y.splice(ic, 1);
+      n--;
+    }
+    out.push(n);
+    for (let i = 0; i < n; i++) out.push(X[i], Y[i]);
+  }
+  return out;
+}
+
+// vnucleo, la malla interior: solo píxeles del todo opacos (alfa 254 o más)
+const CDIRS = 128;
+const CV = 16;
+export function coreDirs() {
+  'worklet';
+  const cs = [];
+  const sn = [];
+  for (let j = 0; j < CDIRS; j++) { const a = (2 * Math.PI * j) / CDIRS; cs.push(Math.cos(a)); sn.push(Math.sin(a)); }
+  return { cs, sn };
+}
+// ¿Todos los píxeles que toca el filtrado de un triángulo (x, y en píxeles) son opacos?
+function solidTri(px, w, h, bpp, off, x0, y0, x1, y1, x2, y2) {
+  'worklet';
+  const X = [x0, x1, x2];
+  const Y = [y0, y1, y2];
+  const v0 = Math.min(y0, y1, y2);
+  const v1 = Math.max(y0, y1, y2);
+  const r0 = Math.floor(v0 - 0.5);
+  const r1 = Math.ceil(v1 + 0.5);
+  if (r0 < 0 || r1 > h) return false;
+  for (let y = r0; y < r1; y++) {
+    const ya = y - 0.5;
+    const yb = y + 1.5;
+    let xa = Infinity;
+    let xb = -Infinity;
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      if (Y[i] >= ya && Y[i] <= yb) { if (X[i] < xa) xa = X[i]; if (X[i] > xb) xb = X[i]; }
+      for (let k = 0; k < 2; k++) {
+        const yy = k ? yb : ya;
+        const q1 = Y[i] - yy;
+        const q2 = Y[j] - yy;
+        if (q1 * q2 < 0) {
+          const num = (X[j] - X[i]) * (yy - Y[i]);
+          const x = X[i] + num / (Y[j] - Y[i]);
+          if (x < xa) xa = x;
+          if (x > xb) xb = x;
+        }
+      }
+    }
+    if (xa > xb) continue;
+    const c0 = Math.floor(xa - 0.5);
+    const c1 = Math.ceil(xb + 0.5);
+    if (c0 < 0 || c1 > w) return false;
+    for (let x = c0; x < c1; x++) if (px[(y * w + x) * bpp + off] < 254) return false;
+  }
+  return true;
+}
+function solidRect(px, w, h, bpp, off, x0, y0, x1, y1) {
+  'worklet';
+  const c0 = Math.floor(x0 - 0.5);
+  const c1 = Math.ceil(x1 + 0.5);
+  const r0 = Math.floor(y0 - 0.5);
+  const r1 = Math.ceil(y1 + 0.5);
+  if (c0 < 0 || r0 < 0 || c1 > w || r1 > h) return false;
+  // (primero el borde, que casi siempre es lo que falla)
+  for (let x = c0; x < c1; x++) if (px[(r0 * w + x) * bpp + off] < 254 || px[((r1 - 1) * w + x) * bpp + off] < 254) return false;
+  for (let y = r0; y < r1; y++) for (let x = c0; x < c1; x++) if (px[(y * w + x) * bpp + off] < 254) return false;
+  return true;
+}
+// La malla interior de una caja (w × h píxeles, sin girar): desde el centro de lo opaco se avanza en 128 direcciones hasta
+// donde deja de serlo, menos 1 texel; 16 vértices, cada uno con la distancia más corta de las direcciones de alrededor (4 de
+// cada lado). Se comprueba entera; si un píxel no es opaco, se achica un 10 %, hasta 3 veces. minA: lo mínimo que tiene que
+// medir (px de la pantalla) para que valga la pena. Además, el rectángulo opaco con el mismo centro (vfondoc).
+// Devuelve lo que se agrega al final de la malla: [-2, 16, cu, cv, u, v, … ] y [-3, u0, v0, u1, v1] (cada uno, si lo hay).
+export function coreOf(px, w, h, bpp, sx, sy, minA) {
+  'worklet';
+  const off = bpp === 4 ? 3 : 0;
+  let n = 0;
+  let mx = 0;
+  let my = 0;
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) if (px[(y * w + x) * bpp + off] >= 254) { n++; mx += x; my += y; }
+  const out = [];
+  if (!n) return out;
+  const cx = Math.floor(mx / n) + 0.5;
+  const cy = Math.floor(my / n) + 0.5;
+  if (px[((cy - 0.5) * w + (cx - 0.5)) * bpp + off] < 254) return out;
+  const { cs, sn } = coreDirs();
+  const r = [];
+  for (let j = 0; j < CDIRS; j++) {
+    let t = 0;
+    for (;;) {
+      const fx = cs[j] * t;
+      const fy = sn[j] * t;
+      const X = Math.floor(cx + fx);
+      const Y = Math.floor(cy + fy);
+      if (X < 0 || Y < 0 || X >= w || Y >= h || px[(Y * w + X) * bpp + off] < 254) break;
+      t += 0.5;
+    }
+    r.push(Math.max(0, t - 1));
+  }
+  const kx = sx / w;
+  const ky = sy / h;
+  const VX = [];
+  const VY = [];
+  for (let k = 0; k < CV; k++) {
+    let m = Infinity;
+    for (let q = -4; q <= 4; q++) { const v = r[(8 * k + q + CDIRS) % CDIRS]; if (v < m) m = v; }
+    const vx = cs[8 * k] * m;
+    const vy = sn[8 * k] * m;
+    VX.push(vx);
+    VY.push(vy);
+  }
+  for (let q = 0; q < 4; q++) {
+    let a = 0;
+    for (let k = 0; k < CV; k++) { const j = (k + 1) % CV; const p1 = VX[k] * VY[j]; const p2 = VX[j] * VY[k]; a += p1 - p2; }
+    if (!((Math.abs(a) / 2) * kx * ky >= minA)) break;
+    let ok = true;
+    for (let k = 0; ok && k < CV; k++) { const j = (k + 1) % CV; ok = solidTri(px, w, h, bpp, off, cx, cy, cx + VX[k], cy + VY[k], cx + VX[j], cy + VY[j]); }
+    if (ok) {
+      out.push(-2, CV, cx / w, cy / h);
+      for (let k = 0; k < CV; k++) { const X = cx + VX[k]; const Y = cy + VY[k]; out.push(X / w, Y / h); }
+      break;
+    }
+    for (let k = 0; k < CV; k++) { VX[k] *= 0.9; VY[k] *= 0.9; }
+  }
+  // el rectángulo
+  for (let q = 0; q < 26; q++) {
+    const g = q * 0.02;
+    const f = 1 - g;
+    const ra = r[64] * f;
+    const rb = r[0] * f;
+    const rc = r[96] * f;
+    const rd = r[32] * f;
+    const x0 = cx - ra;
+    const x1 = cx + rb;
+    const y0 = cy - rc;
+    const y1 = cy + rd;
+    if (!((x1 - x0) * (y1 - y0) * kx * ky >= minA)) break;
+    if (!solidRect(px, w, h, bpp, off, x0, y0, x1, y1)) continue;
+    out.push(-3, x0 / w, y0 / h, x1 / w, y1 / h);
+    break;
+  }
+  return out;
+}

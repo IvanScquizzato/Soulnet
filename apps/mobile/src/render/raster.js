@@ -56,7 +56,9 @@ export function drawSprite(c, d) {
   } else if (f === 'content') drawContent(c, [d.it]);
   else if (f === 'fondo') fondoBody(c, d.fd, d.bx, 1, 0, d.bf || null);
   else if (f === 'merged') {
-    // elementos quietos seguidos, en una sola caja (cada uno en su lugar dentro de su contenedor)
+    // elementos seguidos quietos o que se mueven igual, en una sola caja (cada uno en su lugar dentro de su contenedor; si
+    // se mueven, medida desde el centro del nodo con el que se mueven)
+    c.translate(-(d.ox || 0), -(d.oy || 0));
     for (let i = 0; i < d.list.length; i++) drawEl(c, { ...d.list[i], anims: null }, 0, 0, false);
   }
 }

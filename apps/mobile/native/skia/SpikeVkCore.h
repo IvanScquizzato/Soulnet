@@ -448,6 +448,7 @@ struct Swap {
 
 // una pasada: colores (formato, cargar o limpiar, capa al empezar y al terminar) y, si hay, profundidad y stencil
 struct RPDesc {
+  bool noLoad = false, noStore = false;  // (diagnóstico de la decimoquinta prueba: sin cargar o sin guardar)
   int nColor = 1;
   VkFormat cf[3] = {VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
   bool clear = true;
@@ -463,8 +464,8 @@ inline VkRenderPass makeRP(Dev &D, const RPDesc &r) {
     at[k].format = r.cf[k];
     at[k].samples = VK_SAMPLE_COUNT_1_BIT;
     const bool aux = r.tile && k > 0;
-    at[k].loadOp = aux ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : r.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-    at[k].storeOp = aux ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+    at[k].loadOp = aux || r.noLoad ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : r.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    at[k].storeOp = aux || r.noStore ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
     at[k].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     at[k].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     at[k].initialLayout = aux ? VK_IMAGE_LAYOUT_UNDEFINED : r.init;

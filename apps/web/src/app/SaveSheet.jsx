@@ -2,6 +2,7 @@
 // Y lo que hace guardar: crear un estilo con su versión 1 o una versión nueva de uno existente.
 import { useState } from 'react';
 import { api } from './api.js';
+import { cleanFonts } from './convert.js';
 import { ensureFile } from './upload.js';
 import { Sheet } from './ui.jsx';
 
@@ -19,6 +20,7 @@ export async function loadLib(base) {
   if (base && !list.some((x) => x.id === base.styleId)) {
     try { list.unshift(await api.style(base.styleId)); } catch { /* no se puede ver */ }
   }
+  for (const x of list) if (x.latest) cleanFonts(x.latest.data); // (pide las fuentes que falten)
   return list;
 }
 
@@ -28,6 +30,7 @@ export const forgetVersions = () => versions.clear();
 export async function loadVersion(styleId, n) {
   const k = styleId + ':' + n;
   if (!versions.has(k)) versions.set(k, await api.version(styleId, n));
+  cleanFonts(versions.get(k).data);
   return versions.get(k);
 }
 

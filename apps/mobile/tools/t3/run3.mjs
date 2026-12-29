@@ -24,8 +24,8 @@ const ROOT = new URL('../../', import.meta.url);
 const PHASE = process.argv[2] || 'p1';
 const T4 = PHASE.startsWith('p4');
 // (sexta prueba: las mismas condiciones que la quinta)
-const T5 = PHASE.startsWith('p5') || PHASE.startsWith('p6') || PHASE.startsWith('p7') || PHASE.startsWith('p8') || PHASE.startsWith('p9') || PHASE.startsWith('p10') || PHASE.startsWith('p11') || PHASE.startsWith('p12') || PHASE.startsWith('p13') || PHASE.startsWith('p14');
-const DIR = new URL((process.env.SN_DIR || (PHASE.startsWith('p14') ? 'results/t14' : PHASE.startsWith('p13') ? 'results/t13' : PHASE.startsWith('p12') ? 'results/t12' : PHASE.startsWith('p11') ? 'results/t11' : PHASE.startsWith('p10') ? 'results/t10' : PHASE.startsWith('p9') ? 'results/t9' : PHASE.startsWith('p8') ? 'results/t8' : PHASE.startsWith('p7q') ? 'results/t7q' : PHASE.startsWith('p7') ? 'results/t7' : PHASE.startsWith('p6') ? 'results/t6' : PHASE.startsWith('p5') ? 'results/t5' : PHASE.startsWith('p4q') ? 'results/t4q' : PHASE.startsWith('p4b') ? 'results/t4b' : T4 ? 'results/t4' : 'results/t3')) + '/', ROOT);
+const T5 = PHASE.startsWith('p5') || PHASE.startsWith('p6') || PHASE.startsWith('p7') || PHASE.startsWith('p8') || PHASE.startsWith('p9') || PHASE.startsWith('p10') || PHASE.startsWith('p11') || PHASE.startsWith('p12') || PHASE.startsWith('p13') || PHASE.startsWith('p14') || PHASE.startsWith('p15') || PHASE.startsWith('p16') || PHASE.startsWith('p17');
+const DIR = new URL((process.env.SN_DIR || (PHASE.startsWith('p17') ? 'results/t17' : PHASE.startsWith('p16') ? 'results/t16' : PHASE.startsWith('p15') ? 'results/t15' : PHASE.startsWith('p14') ? 'results/t14' : PHASE.startsWith('p13') ? 'results/t13' : PHASE.startsWith('p12') ? 'results/t12' : PHASE.startsWith('p11') ? 'results/t11' : PHASE.startsWith('p10') ? 'results/t10' : PHASE.startsWith('p9') ? 'results/t9' : PHASE.startsWith('p8') ? 'results/t8' : PHASE.startsWith('p7q') ? 'results/t7q' : PHASE.startsWith('p7') ? 'results/t7' : PHASE.startsWith('p6') ? 'results/t6' : PHASE.startsWith('p5') ? 'results/t5' : PHASE.startsWith('p4q') ? 'results/t4q' : PHASE.startsWith('p4b') ? 'results/t4b' : T4 ? 'results/t4' : 'results/t3')) + '/', ROOT);
 mkdirSync(DIR, { recursive: true });
 const STATE = new URL('state.json', DIR);
 const LOG = new URL('run.log', DIR);
@@ -76,25 +76,27 @@ async function ensureDevice() {
   for (let k = 0; ; k++) {
     if (online() && pickSerial()) return;
     log(`celular desconectado (intento ${k + 1}): reconecto`);
+    delete process.env.ANDROID_SERIAL; // (al volver puede ser otro puerto)
+    adb(['disconnect', `${dev.ip}:${dev.port}`], 8000); // (si quedó offline, connect no la rehace)
     adb(['connect', `${dev.ip}:${dev.port}`], 15000);
     await wait(2000);
-    if (online()) { log('reconectado'); return; }
+    if (online() && pickSerial()) { log('reconectado'); return; }
     // mDNS (la depuración inalámbrica se anuncia como _adb-tls-connect)
-    // solo el Moto g84 (su nombre de servicio): en la misma red puede anunciarse otro celular
+    // solo el Moto g84 (su nombre de servicio, `mdns` en device.json, que no se sube): en la misma red puede anunciarse otro celular
     const own = adb(['mdns', 'services'], 10000).split('\n').find((l) => dev.mdns && l.includes(dev.mdns) && l.includes('_adb-tls-connect'));
     const m = own && /(\d+\.\d+\.\d+\.\d+):(\d+)/.exec(own);
     if (m) {
       dev.ip = m[1]; dev.port = +m[2]; saveDev();
       adb(['connect', `${dev.ip}:${dev.port}`], 15000);
       await wait(2000);
-      if (online()) { log('reconectado por mDNS', dev.ip, dev.port); return; }
+      if (online() && pickSerial()) { log('reconectado por mDNS', dev.ip, dev.port); return; }
     }
     // el puerto cambia si se reinicia la depuración inalámbrica: se busca
     const open = (await scanPorts(dev.ip, 30000, 50000)).filter((p) => p !== dev.port);
     for (const p of open) {
       adb(['connect', `${dev.ip}:${p}`], 15000);
       await wait(1500);
-      if (online()) { dev.port = p; saveDev(); log('reconectado en otro puerto', p); return; }
+      if (online() && pickSerial()) { dev.port = p; saveDev(); log('reconectado en otro puerto', p); return; }
     }
     await wait(Math.min(300000, 30000 * (k + 1)));
   }
@@ -123,7 +125,7 @@ async function cool(maxMs = 4 * 60000) {
     await wait(20000);
     t = temp();
   }
-  if (t != null && t < restTemp) restTemp = t;
+  if (t != null && t < restTemp && !process.env.REST_TEMP) restTemp = t;
   return { temp: t, waitedS: Math.round((Date.now() - t0) / 1000), rest: restTemp };
 }
 
@@ -134,6 +136,7 @@ function battery() {
   const lv = /level: (\d+)/.exec(b);
   return { level: lv ? +lv[1] : null, powered: /(AC|USB|Wireless) powered: true/.test(b) };
 }
+let gateOn = false;
 async function batteryGate() {
   let warned = false;
   for (;;) {
@@ -148,9 +151,11 @@ async function batteryGate() {
       continue;
     }
     // (decimocuarta prueba, repetición: al revés, desenchufado y con más del 50 %; si se enchufa, espera)
-    if (['p14c', 'p14d', 'p14e', 'p14g'].includes(PHASE)) {
-      if (!b.powered && b.level > 50) { if (warned) log(`batería ${b.level}%, desenchufado: sigo`); return b; }
-      if (!warned) { log(b.powered ? 'enchufado: espero a que se desenchufe' : `batería ${b.level}%: espero más de 50 %`); warned = true; }
+    if (['p14c', 'p14d', 'p14e', 'p14g', 'p15', 'p15m', 'p15v', 'p16', 'p16fin', 'p17'].includes(PHASE)) {
+      // (decimosexta prueba: para empezar, 90 % o más; después, más del 50 %)
+      const min = PHASE === 'p16' && !gateOn && !S.order.some((x) => /^t16-.*-1a-/.test(x)) ? 89 : 50;
+      if (!b.powered && b.level > min) { gateOn = true; if (warned) log(`batería ${b.level}%, desenchufado: sigo`); return b; }
+      if (!warned) { log(b.powered ? 'enchufado: espero a que se desenchufe' : `batería ${b.level}%: espero más de ${min} %`); warned = true; }
       await wait(15000);
       await ensureDevice();
       continue;
@@ -3354,6 +3359,15 @@ const P14 = {
   async p14frec() { for (const i of (process.argv[3] || '1,2').split(',')) await nv14('varios', 60, 'tres', { k: `pruebaf${i}`, smp: 0 }); },
   async p14num() { delete S.num14; await num14(); report14(); },
   // la segunda tanda, con prepcpp
+  // (después de la decimoquinta) lo quieto, junto: los números y las cajas de C++ contra JavaScript, con cada variante
+  async pjunta() {
+    await ensureDevice();
+    for (const v of (process.env.JUNTA || 'nada,merge').split(',')) {
+      const r = await checkRun(new URL(`junta-num-${v}.json`, DIR), ['only=num14', `opts=${VM14},${OPT14.tres}${v === 'nada' ? '' : `,${v}`}`, `feeds=${process.env.JUNTA_F || 'samples,mezclada'}`, 'cap=160', 'watch=900'], 2400);
+      const k = (r.checks || []).find((x) => x.what === 'num14' || x.what === 'error');
+      log(`${v}: ${JSON.stringify(k ? { ok: k.ok, msg: k.msg, results: (k.results || []).map((x) => ({ feed: x.feed, ok: x.ok, posts: x.posts, els: x.els, juntos: x.juntos, juntosMov: x.juntosMov, juntas: x.juntas, mosaicos: x.mosaicos, nums: x.nums, max: x.max, badPosts: x.badPosts, bad: (x.bad || []).slice(0, 3), boxes: x.boxes, boxesBad: x.boxesBad, boxMax: x.boxMax, boxList: (x.boxList || []).slice(0, 3), parBad: x.parBad, ctlBad: x.ctlBad })) } : { msg: String(r.crash || 'no llegó') })}`);
+    }
+  },
   async p14b() {
     await ensureDevice();
     await batteryGate();
@@ -3494,12 +3508,797 @@ const P14 = {
   async p14() { await P14.p14a(); if (img14(['dos']).ok) await P14.p14b(); },
 };
 
+// ================= decimoquinta prueba (docs/tecnologia.md, "Decimoquinta prueba de rendimiento") =================
+// La base es la que aprobó la decimocuarta, a 120 Hz y con vlhalf (que queda para los posts a 120). Todo desenchufado,
+// salvo la verificación, que es de imagen y no mide tiempos.
+//   node tools/t3/run3.mjs p15check [feed,feed]   la verificación
+//   node tools/t3/run3.mjs p15                    todo (si la verificación ya está, la saltea)
+const B15 = 'tres.vlhalf';
+const NAME15 = { 120: 'todo a 120', r90: 'todo a 90', r80: 'todo a 80', r60: 'todo a 60', auto: 'automático', rap: 'automático + vrapido', adpf: 'automático + vadpf' };
+const OPT15 = { 120: '', r90: '.vritmo90', r80: '.vritmo80', r60: '.vritmo60', auto: '.vritmo', rap: '.vritmo.vrapido', adpf: '.vritmo.vadpf' };
+const opt15 = (n) => opt14(B15 + (OPT15[n] ?? `.${n}`));  // (en p15one, también opciones sueltas: vritmo60.vkd524288)
+const id15 = (f, n, k) => `t15-${f}-${n}-${k}`;
+// el ritmo de los posts, del registro por cuadro (la columna `ritmos`: post:ritmo|post:ritmo)
+function rit15(file, hz = 120) {
+  if (!existsSync(file)) return null;
+  const L = readFileSync(file, 'utf8').trim().split('\n');
+  const H = L.shift().split(',');
+  const c = Object.fromEntries(H.map((h, k) => [h, k]));
+  if (c.ritmos == null) return null;
+  const R = L.map((l) => l.split(','));
+  const N = R.length;
+  const num = (k) => R.map((r) => +r[c[k]]).filter((x) => !Number.isNaN(x) && x >= 0);
+  const avg = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+  const q = (v, p) => { const w = [...v].sort((a, b) => a - b); return w.length ? w[Math.min(w.length - 1, Math.floor(p * w.length))] : null; };
+  const sum = (k) => num(k).reduce((a, b) => a + b, 0);
+  const t = {};
+  let n = 0, min = 999;
+  for (const r of R) for (const x of (r[c.ritmos] || '').split('|').filter(Boolean)) { const h = +x.split(':')[1]; t[h] = (t[h] || 0) + 1; n++; min = Math.min(min, h); }
+  const pct = Object.fromEntries([120, 90, 80, 60].map((h) => [h, n ? +((100 * (t[h] || 0)) / n).toFixed(1) : null]));
+  const g = num('gpu');
+  return {
+    n: N, pct, min: n ? min : null, gpu: avg(g), med: q(g, 0.5), p95: q(g, 0.95), pintar: avg(num('g_pintar')), princ: avg(num('g_princ')), capas: avg(num('g_capas')), ritMs: avg(num('rit_ms')),
+    enteras: sum('enteras') / N, noEntran: sum('noentran'), cambiosS: (sum('cambios') / N) * hz, errores: sum('errores'), texturas: avg(num('texturas')), trabajo: avg(num('trabajo')),
+  };
+}
+async function m15(f, n, { ges = false, k = 'r1', secs = SECS, trace = false } = {}) {
+  const id = id15(f, n, k);
+  const base = new URL(id, DIR).pathname.replace(/^\/([A-Z]:)/, '$1');
+  const r = await measure(id, f, 'C', secs, { ...NEW, hz: 120, opt: opt15(n), cap: 160, ...(ges ? { ges: 12, ud: 0, fling: FLING12 } : { fling: 0 }), ...(trace ? { trace: base } : {}), ...(process.env.P15_DBG ? { dbg: process.env.P15_DBG } : {}) });
+  const j = S.jobs[id];
+  if (j && !j.fr && r && !r.crash) {
+    j.fr = frames10(new URL(`${id}.scroll.csv`, DIR), 120);
+    j.rit = rit15(new URL(`${id}.scroll.csv`, DIR));
+    try {
+      const raw = JSON.parse(readFileSync(new URL(`${id}.json`, DIR), 'utf8'));
+      j.arm = arm14(raw.scroll && raw.scroll.atlas && raw.scroll.atlas.arm);
+      if (ges) {
+        j.frF = frames10(new URL(`${id}.fling.csv`, DIR), 120);
+        j.ritF = rit15(new URL(`${id}.fling.csv`, DIR));
+        j.armF = arm14(raw.fling && raw.fling.atlas && raw.fling.atlas.arm);
+      }
+      j.mhz = raw.sys && raw.sys.scroll ? raw.sys.scroll.gpuMHz || null : null;
+      j.temp = [raw.before.batteryTemp, raw.after.batteryTemp, raw.before.battery, raw.after.battery];
+    } catch (e) { j.armErr = String(e && e.message); }
+    if (trace) j.traceSum = traceSummary(id);
+    save();
+  }
+  log(`  >> ${id}: ${JSON.stringify({ bajar: g15(j, 'bajar'), lanz: g15(j, 'lanz') })}`);
+  return r;
+}
+// un gesto de una corrida
+function g15(j, w) {
+  const fr = j && (w === 'lanz' ? j.frF : j.fr), rt = j && (w === 'lanz' ? j.ritF : j.rit), a = j && (w === 'lanz' ? j.armF : j.arm);
+  if (!fr) return null;
+  return {
+    drop: +fr.lostPct.toFixed(2), gpu: rt ? +rt.gpu.toFixed(2) : null, p95: rt && +rt.p95.toFixed(2), pintar: rt && rt.pintar != null ? +rt.pintar.toFixed(2) : null, princ: rt && +rt.princ.toFixed(2),
+    pct: rt && rt.pct, min: rt && rt.min, cambiosS: rt && +rt.cambiosS.toFixed(2), noEntran: rt && rt.noEntran, errores: rt && rt.errores, texturas: rt && rt.texturas != null ? +rt.texturas.toFixed(1) : null, enteras: rt && +rt.enteras.toFixed(3),
+    why: fr.why, gone: a ? a.gones : null, vac: a ? a.empty : null, nd: a && a.t13 ? Math.round(a.t13.ndMax) : null, nd100: a && a.t13 ? a.t13.nd100 : null,
+  };
+}
+// ---------- la verificación ----------
+const PHONE_IMG15 = '/sdcard/Android/data/com.soulnet.spike3/files/t15';
+const OP15 = ['vritmo90', 'vritmo80', 'vritmo60', 'vritmo'];
+const FD15 = process.env.P15_FD ? process.env.P15_FD.split(',') : ['mezclada', 'extrema', 'varios', 'capas'];
+async function check15(solo = null) {
+  S.chk15 = S.chk15 || {};
+  const imgDir = new URL('imagenes/', DIR);
+  mkdirSync(imgDir, { recursive: true });
+  const { lineas } = await import('../t12/lineas.mjs');
+  const p = (x) => new URL(x, imgDir).pathname.replace(/^\/([A-Z]:)/, '$1');
+  for (const f of FD15) {
+    if (solo ? !solo.includes(f) : S.chk15[f]) continue;
+    log(`▶ verificación: ${f}`);
+    await ensureDevice();
+    const dir = `${PHONE_IMG15}-${f}`;
+    sh('rm', '-rf', dir);
+    const r = await checkRun(new URL(`t15-check-${f}.json`, DIR), ['img=1', 'only=img', `feeds=${f}`, 'imodes=ui', `base=${VM14},${OPT14.tres}`, `iopts=${process.env.P15_OPTS || [...OP15, 'vnada'].join(',')}`, `dir=${dir}`, `ks=${process.env.P15_KS || KS_IMG}`, 'cap=160', 'watch=900'], 3000);
+    const k = (r.checks || []).find((x) => x.what === 'imagen');
+    if (!k) { log(`  ${f}: no llegó (${String(r.crash || JSON.stringify(r.checks)).slice(0, 300)})`); continue; }
+    mkdirSync(new URL(`${f}/`, imgDir), { recursive: true });
+    adb(['pull', `${dir}/.`, p(`${f}/`)], 300000);
+    const L = k.results.filter((x) => x.opt !== 'inc').map((x) => ({
+      opt: x.opt, at: x.at, w: x.w, h: x.h, diff: x.diff, maxDelta: x.maxDelta, cmp: !!x.cmpOk, listo: !!(x.snap && x.snap.settled && x.snap.settled.ok), rit: (x.snap && x.snap.rit) || null,
+      file: `${f}/${f}-ui-${typeof x.at === 'number' ? Math.round(x.at * 100) : x.at}-${x.opt}`,
+    }));
+    for (const x of L) {
+      const a = p(`${x.file.slice(0, -x.opt.length)}inc.png`), b = p(`${x.file}.png`);
+      if (!existsSync(a) || !existsSync(b)) continue;
+      const l = await lineas(a, b, 2);
+      Object.assign(x, { mas1: l.mas1, mas3: l.mas3, lin: l.lineas.length });
+    }
+    S.chk15[f] = L;
+    save();
+    log(`  ${f}: ${L.map((x) => `${x.opt}@${x.at} >1 ${x.mas1} >3 ${x.mas3} rectas ${x.lin}${x.listo ? '' : ' (sin terminar)'}${x.rit ? ` ${JSON.stringify(x.rit)}` : ''}`).join('\n    ')}`);
+  }
+  return judge15();
+}
+function judge15() {
+  const C = S.chk15 || {};
+  const n = (process.env.P15_KS || KS_IMG).split(',').length * FD15.length;
+  const o = {};
+  // la imagen, con el criterio de la decimotercera: como mucho el 0,1 % de los píxeles con más de 1 nivel, 10 con más de 3 y ninguna recta
+  const bien = (x) => x.cmp && x.listo && x.mas3 != null && x.mas1 <= 0.001 * x.w * x.h && x.mas3 <= 10 && x.lin === 0;
+  const mx = (L, f) => Math.max(0, ...L.map((x) => f(x) || 0));
+  const all = FD15.flatMap((f) => C[f] || []);
+  for (const op of [...OP15, 'vnada']) {
+    const L = all.filter((x) => x.opt === op);
+    o[op] = { ok: L.length === n && L.every(bien), n: L.length, de: n, mal: L.filter((x) => !bien(x)).map((x) => `${x.file} >1:${x.mas1} >3:${x.mas3} rectas:${x.lin}`), mas1: mx(L, (x) => x.mas1), mas3: mx(L, (x) => x.mas3), rectas: L.reduce((q, x) => q + (x.lin || 0), 0) };
+  }
+  const R = all.filter((x) => OP15.includes(x.opt));
+  const t = (k) => R.reduce((q, x) => q + ((x.rit && x.rit[k]) || 0), 0);
+  o.deslizar = { n: R.length, conDatos: R.filter((x) => x.rit).length, pasos: t('pasos'), pintadas: t('pintadas'), copiadas: t('copiadas'), sostenidas: t('sostenidas'), enteras: t('enteras'), distintas: t('distintas'), sinCubrir: t('sinCubrir'), incompletas: t('incompletas'), noEntran: t('noEntran') };
+  // (sin ninguna copia sostenida no se verificó nada)
+  o.deslizar.ok = R.length === n * OP15.length && R.every((x) => x.rit) && o.deslizar.sostenidas > 0 && !o.deslizar.distintas && !o.deslizar.sinCubrir && !o.deslizar.incompletas;
+  const cb = (x) => x.rit && x.rit.cambio && x.rit.cambio.masDe1 <= 0.1 && x.rit.cambio.masDe3 <= 10;
+  o.cambiar = { ok: R.length === n * OP15.length && R.every(cb), mal: R.filter((x) => !cb(x)).map((x) => `${x.file} ${JSON.stringify(x.rit && x.rit.cambio)}`), masDe1Pct: mx(R, (x) => x.rit && x.rit.cambio.masDe1), masDe3: mx(R, (x) => x.rit && x.rit.cambio.masDe3) };
+  o.ok = [...OP15, 'deslizar', 'cambiar'].every((k) => o[k].ok);
+  return o;
+}
+// ---------- el resumen ----------
+const K15 = (f) => (['extrema', 'mezclada'].includes(f) ? ['r1', 'r2', 'r3'] : ['r1']);
+function why15(n = 'auto') {
+  const o = [];
+  for (const [f, nm] of [['mezclada', 'Mezclada'], ['samples', 'los Ejemplos'], ['extrema', 'Toda extrema']]) {
+    const J = K15(f).map((k) => S.jobs[id15(f, n, k)]).filter((j) => j && j.fr);
+    if (J.length < K15(f).length) { o.push(`${nm}: faltan corridas`); continue; }
+    for (const [w, t] of [['bajar', 'al bajar'], ['lanz', 'en los lanzamientos']]) {
+      const G = J.map((j) => g15(j, w)).filter(Boolean);
+      if (G.length < J.length) { o.push(`${nm} ${t}: sin datos`); continue; }
+      const d = med(G.map((g) => g.drop));
+      if (!(d < 5)) o.push(`${nm} ${t}: ${d} % de cuadros perdidos`);
+      if (f !== 'extrema') { const p = med(G.map((g) => (g.pct ? g.pct[120] : 0))); if (!(p >= 90)) o.push(`${nm} ${t}: ${p} % del tiempo a 120`); }
+      else if (!G.every((g) => g.min >= 60)) o.push(`${nm} ${t}: un post por debajo de 60`);
+      const gone = G.reduce((q, g) => q + (g.gone || 0), 0);
+      if (gone || G.some((g) => g.gone == null)) o.push(`${nm} ${t}: ${gone} desapariciones`);
+    }
+  }
+  return o;
+}
+function report15() {
+  const f = (x, d = 1) => (x == null || Number.isNaN(x) ? '—' : typeof x === 'number' ? x.toFixed(d) : String(x));
+  const FN = { extrema: 'Toda extrema', mezclada: 'Mezclada', varios: 'Varios', samples: 'Ejemplos' };
+  const v = judge15();
+  const out = ['# Decimoquinta prueba de rendimiento (resultados)', '', `Base: \`${opt14(B15)}\`, 160 MB, 120 Hz.`, '', '## 0. Verificación', '', '```', JSON.stringify(v, null, 1), '```', ''];
+  const rows = S.order.filter((id) => id.startsWith('t15-') && S.jobs[id] && S.jobs[id].fr && !/calentar|prueba/.test(id));
+  out.push('## Las corridas', '', '| Corrida | gesto | perdidos | GPU media / p95 (ms) | pintar los posts | principal (con las copias) | % del tiempo a 120 / 90 / 80 / 60 | cambios por s | texturas | enteras por cuadro | no entraron | errores | por qué se perdieron (GPU / CPU / sin núcleo / pantalla) | desapariciones | más tiempo sin borrador (ms) | posts > 100 ms |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const id of rows) for (const w of ['bajar', 'lanz']) {
+    const g = g15(S.jobs[id], w);
+    if (!g) continue;
+    const [, fd, n, k] = id.split('-');
+    out.push(`| ${FN[fd] || fd}, ${NAME15[n]} (${k}) | ${w === 'lanz' ? 'lanzamientos' : 'bajar'} | ${f(g.drop, 2)} % | ${f(g.gpu, 2)} / ${f(g.p95, 2)} | ${f(g.pintar, 2)} | ${f(g.princ, 2)} | ${g.pct ? [120, 90, 80, 60].map((h) => f(g.pct[h])).join(' / ') : '—'} | ${f(g.cambiosS, 2)} | ${f(g.texturas)} | ${f(g.enteras, 3)} | ${g.noEntran ?? '—'} | ${g.errores ?? '—'} | ${['gpu', 'cpu', 'sinNucleo', 'pantalla'].map((x) => g.why[x]).join(' / ')} | ${g.gone ?? '—'} | ${g.nd ?? '—'} | ${g.nd100 ?? '—'} |`);
+  }
+  const md = S.jobs[id15('mezclada', 'auto', 'traza')];
+  if (md && md.traceSum) {
+    out.push('', '## 4. La traza de Mezclada', '', `| Hilo | CPU ms en ${md.traceSum.span} s | % | en núcleos grandes | MHz medios |`, '|---|---|---|---|---|', ...md.traceSum.threads.slice(0, 12).map((h) => `| ${h.name} | ${h.ms} | ${h.pct}% | ${h.bigPct}% | ${h.mhz ?? '—'} |`));
+    out.push('', '| Sección | Hilo | cantidad | mediana ms | p95 ms |', '|---|---|---|---|---|', ...md.traceSum.sn.map((x) => `| ${x.name} | ${x.thread} | ${x.n} | ${x.med} | ${x.p95} |`));
+  }
+  if (S.vello15) out.push('', '## 5. El filtro de Vello', '', '```', JSON.stringify(S.vello15, null, 1), '```');
+  out.push('', '## Condiciones', '', '| Corrida | batería (%) | temperatura (°C) | cierre |', '|---|---|---|---|');
+  for (const id of S.order.filter((x) => x.startsWith('t15-'))) { const j = S.jobs[id] || {}; out.push(`| ${id} | ${j.temp ? `${j.temp[2]} → ${j.temp[3]}` : '—'} | ${j.temp ? `${j.temp[0]} → ${j.temp[1]}` : '—'} | ${(j.res && j.res.crash) || ''} |`); }
+  const w = why15();
+  out.push('', '## Criterio', '', `- verificación: ${v.ok ? 'aprueba' : 'no aprueba'}`, `- medición: ${w.length ? `no cumple: ${w.join('; ')}` : 'cumple'}`, `- la prueba: ${v.ok && !w.length ? 'APRUEBA' : 'no aprueba'}`, '');
+  writeFileSync(new URL('resumen-15.md', DIR), out.join('\n'));
+}
+const P15 = {
+  async p15report() { report15(); },
+  async p15check() { log(JSON.stringify(await check15(process.argv[3] ? process.argv[3].split(',') : null))); report15(); },
+  // node tools/t3/run3.mjs p15one <feed> <variante> [segundos] [lanz]: una corrida suelta, que no cuenta
+  async p15one() { await m15(process.argv[3] || 'extrema', process.argv[4] || 'r60', { secs: +(process.argv[5] || 10), ges: process.argv[6] === 'lanz', k: `prueba${Date.now() % 100000}` }); },
+  async p15() {
+    const c = await check15();
+    if (!c.ok) { log(`LA VERIFICACIÓN FALLÓ: paro ${JSON.stringify(c)}`); report15(); return; }
+    await P15.p15m();
+  },
+  // 5. el filtro de Vello: el renderer propio (vcost), Vello con su lectura más barata y con la de siempre, y el propio otra vez
+  async p15v() {
+    await ensureDevice();
+    await batteryGate();
+    const bat = () => { const b = String(sh('dumpsys', 'battery')); return { nivel: +(b.match(/level: (\d+)/) || [])[1], temp: +(b.match(/temperature: (\d+)/) || [])[1] / 10 }; };
+    const V = { antes: bat(), propio: [], vello: [] };
+    const propio = async (k) => {
+      const r = await measure(`t15-filtro-${k}`, 'extrema', 'C', 20, { ...NEW, hz: 60, opt: `${opt15('120')},vcost`, dbg: 'vkd8388608', cap: 160, fling: 0 });
+      V.propio.push(((r && r.cost) || []).filter((x) => String(x.name).startsWith('filtro')));
+      sh('am', 'force-stop', 'com.soulnet.spike3');
+      await wait(5000);
+    };
+    await propio(`a${Date.now() % 100000}`);
+    for (const m of ['simple', '']) V.vello.push({ lectura: m || 'suave', r: String(adb(['shell', `/data/local/tmp/vello-filtro 60 ${m} 2>&1`], 240000)).split('\n').filter((l) => l.startsWith('{"name"')).map((l) => { try { return JSON.parse(l); } catch { return l; } }) });
+    await propio(`b${Date.now() % 100000}`);
+    V.despues = bat();
+    S.vello15 = V; save(); report15();
+    log(JSON.stringify(V));
+  },
+  async p15m() {
+    await ensureDevice();
+    await batteryGate();
+    // (los programas de la GPU, en la caché de vwarm: no cuentan)
+    for (const f of ['extrema', 'mezclada']) await m15(f, 'auto', { secs: 10, k: 'calentar' });
+    // 1. la curva
+    for (const n of ['120', 'r90', 'r80', 'r60']) await m15('extrema', n);
+    for (const n of ['120', 'r60']) await m15('varios', n);
+    report15();
+    // 2. el ritmo automático
+    for (const k of ['r1', 'r2', 'r3']) for (const f of ['extrema', 'mezclada']) await m15(f, 'auto', { ges: true, k });
+    for (const f of ['varios', 'samples']) await m15(f, 'auto', { ges: true });
+    report15();
+    const w = why15();
+    log(`paso 2: ${w.length ? `no cumple: ${w.join('; ')}` : 'cumple'}`);
+    // 3. vrapido, solo si Toda extrema no cumple
+    if (w.some((x) => x.startsWith('Toda extrema'))) for (const f of ['extrema', 'varios']) await m15(f, 'rap', { ges: true });
+    // 4. los picos de Mezclada
+    await m15('mezclada', 'auto', { k: 'traza', trace: true });
+    await m15('mezclada', 'adpf');
+    report15();
+  },
+};
+
+// ================= decimosexta prueba (docs/tecnologia.md, "Decimosexta prueba de rendimiento") =================
+// La base es la de la decimoquinta con todo a 120 Hz, más lo quieto junto (merge). Cada corrida tiene los dos gestos: primero
+// quieta en 6 lugares (3 con un post en el centro y 3 entre dos, 4 s en cada uno, con las animaciones desde la misma hora) y
+// después 15 s bajando. Las comparaciones van de a pares, 4 por comparación, alternando cuál va primero. Desenchufado.
+//   node tools/t3/run3.mjs p16num y p16check [feed,feed] [partes|desv]   la verificación (mallas e imagen; no mide tiempos)
+//   node tools/t3/run3.mjs p16                    todo lo que se mide (se puede cortar y retomar)
+//   node tools/t3/run3.mjs p16report              el resumen
+const B16 = `${opt14('tres.vlhalf')},merge`;
+const PLACES16 = 'p4,q4,p11,q11,p18,q18';
+const O16 = { m250: 'vmesh250', m1000: 'vmesh1000', m4000: 'vmesh4000', nuc: 'vnucleo', fon: 'vfondoc', desv: 'vdesv' };
+const N16 = { base: 'base', m250: 'vmesh3 a 250', m1000: 'vmesh3 a 1000', m4000: 'vmesh3 a 4000', nuc: 'vnucleo', fon: 'vfondoc', desv: 'vdesv' };
+const nm16 = (n) => n.split('.').map((x) => N16[x] || x).join(' + ');
+const opt16 = (n) => [B16, ...n.split('.').map((x) => O16[x]).filter(Boolean)].join(',');
+const FN16 = { extrema: 'Toda extrema', varios: 'Varios', mezclada: 'Mezclada', samples: 'Ejemplos' };
+// las medias por cuadro de un registro
+function csv16(file) {
+  if (!existsSync(file)) return null;
+  const L = readFileSync(file, 'utf8').trim().split('\n');
+  const H = L.shift().split(',');
+  if (L.length < 10) return null;
+  const R = L.map((l) => l.split(','));
+  const o = { n: R.length };
+  for (const k of ['gpu', 'g_princ', 'cpu', 'frag', 'verts', 'pedazos', 'indices', 'nucleos', 'ms_nucleo', 'fondo_posts', 'fondo_rec', 'ms_fondo', 'desv_area', 'desv_posts', 'desv_no', 'solapadas', 'ms_desv']) {
+    const c = H.indexOf(k);
+    const v = c < 0 ? [] : R.map((r) => +r[c]).filter((x) => x >= 0);
+    o[k] = v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  }
+  return o;
+}
+const avg16 = (L) => { const o = {}; for (const k of Object.keys(L[0] || {})) { const v = L.map((x) => x[k]).filter((x) => x != null); o[k] = v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; } return o; };
+async function m16(f, n, k, { ges = false, cuenta = false } = {}) {
+  const id = `t16-${f}-${n}-${k}`;
+  const r = await measure(id, f, 'C', cuenta ? 8 : 15, {
+    ...NEW, hz: 120, opt: opt16(n), cap: 160, ...(ges ? { ges: 12, ud: 0, fling: FLING12 } : { fling: 0, still: PLACES16, stillsecs: cuenta ? 2 : 4, bajar: 1, reloj: 1 }), ...(cuenta ? { dbg: 'vkd268435456' } : {}),
+  });
+  const j = S.jobs[id];
+  if (j && !j.r16 && r && !r.crash) {
+    try {
+      const raw = JSON.parse(readFileSync(new URL(`${id}.json`, DIR), 'utf8'));
+      const cs = (t) => csv16(new URL(`${id}.${t}.csv`, DIR));
+      const P = ges ? [] : PLACES16.split(',').map((_, q) => cs(`still-${q}`));
+      if (P.some((x) => !x)) throw new Error('falta un lugar quieto');
+      const x = { bajar: cs('scroll'), drop: frames10(new URL(`${id}.scroll.csv`, DIR), 120), quieto: P.length ? avg16(P) : null, centro: P.length ? avg16(P.filter((_, q) => q % 2 === 0)) : null, entre: P.length ? avg16(P.filter((_, q) => q % 2)) : null, lugares: P.map((p) => +p.gpu.toFixed(3)) };
+      x.drop = x.drop ? +x.drop.lostPct.toFixed(2) : null;
+      if (ges) { x.lanz = cs('fling'); const d = frames10(new URL(`${id}.fling.csv`, DIR), 120); x.dropF = d ? +d.lostPct.toFixed(2) : null; }
+      const arm = arm14(raw.scroll && raw.scroll.atlas && raw.scroll.atlas.arm), armF = ges ? arm14(raw.fling && raw.fling.atlas && raw.fling.atlas.arm) : null;
+      x.gone = (arm ? arm.gones || 0 : 0) + (armF ? armF.gones || 0 : 0);
+      j.r16 = x;
+      j.temp = [raw.before.batteryTemp, raw.after.batteryTemp, raw.before.battery, raw.after.battery];
+    } catch (e) { j.armErr = String(e && e.message); }
+    save();
+  }
+  const x = j && j.r16;
+  log(`  >> ${id}: ${x ? JSON.stringify({ quieto: x.quieto && +x.quieto.gpu.toFixed(3), bajar: x.bajar && +x.bajar.gpu.toFixed(3), lanz: x.lanz && +x.lanz.gpu.toFixed(3), perdidos: x.drop, perdidosLanz: x.dropF, lugares: x.lugares }) : (j && j.armErr) || (r && r.crash)}`);
+  return x;
+}
+// 4 pares de b contra a en una feed
+async function par16(paso, f, a, b) {
+  for (let k = 1; k <= 4; k++) for (const n of k % 2 ? [a, b] : [b, a]) await m16(f, n, `${paso}${n === a ? 'a' : 'b'}-${b.replace(/\./g, '_')}-${k}`);
+  report16();
+  return dif16(paso, f, a, b);
+}
+function dif16(paso, f, a, b) {
+  const J = (n, l, k) => { const j = S.jobs[`t16-${f}-${n}-${paso}${l}-${b.replace(/\./g, '_')}-${k}`]; return j && j.r16; };
+  const P = [1, 2, 3, 4].map((k) => [J(a, 'a', k), J(b, 'b', k)]).filter((x) => x[0] && x[1]);
+  if (!P.length) return null;
+  const o = { f, a, b, n: P.length };
+  for (const w of ['quieto', 'centro', 'entre', 'bajar']) {
+    const d = P.map(([x, y]) => +(y[w].gpu - x[w].gpu).toFixed(3));
+    o[w] = { a: +med(P.map((x) => x[0][w].gpu)).toFixed(2), b: +med(P.map((x) => x[1][w].gpu)).toFixed(2), d, med: +med(d).toFixed(3), baja: d.filter((x) => x < 0).length };
+  }
+  o.drop = [med(P.map((x) => x[0].drop)), med(P.map((x) => x[1].drop))];
+  const cpu = (w) => P.map((x) => x[1][w]);
+  o.cpu = Object.fromEntries(['ms_nucleo', 'ms_fondo', 'ms_desv'].map((k) => [k, +med(cpu('bajar').map((x) => x[k])).toFixed(3)]));
+  o.trabajo = +med(P.map(([x, y]) => y.bajar.cpu - x.bajar.cpu)).toFixed(3);
+  return o;
+}
+// baja en 3 de 4 pares, con una mediana de 0,1 ms o más, en un gesto
+const baja16 = (d) => !!d && d.n === 4 && ['quieto', 'bajar'].some((w) => d[w].baja >= 3 && d[w].med <= -0.1);
+const sube16 = (d) => !d || d.n < 4 || ['quieto', 'bajar'].some((w) => d[w].med > 0.1);
+// ---------- la verificación ----------
+const FD16 = ['extrema', 'varios', 'mezclada', 'capas'];
+const PHONE_IMG16 = '/sdcard/Android/data/com.soulnet.spike3/files/t16';
+const IOP16 = ['vnada', 'vmesh250', 'vmesh1000', 'vmesh4000', 'vnucleo', 'vfondoc', 'vmesh1000.vnucleo.vfondoc'];
+async function num16(solo) {
+  S.num16 = S.num16 || {};
+  // (cada feed, con la app recién abierta)
+  for (const f of ['samples', 'mezclada60', 'extrema60', 'varios60', '-']) {
+    if (solo ? !solo.includes(f) : S.num16[f] && S.num16[f].ok) continue;
+    log(`▶ verificación: las mallas y prepcpp, ${f === '-' ? 'posts al azar' : f}`);
+    const r = await checkRun(new URL(`t16-check-num-${f}.json`, DIR), ['only=num14', `opts=${B16},vmem0,vmesh1000,vnucleo,vfondoc`, `feeds=${f}`, `azar=${f === '-' ? 80 : 0}`, 'cap=160', 'watch=900'], 2400);
+    const k = (r.checks || []).find((x) => x.what === 'num14' || x.what === 'error');
+    S.num16[f] = k ? { ok: !!k.ok, msg: k.msg, results: k.results } : { ok: false, msg: String(r.crash || 'no llegó') };
+    save();
+    log(`  ${f}: ${S.num16[f].ok ? 'ok' : 'FALLA'} ${JSON.stringify((S.num16[f].results || []).map((x) => ({ feed: x.feed, malos: x.badPosts, cajas: x.boxes, cajasMal: x.boxesBad, bad: x.bad.slice(0, 3), mallas: x.mallas })))} ${S.num16[f].msg || ''}`);
+  }
+}
+const pth16 = (x) => new URL(x, new URL('imagenes/', DIR)).pathname.replace(/^\/([A-Z]:)/, '$1');
+async function img16(f, tag, base, opts) {
+  await ensureDevice();
+  const dir = `${PHONE_IMG16}-${f}-${tag}`;
+  sh('rm', '-rf', dir);
+  const r = await checkRun(new URL(`t16-check-${f}-${tag}.json`, DIR), ['img=1', 'only=img', `feeds=${f}`, 'imodes=ui', `base=${base}`, `iopts=${opts.join(',')}`, `dir=${dir}`, `ks=${process.env.P16_KS || KS_IMG}`, 'cap=160', 'watch=900'], 3000);
+  const k = (r.checks || []).find((x) => x.what === 'imagen');
+  if (!k) { log(`  ${f} ${tag}: no llegó (${String(r.crash || JSON.stringify(r.checks)).slice(0, 300)})`); return null; }
+  mkdirSync(new URL(`imagenes/${f}-${tag}/`, DIR), { recursive: true });
+  adb(['pull', `${dir}/.`, pth16(`${f}-${tag}/`)], 300000);
+  return k.results.map((x) => ({ opt: x.opt, at: x.at, w: x.w, h: x.h, cmp: !!x.cmpOk, listo: !!(x.snap && x.snap.settled && x.snap.settled.ok), p16: (x.snap && x.snap.p16) || null, file: `${f}-${tag}/${f}-ui-${typeof x.at === 'number' ? Math.round(x.at * 100) : x.at}-${x.opt}` }));
+}
+// vdesv contra la referencia: aparte, las filas de los posts desvanecidos, las de los que no, y las celdas donde se pisan dos
+async function desv16(a, b, p) {
+  const { PNG } = await import('pngjs');
+  const A = PNG.sync.read(readFileSync(a)), B = PNG.sync.read(readFileSync(b));
+  const { width: W, height: H } = A;
+  const over = new Set(p.solape.map(([x, y]) => `${Math.floor(x / 32)},${Math.floor(y / 32)}`));
+  const o = { px: W * H, desv: 0, desv3: 0, desvMax: 0, nitido: 0, nit1: 0, nit3: 0, nitMax: 0, solape: 0, sol3: 0, solMax: 0 };
+  for (let y = 0; y < H; y++) {
+    const ps = p.posts.filter(([t, q]) => y >= t && y < q);
+    const nit = ps.length > 0 && ps.every((q) => q[2] >= 0.999);
+    for (let x = 0; x < W; x++) {
+      const i = 4 * (y * W + x);
+      const d = Math.max(Math.abs(A.data[i] - B.data[i]), Math.abs(A.data[i + 1] - B.data[i + 1]), Math.abs(A.data[i + 2] - B.data[i + 2]));
+      if (over.size && over.has(`${x >> 5},${y >> 5}`)) { o.solape++; if (d > 3) o.sol3++; o.solMax = Math.max(o.solMax, d); } else if (nit) { o.nitido++; if (d > 1) o.nit1++; if (d > 3) o.nit3++; o.nitMax = Math.max(o.nitMax, d); } else { o.desv++; if (d > 3) o.desv3++; o.desvMax = Math.max(o.desvMax, d); }
+    }
+  }
+  return o;
+}
+// (donde el Fondo no entra entero a baja resolución, vdesv deja el desvanecido de hoy: ahí la imagen tiene que ser la de la base)
+const hoy16 = (f, Q, lineas) => Promise.all(Q.filter((x) => x.opt === 'vdesv' && x.p16 && x.p16.desvNo > 0).map(async (x) => {
+  const l = await lineas(pth16(`${x.file.slice(0, -x.opt.length)}inc.png`.replace(`${f}-desv/`, `${f}-partes/`)), pth16(`${x.file}.png`), 2);
+  x.hoy = { mas1: l.mas1, mas3: l.mas3 };
+}));
+async function check16(solo) {
+  S.chk16 = S.chk16 || {};
+  const { lineas } = await import('../t12/lineas.mjs');
+  for (const f of FD16) {
+    if (solo && !solo.includes(f)) continue;
+    if (process.argv[4] !== 'desv' && (solo || !S.chk16[f])) {
+      log(`▶ verificación de la imagen: ${f}`);
+      const L = await img16(f, 'partes', `${B16},vmem0`, IOP16);
+      if (L) {
+        // (las comparaciones de una feed, de a 4 a la vez)
+        const Q = L.filter((x) => x.opt !== 'inc');
+        await Promise.all([0, 1, 2, 3].map(async (w) => { for (let q = w; q < Q.length; q += 4) { const x = Q[q]; const l = await lineas(pth16(`${x.file.slice(0, -x.opt.length)}inc.png`), pth16(`${x.file}.png`), 2); Object.assign(x, { mas1: l.mas1, mas3: l.mas3, max: l.max, lin: l.lineas.length }); } }));
+        S.chk16[f] = Q;
+        save();
+        log(`  ${f}: ${Q.map((x) => `${x.opt}@${x.at} >1 ${x.mas1} >3 ${x.mas3} rectas ${x.lin}${x.listo ? '' : ' (sin terminar)'} ${x.p16 ? `núcleos ${x.p16.nucleos} fondo ${x.p16.fondo}` : ''}`).join('\n    ')}`);
+      }
+    }
+    if (process.argv[4] !== 'partes' && (solo || !S.chk16[`${f}-desv`])) {
+      const L = await img16(f, 'desv', `${B16},vmem0,vdesvref`, ['vnada', 'vdesv']);
+      if (L) {
+        const inc = L.filter((x) => x.opt === 'inc');
+        const Q = L.filter((x) => x.opt !== 'inc');
+        for (const x of Q) {
+          const v = Q.find((y) => y.opt === 'vdesv' && y.at === x.at), r = inc.find((y) => y.at === x.at);
+          Object.assign(x, await desv16(pth16(`${x.file.slice(0, -x.opt.length)}inc.png`), pth16(`${x.file}.png`), { solape: v && v.p16 ? v.p16.solape : [], posts: (v && v.p16 && v.p16.posts) || (r && r.p16 && r.p16.posts) || [] }));
+        }
+        await hoy16(f, Q, lineas);
+        S.chk16[`${f}-desv`] = Q;
+        save();
+        log(`  ${f}, desvanecido: ${Q.map((x) => `${x.opt}@${x.at} desvanecido >3 ${x.desv3}/${x.desv} (máx ${x.desvMax}) nítido >1 ${x.nit1} >3 ${x.nit3}/${x.nitido} solapadas ${x.solape} (>3 ${x.sol3}) ${x.p16 ? `posts ${x.p16.desvPosts} no ${x.p16.desvNo}` : ''}`).join('\n    ')}`);
+      }
+    }
+  }
+  return judge16();
+}
+function judge16() {
+  const C = S.chk16 || {}, o = {};
+  const n = (process.env.P16_KS || KS_IMG).split(',').length * FD16.length;
+  const mx = (L, f) => Math.max(0, ...L.map((x) => f(x) || 0));
+  const bien = (x) => x.cmp && x.listo && x.mas3 != null && x.mas1 <= 0.001 * x.w * x.h && x.mas3 <= 10 && x.lin === 0;
+  const all = FD16.flatMap((f) => C[f] || []);
+  for (const op of IOP16) {
+    const L = all.filter((x) => x.opt === op);
+    o[op] = { ok: L.length === n && L.every(bien), n: L.length, de: n, mal: L.filter((x) => !bien(x)).map((x) => `${x.file} >1:${x.mas1} >3:${x.mas3} rectas:${x.lin}`), mas1: mx(L, (x) => x.mas1), mas3: mx(L, (x) => x.mas3) };
+  }
+  // (que la parte haya hecho algo en Toda extrema: si no, no se verificó nada)
+  const hizo = (op, k) => (C.extrema || []).filter((x) => x.opt === op && x.p16 && x.p16[k] > 0).length;
+  if (!hizo('vnucleo', 'nucleos')) o.vnucleo.ok = false;
+  if (!hizo('vfondoc', 'fondo')) o.vfondoc.ok = false;
+  o.hizo = { vnucleo: hizo('vnucleo', 'nucleos'), vfondoc: hizo('vfondoc', 'fondo') };
+  const D = FD16.flatMap((f) => C[`${f}-desv`] || []);
+  const bd = (x) => x.cmp && x.listo && x.hoy ? x.hoy.mas1 <= 0.001 * x.px && x.hoy.mas3 <= 10 : x.cmp && x.listo && x.desv3 <= 0.005 * Math.max(1, x.desv) && x.nit1 <= 0.001 * x.px && x.nit3 <= 10;
+  for (const op of ['vnada', 'vdesv']) {
+    const L = D.filter((x) => x.opt === op);
+    o[`desv_${op}`] = { ok: L.length === n && L.every(bd), n: L.length, de: n, mal: L.filter((x) => !bd(x)).map((x) => `${x.file} desv>3:${((100 * x.desv3) / Math.max(1, x.desv)).toFixed(2)}% nít>1:${x.nit1} >3:${x.nit3}`), comoHoy: L.filter((x) => x.hoy).length, hoy1: mx(L, (x) => x.hoy && x.hoy.mas1), desv3Pct: +mx(L.filter((x) => !x.hoy), (x) => (100 * x.desv3) / Math.max(1, x.desv)).toFixed(3), solapadas: L.reduce((q, x) => q + x.solape, 0), solape3: L.reduce((q, x) => q + x.sol3, 0), posts: L.reduce((q, x) => q + (x.p16 ? x.p16.desvPosts : 0), 0), no: L.reduce((q, x) => q + (x.p16 ? x.p16.desvNo : 0), 0) };
+  }
+  if (!o.desv_vdesv.posts) o.desv_vdesv.ok = false;
+  const N = Object.values(S.num16 || {});
+  o.mallas = { ok: N.length === 5 && N.every((x) => x.ok), n: N.reduce((a, x) => a + (x.results || []).reduce((q, y) => q + y.mallas.n, 0), 0) };
+  o.pasan = { malla: o.mallas.ok && o.vmesh250.ok && o.vmesh1000.ok && o.vmesh4000.ok, nuc: o.mallas.ok && o.vnucleo.ok, fon: o.mallas.ok && o.vfondoc.ok, desv: o.desv_vdesv.ok };
+  return o;
+}
+// ---------- el resumen ----------
+function report16() {
+  const f = (x, d = 2) => (x == null || Number.isNaN(x) ? '—' : x.toFixed(d));
+  const out = ['# Decimosexta prueba de rendimiento (resultados)', '', `Base: \`${B16}\`, 160 MB, 120 Hz.`, '', '## 0. Verificación', '', '```', JSON.stringify(judge16(), null, 1), '```', '', '## Comparaciones', '', 'GPU media por cuadro (ms), mediana de 4 corridas, y la mediana de las 4 diferencias (entre paréntesis, en cuántos pares baja).', '', '| Paso | Feed | Se compara | contra | quieto: antes → después | diferencia | con un post en el centro | entre dos | bajando: antes → después | diferencia | perdidos al bajar | CPU: núcleo / Fondo / desvanecido (ms) | CPU del cuadro |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
+  const seen = new Set();
+  for (const id of S.order) {
+    const m = /^t16-(\w+?)-([\w.]+)-(\d)b-(\w+)-\d$/.exec(id);
+    if (!m) continue;
+    const [, fd, b, paso, t] = m;
+    const a = (S.pares16 || {})[`${paso}-${fd}-${t}`];
+    if (!a || seen.has(paso + fd + t)) continue;
+    seen.add(paso + fd + t);
+    const d = dif16(paso, fd, a, b);
+    if (!d) continue;
+    const g = (w) => `${f(d[w].med, 3)} (${d[w].baja}/${d.n})`;
+    out.push(`| ${paso} | ${FN16[fd]} | ${nm16(b)} | ${nm16(a)} | ${f(d.quieto.a)} → ${f(d.quieto.b)} | ${g('quieto')} | ${g('centro')} | ${g('entre')} | ${f(d.bajar.a)} → ${f(d.bajar.b)} | ${g('bajar')} | ${f(d.drop[0], 1)} → ${f(d.drop[1], 1)} % | ${f(d.cpu.ms_nucleo, 3)} / ${f(d.cpu.ms_fondo, 3)} / ${f(d.cpu.ms_desv, 3)} | ${f(d.trabajo, 3)} |`);
+  }
+  out.push('', '## Lo que se pinta (corridas de conteo; no se comparan sus tiempos)', '', '| Feed | Variante | gesto | fragmentos (M) | vértices | pedazos | índices | mallas interiores | posts con el Fondo recortado | Fondo recortado (pantallas) | repintado por vdesv (pantallas) | posts con vdesv | sin poder | celdas solapadas |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const id of S.order.filter((x) => /-cuenta$/.test(x))) {
+    const j = S.jobs[id];
+    if (!j || !j.r16) continue;
+    const [, fd, n] = id.split('-');
+    for (const w of ['centro', 'entre', 'bajar']) { const x = j.r16[w]; out.push(`| ${FN16[fd]} | ${nm16(n)} | ${w} | ${f(x.frag)} | ${f(x.verts, 0)} | ${f(x.pedazos, 0)} | ${f(x.indices, 0)} | ${f(x.nucleos, 1)} | ${f(x.fondo_posts, 1)} | ${f(x.fondo_rec, 3)} | ${f(x.desv_area, 3)} | ${f(x.desv_posts, 1)} | ${f(x.desv_no, 1)} | ${f(x.solapadas, 1)} |`); }
+  }
+  out.push('', '## 5. Sin empeorar', '', '| Feed | Variante | GPU al bajar | perdidos al bajar | GPU en los lanzamientos | perdidos en los lanzamientos | desapariciones |', '|---|---|---|---|---|---|---|');
+  for (const id of S.order.filter((x) => /-5-?\w*$/.test(x))) { const j = S.jobs[id]; if (!j || !j.r16) continue; const [, fd, n] = id.split('-'), x = j.r16; out.push(`| ${FN16[fd]} | ${nm16(n)} | ${f(x.bajar && x.bajar.gpu)} | ${f(x.drop)} % | ${f(x.lanz && x.lanz.gpu)} | ${f(x.dropF)} % | ${x.gone} |`); }
+  out.push('', '## Decisiones', '', '```', JSON.stringify(S.dec16 || {}, null, 1), '```', '', '## Condiciones', '', '| Corrida | batería (%) | temperatura (°C) | cierre |', '|---|---|---|---|');
+  for (const id of S.order.filter((x) => x.startsWith('t16-'))) { const j = S.jobs[id] || {}; out.push(`| ${id} | ${j.temp ? `${j.temp[2]} → ${j.temp[3]}` : '—'} | ${j.temp ? `${j.temp[0]} → ${j.temp[1]}` : '—'} | ${(j.res && j.res.crash) || j.armErr || ''} |`); }
+  writeFileSync(new URL('resumen-16.md', DIR), out.join('\n'));
+}
+const cmp16 = async (paso, f, a, b) => { S.pares16 = S.pares16 || {}; S.pares16[`${paso}-${f}-${b.replace(/\./g, '_')}`] = a; const d = await par16(paso, f, a, b); log(`paso ${paso}, ${f}, ${b} contra ${a}: ${JSON.stringify(d)}`); return d; };
+const P16 = {
+  async p16report() { report16(); },
+  async p16juicio() {
+    const { lineas } = await import('../t12/lineas.mjs');
+    for (const f of FD16) if (S.chk16[`${f}-desv`]) await hoy16(f, S.chk16[`${f}-desv`], lineas);
+    save();
+    log(JSON.stringify(judge16()));
+    report16();
+  },
+  async p16num() { await num16(process.argv[3] ? process.argv[3].split(',') : null); report16(); },
+  async p16check() { log(JSON.stringify(await check16(process.argv[3] ? process.argv[3].split(',') : null))); report16(); },
+  // node tools/t3/run3.mjs p16def [feeds]: la imagen de lo que se adoptó (vmesh250 y vfondoc juntas) contra la base
+  async p16def() {
+    const { lineas } = await import('../t12/lineas.mjs');
+    S.def16 = S.def16 || {};
+    for (const f of process.argv[3] ? process.argv[3].split(',') : FD16) {
+      const L = await img16(f, 'defecto', `${B16},vmem0`, ['vnada', 'vmesh250.vfondoc']);
+      if (!L) continue;
+      const Q = L.filter((x) => x.opt !== 'inc');
+      for (const x of Q) { const l = await lineas(pth16(`${x.file.slice(0, -x.opt.length)}inc.png`), pth16(`${x.file}.png`), 2); Object.assign(x, { mas1: l.mas1, mas3: l.mas3, lin: l.lineas.length }); }
+      S.def16[f] = Q;
+      save();
+      log(`  ${f}: ${Q.map((x) => `${x.opt}@${x.at} >1 ${x.mas1} >3 ${x.mas3} rectas ${x.lin}${x.listo ? '' : ' (sin terminar)'} fondo ${x.p16 ? x.p16.fondo : '-'}`).join('\n    ')}`);
+    }
+  },
+  // node tools/t3/run3.mjs p16one <feed> <variante> [cuenta]: una corrida suelta, que no cuenta
+  async p16one() { await m16(process.argv[3] || 'extrema', process.argv[4] || 'base', `prueba${Date.now() % 100000}`, { cuenta: process.argv[5] === 'cuenta' }); },
+  async p16() {
+    const V = judge16().pasan;
+    if (!Object.values(V).some(Boolean)) { log(`LA VERIFICACIÓN FALLÓ: paro ${JSON.stringify(judge16())}`); report16(); return; }
+    await batteryGate();
+    const D = (S.dec16 = S.dec16 || {});
+    D.verificacion = V;
+    for (const f of ['extrema', 'varios']) await m16(f, [V.malla ? 'm1000' : '', V.nuc ? 'nuc' : '', V.fon ? 'fon' : '', V.desv ? 'desv' : ''].filter(Boolean).join('.'), 'calentar', { cuenta: true });
+    // 1. el umbral
+    if (V.malla) {
+      const R = [];
+      for (const n of ['m250', 'm1000', 'm4000']) R.push([n, await cmp16('1', 'extrema', 'base', n)]);
+      R.sort((x, y) => x[1].quieto.med + x[1].bajar.med - y[1].quieto.med - y[1].bajar.med);
+      D.umbral = baja16(R[0][1]) ? R[0][0] : null;
+      D.umbralMejor = R[0][0];
+    }
+    // 2. lo tapado
+    const T = [];
+    for (const n of ['nuc', 'fon']) if (V[n]) { const E = await cmp16('2', 'extrema', 'base', n), W = await cmp16('2', 'varios', 'base', n); T.push([n, E, W, (baja16(E) || baja16(W)) && !sube16(E) && !sube16(W)]); }
+    T.sort((x, y) => x[1].quieto.med + x[1].bajar.med - y[1].quieto.med - y[1].bajar.med);
+    const ok2 = T.find((x) => x[3]);
+    D.tapado = ok2 ? ok2[0] : null;
+    save();
+    // 3. las dos juntas (si alguna de las dos no baja sola, va igual la mejor de cada una: la prueba lo pide así)
+    const j3 = [V.malla ? D.umbralMejor : null, T.length ? (ok2 || T[0])[0] : null].filter(Boolean).join('.');
+    D.juntas = j3;
+    if (j3.includes('.')) for (const f of ['extrema', 'varios']) await cmp16('3', f, 'base', j3);
+    // 4. el desvanecido
+    const b4 = j3 || 'base';
+    if (V.desv) {
+      const E = await cmp16('4', 'extrema', b4, b4 === 'base' ? 'desv' : `${b4}.desv`), W = await cmp16('4', 'varios', b4, b4 === 'base' ? 'desv' : `${b4}.desv`);
+      D.desv = (baja16(E) || baja16(W)) && !sube16(E) && !sube16(W);
+    }
+    save();
+    // lo que se pinta
+    for (const f of ['extrema', 'varios']) for (const n of ['base', ...(V.malla ? ['m250', 'm1000', 'm4000'] : []), ...(V.nuc ? ['nuc'] : []), ...(V.fon ? ['fon'] : []), ...(j3.includes('.') ? [j3] : []), ...(V.desv ? [b4 === 'base' ? 'desv' : `${b4}.desv`] : [])]) await m16(f, n, 'cuenta', { cuenta: true });
+    report16();
+    // 5. lo que baja la GPU, contra la base
+    D.queda = [D.umbral, D.tapado, D.desv ? 'desv' : null].filter(Boolean).join('.') || null;
+    save();
+    log(`queda: ${D.queda || 'nada'}`);
+    if (D.queda) for (const f of ['mezclada', 'samples', 'extrema', 'varios']) for (const v of ['base', D.queda]) await m16(f, v, '5', { ges: true });
+    report16();
+  },
+  // 5. sin empeorar: lo que queda contra la base, una corrida de cada una (node tools/t3/run3.mjs p16fin <variante>)
+  async p16fin() {
+    const n = process.argv[3];
+    if (!n) { log('falta la variante que queda'); return; }
+    await batteryGate();
+    for (const f of ['mezclada', 'samples', 'extrema', 'varios']) for (const v of ['base', n]) await m16(f, v, '5', { ges: true });
+    report16();
+  },
+};
+
+// ---------- decimoséptima prueba ("Decimoséptima prueba de rendimiento" en docs/tecnologia.md) ----------
+//   node tools/t3/run3.mjs p17check [feed,feed]   0. la verificación de la imagen (no mide tiempos)
+//   node tools/t3/run3.mjs p17                    todo lo que se mide, desenchufado (se puede cortar y retomar)
+//   node tools/t3/run3.mjs p17one <feed> <variante> [hz] [graba|recorre|traza]   una corrida suelta, que no cuenta
+//   node tools/t3/run3.mjs p17report              el resumen
+const B17 = `${B16},vmesh250,vfondoc`;
+const O17 = { base: '', pasos: 'vpasos', quieto: 'vquieto', dos: 'vpasos,vquieto', rec: '' }; // (rec: la base con vrecorre)
+const N17 = { base: 'base', pasos: 'vpasos', quieto: 'vquieto', dos: 'vpasos + vquieto', rec: 'vrecorre' };
+const nm17 = (n) => n.split('.').map((x) => N17[x] || x).join(' + ');
+const opt17 = (n) => [B17, ...n.split('.').map((x) => O17[x]).filter(Boolean)].join(',');
+const FD17 = ['extrema', 'varios'];
+const QUIETOS17 = 'q4,q11';
+const id17 = (f, n, k) => `t17-${f}-${n}-${k}`;
+const pth17 = (x) => new URL(x, DIR).pathname.replace(/^\/([A-Z]:)/, '$1');
+// El recorrido grabado de cada feed: el del primer scroll normal. Queda en el celular; si no está (la app se desinstaló), se
+// vuelve a mandar
+async function recorrido17(f) {
+  const own = new URL(`recorrido-${f}.csv`, DIR), remote = `/sdcard/Android/data/com.soulnet.spike3/files/recorrido-${f}.csv`;
+  if (!existsSync(own)) return false;
+  await ensureDevice();
+  // (siempre el mismo: una corrida suelta con graba lo pisa en el celular)
+  adb(['push', pth17(`recorrido-${f}.csv`), remote], 60000);
+  return /^\d/.test(sh('head', '-c', '20', remote).trim());
+}
+// una corrida: con quieta, antes 4 s en 2 lugares entre dos posts; hz; graba: guarda el recorrido; traza: 5 s de Perfetto
+async function m17(f, n, k, { hz = 120, quieta = false, graba = false, traza = false, corta = false } = {}) {
+  const id = id17(f, n, k), rec = n.split('.').includes('rec');
+  const own = new URL(`recorrido-${f}.csv`, DIR);
+  if (rec && !(S.jobs[id] && S.jobs[id].status === 'done') && !(await recorrido17(f))) { log(`  ${id}: falta el recorrido de ${f}`); return null; }
+  const r = await measure(id, f, 'C', traza ? 10 : corta ? 8 : 15, {
+    ...NEW, hz, opt: opt17(n), cap: 160, fling: 0, ...(quieta ? { still: QUIETOS17, stillsecs: 4, bajar: 1, reloj: 1 } : {}), ...(graba ? { graba: 1 } : {}), ...(rec ? { recorre: 1 } : {}), ...(traza ? { traza: 1 } : {}),
+  });
+  const j = S.jobs[id];
+  if (j && !j.r17 && r && !r.crash) {
+    try {
+      const raw = JSON.parse(readFileSync(new URL(`${id}.json`, DIR), 'utf8'));
+      if (graba && !existsSync(own)) { const a = new URL(`${id}.recorrido.csv`, DIR); if (existsSync(a)) copyFileSync(a, own); }
+      const ev = (w) => (raw.events || []).find((e) => e.what === w);
+      if (rec && !(ev('recorre') && ev('recorre').n > 100)) throw new Error('no se reprodujo el recorrido');
+      const C = await import('../t17/cuadros.mjs');
+      const x = { bajar: C.cuadros(new URL(`${id}.scroll.csv`, DIR), hz) };
+      if (!x.bajar) throw new Error('sin el registro por cuadro');
+      const d = frames10(new URL(`${id}.scroll.csv`, DIR), hz);
+      x.drop = d ? +d.lostPct.toFixed(2) : null;
+      x.quieta = quieta ? QUIETOS17.split(',').map((_, q) => C.cuadros(new URL(`${id}.still-${q}.csv`, DIR), hz)) : null;
+      if (x.quieta && x.quieta.some((q) => !q)) throw new Error('falta un lugar quieto');
+      x.y = rango17(id);
+      x.ventanas = raw.ventanas || null;
+      j.r17 = x;
+      j.hz = hz;
+      j.temp = [raw.before.batteryTemp, raw.after.batteryTemp, raw.before.battery, raw.after.battery];
+    } catch (e) { j.armErr = String(e && e.message); }
+    save();
+  }
+  const x = j && j.r17;
+  log(`  >> ${id}: ${x ? JSON.stringify({ gpu: r3(x.bajar.gpu), conTransf: r3(x.bajar.gpuM), suave: r3(x.bajar.suaveM), perdidos: x.drop, sobra: r3(x.bajar.sobra.ms), tramos: x.bajar.sobra.tramos, y: x.y, ...(x.quieta ? { quieta: x.quieta.map((q) => [r3(q.gpu), r3(q.conDesenf)]) } : {}) }) : (j && j.armErr) || (r && r.crash)}`);
+  return x;
+}
+const r3 = (x) => (x == null || Number.isNaN(x) ? null : +x.toFixed(3));
+// de dónde a dónde fue el scroll (dp), para ver que el recorrido sea el mismo
+function rango17(id) {
+  const L = readFileSync(new URL(`${id}.scroll.csv`, DIR), 'utf8').trim().split('\n');
+  const c = L[0].split(',').indexOf('y');
+  const Y = L.slice(1).map((l) => +l.split(',')[c]);
+  let rec = 0;
+  for (let k = 1; k < Y.length; k++) rec += Math.abs(Y[k] - Y[k - 1]);
+  return [Math.round(Y[0]), Math.round(Y[Y.length - 1]), Math.round(rec)];
+}
+const J17 = (f, n, k) => { const j = S.jobs[id17(f, n, k)]; return (j && j.r17) || null; };
+// los pares de b contra a (el segundo, al revés)
+async function par17(paso, f, a, b, n, o = {}) {
+  for (let k = 1; k <= n; k++) for (const v of k % 2 ? [a, b] : [b, a]) await m17(f, v, `${paso}-${k}`, { ...o, graba: paso === 1 && k === 1 && v === a });
+  report17();
+  return dif17(paso, f, a, b, n);
+}
+function dif17(paso, f, a, b, n) {
+  const P = Array.from({ length: n }, (_, k) => [J17(f, a, `${paso}-${k + 1}`), J17(f, b, `${paso}-${k + 1}`)]).filter((x) => x[0] && x[1]);
+  if (!P.length) return null;
+  const col = (g) => { const A = P.map((x) => g(x[0])), B = P.map((x) => g(x[1])); const d = A.map((v, k) => (v == null || B[k] == null ? null : r3(B[k] - v))); const L = d.filter((x) => x != null); return { a: A.map(r3), b: B.map(r3), d, med: L.length ? r3(med(L)) : null }; };
+  return {
+    f, a, b, n: P.length, de: n,
+    sobra: col((x) => x.bajar.sobra.ms), tramos: P.map((x) => [x[0].bajar.sobra.tramos, x[1].bajar.sobra.tramos]), drop: col((x) => x.drop), gpu: col((x) => x.bajar.gpu), gpuM: col((x) => x.bajar.gpuM), suaveM: col((x) => x.bajar.suaveM),
+    quietaGpu: P.every((x) => x[0].quieta && x[1].quieta) ? col((x) => x.quieta.reduce((q, y) => q + y.gpu, 0) / x.quieta.length) : null,
+    quietaDes: P.every((x) => x[0].quieta && x[1].quieta) ? col((x) => Math.max(...x.quieta.map((y) => y.conDesenf))) : null,
+  };
+}
+// ---------- 0. la verificación ----------
+// 8 lugares a mitad de una transformación, repartidos por la feed (mNN@Y: la más cercana a Y dp, al NN %)
+const KS17 = {
+  extrema: 'm50@1000,m25@4500,m35@8000,m50@11500,m60@15000,m75@18500,m45@22000,m55@25500',
+  varios: 'm50@800,m25@2400,m35@4200,m50@6000,m60@7800,m75@9600,m45@11400,m55@12800',
+  // (en las dos de arriba las figuras que se transforman tapan la pantalla entera: "nada afuera" se comprueba en estas, donde son pocas)
+  mezclada: 'm50@1000,m25@3300,m35@5600,m50@7900,m60@10200,m75@12500,m45@14800,m55@17100',
+  samples: 'm50@500,m35@1500,m50@2500,m60@3500,m45@4500,m55@5500,m50@6500,m40@7500',
+};
+const TODAS17 = Object.keys(KS17);
+const IOP17 = ['vnada', 'vquieto', 'vpasos', 'vpasos.vquieto'];
+// las imágenes de una feed que ya se bajaron, medidas (k: la feed, o <feed>-rep)
+async function medir17(k) {
+  // (las zonas de las figuras que se transforman: las que da la captura con la opción; vnada no las tiene y usa las de vpasos)
+  const { PNG } = await import('pngjs');
+  const { zonas } = await import('../t17/zonas.mjs');
+  for (const x of S.chk17[k]) {
+    const z = x.p17 || (S.chk17[k].find((y) => y.at === x.at && y.opt === 'vpasos') || {}).p17;
+    try {
+      const [A, B] = ['inc', x.opt].map((o) => PNG.sync.read(readFileSync(new URL(`imagenes/${k}/${x.file}-${o}.png`, DIR))));
+      Object.assign(x, zonas(A.data, B.data, A.width, A.height, (z && z.figs) || []));
+    } catch (e) { x.cmp = false; x.err = String(e && e.message); }
+  }
+}
+async function check17(solo) {
+  S.chk17 = S.chk17 || {};
+  // (P17_KS: otros lugares, para repetir algo; queda aparte, en <feed>-rep, y no cuenta)
+  const ks = process.env.P17_KS, tag = ks ? '-rep' : '';
+  for (const f of TODAS17) {
+    if (solo ? !solo.includes(f) : S.chk17[f]) continue;
+    log(`▶ verificación de la imagen: ${f}${tag}`);
+    await ensureDevice();
+    const dir = `/sdcard/Android/data/com.soulnet.spike3/files/t17-${f}${tag}`;
+    sh('rm', '-rf', dir);
+    const r = await checkRun(new URL(`t17-check-${f}${tag}.json`, DIR), ['img=1', 'only=img', `feeds=${f}`, 'imodes=ui', `base=${B17},vmem0`, `iopts=${IOP17.join(',')}`, `dir=${dir}`, `ks=${ks || KS17[f]}`, 'mismo=1', 'cap=160', 'watch=900'], 3000);
+    const k = (r.checks || []).find((x) => x.what === 'imagen');
+    if (!k) { log(`  ${f}: no llegó (${String(r.crash || JSON.stringify(r.checks)).slice(0, 300)})`); continue; }
+    // (que la app haya usado de verdad mismo=1: las capturas del modo de siempre llevan sameLevels)
+    if (k.results.some((x) => 'sameLevels' in x)) { log(`  ${f}: la app no usó mismo=1, no vale`); continue; }
+    mkdirSync(new URL(`imagenes/${f}${tag}/`, DIR), { recursive: true });
+    adb(['pull', `${dir}/.`, pth17(`imagenes/${f}${tag}/`)], 300000);
+    S.chk17[f + tag] = k.results.filter((x) => x.opt !== 'inc').map((x) => ({ opt: x.opt, at: x.at, cmp: !!x.cmpOk, listo: !!(x.snap && x.snap.settled && x.snap.settled.ok), dif: x.diff, max: x.maxDelta, file: `${f}-ui-${x.at}`, p17: (x.b && x.b.p17) || (x.snap && x.snap.p17) || null }));
+    await medir17(f + tag);
+    save();
+    log(`  ${f}: ${S.chk17[f + tag].map((x) => `${x.opt}@${x.at} distintos ${x.dif} (máx ${x.max}) zona ${r3(x.zonaPct)} %, media ${r3(x.media)}, afuera ${x.fuera} (máx ${x.fueraMax})${x.err ? ` ${x.err}` : ''}${x.listo ? '' : ' (sin terminar)'} ${JSON.stringify(x.p17 && { ...x.p17, figs: x.p17.figs.length })}`).join('\n    ')}`);
+  }
+  report17();
+  return judge17();
+}
+function judge17() {
+  const C = S.chk17 || {}, o = {};
+  const n = TODAS17.reduce((a, f) => a + KS17[f].split(',').length, 0);
+  const all = TODAS17.flatMap((f) => (C[f] || []).map((x) => ({ f, ...x })));
+  // (la base contra sí misma también tiene que dar igual: el atlas es el mismo, mismo=1)
+  const cero = (x) => x.cmp && x.listo && x.dif === 0;
+  // (un lugar en el que la base no dio igual contra sí misma no sirve para comparar: vale lo de repetirlo, <feed>-rep, 3 veces
+  // o más, y tienen que dar 0 todas, las de la base y las de la opción)
+  const repes = (x, op) => (C[`${x.f}-rep`] || []).filter((y) => y.at === x.at && y.opt === op);
+  const repOk = (x) => ['vnada', x.opt].every((op) => { const L = repes(x, op); return L.length >= 3 && L.every(cero); });
+  const igual = (x) => cero(x) || (!cero(all.find((y) => y.f === x.f && y.at === x.at && y.opt === 'vnada')) && repOk(x));
+  const suave = (x) => x.cmp && x.listo && x.p17 && (x.zonaPct > 0 || !x.p17.pasos) && x.media <= 2 && x.fuera === 0;
+  const bien = { vnada: igual, vquieto: igual, vpasos: suave, 'vpasos.vquieto': suave };
+  for (const op of IOP17) {
+    const L = all.filter((x) => x.opt === op), mal = L.filter((x) => !bien[op](x));
+    o[op] = { ok: L.length === n && !mal.length, n: L.length, de: n, mediaMax: Math.max(0, ...L.map((x) => r3(x.media) || 0)), fuera: Math.max(0, ...L.map((x) => x.fuera || 0)), distintos: Math.max(0, ...L.map((x) => x.dif || 0)), mal: mal.map((x) => `${x.f}@${x.at}`) };
+  }
+  // (y que cada parte haya hecho algo en cada feed: figuras con pasos, y figuras en vivo que no se volvieron a desenfocar)
+  const hizo = (op, g) => FD17.every((f) => all.some((x) => x.f === f && x.opt === op && x.p17 && g(x.p17)));
+  // (y que haya habido pantalla afuera de lo que se transforma con pasos en algún lugar)
+  o.vpasos.conAfuera = all.filter((x) => x.opt === 'vpasos' && x.p17 && x.p17.pasos > 0 && x.zonaPct < 95).length;
+  o.vpasos.hizo = o.vpasos.conAfuera > 0 && hizo('vpasos', (p) => p.pasos > 0);
+  o.vquieto.hizo = hizo('vquieto', (p) => p.vivas > 0 && p.desenf === 0);
+  if (!o.vpasos.hizo) o.vpasos.ok = false;
+  if (!o.vquieto.hizo) o.vquieto.ok = false;
+  o.pasan = { pasos: o.vnada.ok && o.vpasos.ok, quieto: o.vnada.ok && o.vquieto.ok, juntas: o.vnada.ok && o['vpasos.vquieto'].ok };
+  return o;
+}
+// ---------- las decisiones ("Cómo leerlo") ----------
+const v17 = (P) => (P.pasos && P.quieto && P.juntas ? 'dos' : P.pasos ? 'pasos' : P.quieto ? 'quieto' : null);
+function dec17() {
+  const V = judge17().pasan, o = { verificacion: V };
+  const E = dif17(1, 'extrema', 'base', 'rec', 2), W = dif17(1, 'varios', 'base', 'rec', 1);
+  if (E && E.n === 2 && E.sobra.b.every((x) => x != null) && E.sobra.d.every((x) => x != null)) {
+    const q = Math.max(...E.sobra.b);
+    // (baja: en los dos pares y por 0,3 ms o más; el ruido entre dos corridas iguales anda por 0,1)
+    const baja = E.sobra.d.every((x) => x <= -0.3);
+    o.recorre = { sobra: q, varios: W && W.sobra.b[0], baja, lee: !baja ? 'no baja: no son las vistas' : q < 0.5 ? 'eran las vistas' : 'las vistas son una parte', sirve: baja };
+  }
+  const n = v17(V);
+  if (n) {
+    const A = dif17(2, 'extrema', 'base', n, 3), B = dif17(2, 'varios', 'base', n, 1);
+    if (A && A.n === 3) {
+      const X = [1, 2, 3].map((k) => J17('extrema', n, `2-${k}`));
+      const baja = A.gpuM.d.every((x) => x != null && x <= -0.2), pierde = A.drop.med > 0.5 || (B && B.drop.med > 0.5);
+      // (los cuadros que arman pasos: cuánto tardan sobre los de al lado y sobre los cuadros con transformación de la base. El
+      // documento no dice cuánto es un pico: el primer umbral, 1 ms sobre los de al lado, miraba solo Toda extrema, y en Varios
+      // da 1,02. Van los números, y lo decide quien lee)
+      X.push(J17('varios', n, '2-1'));
+      const Y = [1, 2, 3].map((k) => J17('extrema', 'base', `2-${k}`)).concat(J17('varios', 'base', '2-1'));
+      const pico = X.map((x, k) => (x && Y[k] ? { sobreLosDeAlLado: r3(x.bajar.arma.gpu - x.bajar.arma.cerca), sobreLaBase: r3(x.bajar.arma.gpu - Y[k].bajar.gpuM) } : null));
+      if (n !== 'quieto') o.pasos = { d: A.gpuM.d, varios: B && B.gpuM.d[0], perdidos: A.drop.d, baja, pierde: !!pierde, pico, queda: baja && !pierde };
+      if (n !== 'pasos' && A.quietaDes) { const c = Math.max(...A.quietaDes.b, ...(B && B.quietaDes ? B.quietaDes.b : [])); o.quieto = { conDesenfoque: c, queda: c < 5 }; }
+    }
+  }
+  const T = [o.pasos && o.pasos.queda && o.quieto && o.quieto.queda ? 'dos' : o.pasos && o.pasos.queda ? 'pasos' : o.quieto && o.quieto.queda ? 'quieto' : '', o.recorre && o.recorre.sirve ? 'rec' : ''].filter(Boolean).join('.');
+  o.junto = T || 'base';
+  const N = FD17.map((f) => J17(f, o.junto, '3-90'));
+  if (N.every(Boolean)) o.a90 = { perdidos: N.map((x) => x.drop), hz: N.map((x) => r3(x.bajar.hzReal)), cumple: N.every((x) => x.drop < 5) };
+  return o;
+}
+// ---------- el resumen ----------
+function report17() {
+  const f = (x, d = 2) => (x == null || Number.isNaN(x) ? '—' : x.toFixed(d));
+  const out = ['# Decimoséptima prueba de rendimiento (resultados)', '', `Base: \`${B17}\`, 160 MB, 120 Hz.`, '', '## 0. Verificación', '', '```', JSON.stringify(judge17(), null, 1), '```', ''];
+  const L = S.order.filter((x) => x.startsWith('t17-') && !/-prueba/.test(x) && S.jobs[x] && S.jobs[x].r17).map((id) => { const [, fd, n, ...k] = id.split('-'); return { id, fd, n, k: k.join('-'), x: S.jobs[id].r17, j: S.jobs[id] }; });
+  out.push('## Las corridas, al bajar', '', 'GPU media por cuadro (ms). Lo que sobra: el tiempo entre cuadros menos la GPU, en los tramos de 24 cuadros con la GPU por encima de un cuadro.', '', '| Paso | Feed | Variante | Hz pedidos / reales | GPU | con transformación | desenfoque (con transf.) | figuras en vivo / desenfocadas / con pasos | lo que sobra (tramos) | perdidos | CPU | scroll (dp): de → a, recorrido |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const { fd, n, k, x, j } of L) { const b = x.bajar; out.push(`| ${k} | ${FN16[fd]} | ${nm17(n)} | ${j.hz} / ${f(b.hzReal, 0)} | ${f(b.gpu)} | ${f(b.gpuM)} | ${f(b.suaveM)} | ${f(b.vivas, 1)} / ${f(b.desenf, 1)} / ${f(b.pasos, 1)} | ${f(b.sobra.ms)} (${b.sobra.tramos}) | ${f(x.drop, 1)} % | ${f(b.cpu)} | ${x.y[0]} → ${x.y[1]}, ${x.y[2]} |`); }
+  out.push('', '## Quieta entre dos posts', '', '| Paso | Feed | Variante | GPU | cuadros en los que se desenfoca algo |', '|---|---|---|---|---|');
+  for (const { fd, n, k, x } of L) if (x.quieta) out.push(`| ${k} | ${FN16[fd]} | ${nm17(n)} | ${x.quieta.map((q) => f(q.gpu)).join(' / ')} | ${x.quieta.map((q) => `${f(q.conDesenf, 1)} %`).join(' / ')} |`);
+  out.push('', '## Armar los pasos, al bajar', '', '| Paso | Feed | cuadros que arman | pasos | GPU de esos cuadros (p95) | GPU de los de al lado | por encima de un cuadro | CPU: media / máxima (ms) |', '|---|---|---|---|---|---|---|---|');
+  for (const { fd, k, x } of L) { const a = x.bajar.arma; if (a.n) out.push(`| ${k} | ${FN16[fd]} | ${a.n} | ${a.pasos} | ${f(a.gpu)} (${f(a.p95)}) | ${f(a.cerca)} | ${f(a.sobrePer, 0)} % | ${f(a.ms, 3)} / ${f(a.msMax, 3)} |`); }
+  const V = L.filter((q) => q.x.ventanas);
+  if (V.length) {
+    out.push('', '## Las trazas: qué ventanas dibujan', '');
+    for (const { fd, n, x } of V) { const v = x.ventanas; out.push(`### ${FN16[fd]}, ${nm17(n)}`, '', v.error ? `No se pudo leer: ${v.error}` : `${v.secs} s; SurfaceFlinger compuso ${v.pantallaPorS} por segundo.`, '', '| Capa | proceso | cuadros por segundo |', '|---|---|---|', ...(v.capas || []).slice(0, 10).map((c) => `| \`${c.capa}\` | ${c.pid} | ${c.porS} |`), '', (v.gpuPorUid || []).length ? `GPU por uid: ${v.gpuPorUid.map((u) => `${u.uid}: ${u.pct} %`).join(', ')}` : 'El celular no da el trabajo de la GPU por proceso.', ''); }
+  }
+  out.push('', '## Decisiones', '', '```', JSON.stringify(dec17(), null, 1), '```', '', '## Condiciones', '', '| Corrida | batería (%) | temperatura (°C) | cierre |', '|---|---|---|---|');
+  for (const id of S.order.filter((x) => x.startsWith('t17-'))) { const j = S.jobs[id] || {}; out.push(`| ${id} | ${j.temp ? `${j.temp[2]} → ${j.temp[3]}` : '—'} | ${j.temp ? `${j.temp[0]} → ${j.temp[1]}` : '—'} | ${(j.res && j.res.crash) || j.armErr || ''} |`); }
+  writeFileSync(new URL('resumen-17.md', DIR), out.join('\n'));
+}
+const P17 = {
+  async p17report() { report17(); },
+  // (vuelve a medir las imágenes que ya están y a juzgar)
+  async p17juicio() { for (const k of Object.keys(S.chk17 || {})) await medir17(k); save(); log(JSON.stringify(judge17())); report17(); },
+  async p17check() { log(JSON.stringify(await check17(process.argv[3] ? process.argv[3].split(',') : null))); },
+  async p17one() {
+    const [f = 'extrema', n = 'base', hz = '120', que = ''] = process.argv.slice(3);
+    await m17(f, n, `prueba${Date.now() % 100000}`, { hz: +hz, quieta: !que, graba: que === 'graba', traza: que === 'traza' });
+  },
+  async p17() {
+    // 0. (si una parte falla, queda afuera y lo demás sigue)
+    const V = (await check17()).pasan;
+    log(`verificación: ${JSON.stringify(V)}`);
+    await batteryGate();
+    // (los programas de la GPU creados antes de medir: una corrida corta de cada una, que no cuenta)
+    const n = v17(V);
+    for (const f of FD17) for (const v of ['base', n].filter(Boolean)) await m17(f, v, 'prueba-calentar', { corta: true });
+    // 1. el tiempo de más: el scroll normal contra vrecorre, y una traza de cada uno
+    for (const [f, k] of [['extrema', 2], ['varios', 1]]) log(`paso 1, ${f}: ${JSON.stringify(await par17(1, f, 'base', 'rec', k))}`);
+    for (const v of ['base', 'rec']) await m17('extrema', v, 'traza', { traza: true });
+    // 2. los pasos, contra la base
+    if (n) for (const [f, k] of [['extrema', 3], ['varios', 1]]) log(`paso 2, ${f}: ${JSON.stringify(await par17(2, f, 'base', n, k, { quieta: true }))}`);
+    // 3. lo que sirvió, junto, a 120 y a 90, y la base a 90
+    const D = dec17();
+    log(`decisiones: ${JSON.stringify(D)}`);
+    S.hay90 = /fps=(90\b|89\.9)/.test(sh('dumpsys', 'display'));
+    save();
+    if (!S.hay90) log('el celular no tiene el modo de 90 Hz: se saltea');
+    for (const f of FD17) {
+      await m17(f, D.junto, '3-120');
+      if (S.hay90) { if (D.junto !== 'base') await m17(f, 'base', '3-90', { hz: 90 }); await m17(f, D.junto, '3-90', { hz: 90 }); }
+    }
+    report17();
+    log(`decisiones: ${JSON.stringify(dec17())}`);
+  },
+};
 const PHASES = {
   ...P10,
   ...P11,
   ...P12,
   ...P13,
   ...P14,
+  ...P15,
+  ...P16,
+  ...P17,
   // ---------- novena prueba (unas 70 corridas más la verificación; 5 a 6 horas sin los barridos) ----------
   async p9() {
     const c = await check9('t9-check');
@@ -3879,7 +4678,7 @@ const PHASES = {
 const phase = PHASE;
 log(`=== fase ${phase} ===`);
 process.on('uncaughtException', (e) => { log('ERROR', e.stack || e); });
-await ensureDevice();
+if (!/report$|juicio$/.test(phase)) await ensureDevice(); // (las que solo leen lo medido no necesitan el celular)
 await PHASES[phase]();
 log(`=== fin de ${phase} ===`);
 process.exit(0);

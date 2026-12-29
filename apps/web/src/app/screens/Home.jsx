@@ -9,6 +9,8 @@ import FeedView from '../FeedView.jsx';
 import { api, authCode } from '../api.js';
 import { toPost } from '../convert.js';
 import { useApp, usePostList } from '../ctx.js';
+import { useShell } from '../desk.js';
+import { StyleCard, useSeen } from '../Shell.jsx';
 import { cache, patchFeeds } from '../store.js';
 import { useViewState } from '../viewstate.js';
 import { TopBar, Seg, BottomNav, EnterPill, feedItems, Loading, ErrorNote } from '../ui.jsx';
@@ -29,6 +31,8 @@ export default function Home() {
   const app = useApp();
   const { me } = app;
   const fv = useRef(null);
+  const { on: wide } = useShell();
+  const center = useSeen(); // el post que está al centro
   // al volver a esta entrada del historial: la pestaña y dónde estaba cada una (viewstate.js)
   const saved = useViewState(() => ({ home: { tab, at: { ...at.current, [tab]: fv.current && fv.current.snap() } } }));
   const at = useRef((saved && saved.home && saved.home.at) || {});
@@ -136,6 +140,7 @@ export default function Home() {
         restore={at.current[tab] || null}
         centerFirst
         waiting={state.loading}
+        onSeen={center.set}
         items={feedItems(posts, act)}
         onNearEnd={() => { if (state.next) load(tab, state.next); }}
         head={(
@@ -160,7 +165,8 @@ export default function Home() {
           </>
         )}
       />
-      <TopBar left={<span className="logo">soulnet</span>} right={<><Seg items={TABS} value={tab} onChange={pick} label="Feeds" /><EnterPill /></>} />
+      <TopBar left={wide ? null : <span className="logo">soulnet</span>} right={<><Seg items={TABS} value={tab} onChange={pick} label="Feeds" /><EnterPill /></>} />
+      <StyleCard seen={center} find={(k) => posts.find((p) => p.id === k)} />
       <BottomNav me={me} at="home" />
     </div>
   );

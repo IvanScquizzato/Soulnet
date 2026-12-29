@@ -1,7 +1,7 @@
 // Todo estilo pasa por clean() antes de guardarse y antes de renderizarse:
 // solo claves conocidas, enums válidos, números acotados, colores hex y valores por defecto para lo que falta.
 import {
-  ENUM, RANGE, HEX, TS_ID, RUN_STYLE, FONT_REF, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, PROFILE_SPACES, COLOR_REF, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
+  ENUM, FONT_KEYS, USER_FONT, isFont, RANGE, HEX, TS_ID, RUN_STYLE, FONT_REF, ASSET_ID, IMGURL, MAX_IMG, TEXK, SPACES, PROFILE_SPACES, COLOR_REF, KINDS, SHAPEK, ELEM_ID, MAX_DEPTH, INHP, INHK,
   AFXK, ABYK, MAX_ANIMS, MAX_LEN, MAX_FIELD, STYLE_VERSION, GAL_MAX, MEDIA_ID, clamp,
 } from './constants.js';
 
@@ -67,7 +67,7 @@ export function cleanTS(a) {
     out.push({
       id: o.id,
       name: name || 'Estilo',
-      font: o.font === 'base' || ENUM.font.includes(o.font) ? o.font : 'base',
+      font: isFont(o.font) ? o.font : 'base',
       scale: clamp(o.scale, 0.6, 2.5, 1),
       color: o.color === 'text' || o.color === 'accent' ? o.color : hexOr(o.color, 'text'),
       bold: o.bold === true,
@@ -264,7 +264,7 @@ export function clean(o) {
     else if (k === 'version') s[k] = STYLE_VERSION;
     else if (k === 'textStyles') s[k] = cleanTS(v);
     else if (k === 'layers') s[k] = cleanLayers(o, profile);
-    else if (k === 'nameFont') s[k] = v === 'base' || ENUM.font.includes(v) ? v : 'base';
+    else if (FONT_KEYS[k]) s[k] = FONT_KEYS[k].includes(v) || isFont(v) ? v : d;
     else if (k === 'nameTs') s[k] = typeof v === 'string' && RUN_STYLE.test(v) ? v : 'base'; // si no existe, se ve como Base
     else if (COLOR_REF[k]) s[k] = COLOR_REF[k].includes(v) ? v : hexOr(v, d);
     else if (ENUM[k]) { if (ENUM[k].includes(v)) s[k] = v; }
@@ -273,6 +273,18 @@ export function clean(o) {
     else s[k] = hexOr(v, d);
   }
   return s;
+}
+
+// Las fuentes agregadas por usuarios que usa un estilo (ya pasado por clean()).
+export const userFonts = (s) => [...new Set([...Object.keys(FONT_KEYS).map((k) => s[k]), ...s.textStyles.map((t) => t.font)].filter((f) => typeof f === 'string' && USER_FONT.test(f)))];
+// El estilo sin las fuentes que no están en `ok`: en su lugar va el valor por defecto (en un estilo de texto, "Como Base").
+/** @param {Record<string, any>} s @param {Set<string>} ok @returns {Record<string, any>} */
+export function keepFonts(s, ok) {
+  const bad = new Set(userFonts(s).filter((f) => !ok.has(f)));
+  if (!bad.size) return s;
+  const out = { ...s, textStyles: s.textStyles.map((t) => (bad.has(t.font) ? { ...t, font: 'base' } : t)) };
+  for (const k of Object.keys(FONT_KEYS)) if (bad.has(s[k])) delete out[k];
+  return clean(out);
 }
 
 // El texto: fragmentos { t, s }, s = 'base' o id de un estilo de texto. Nunca HTML.

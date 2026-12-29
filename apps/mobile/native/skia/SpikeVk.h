@@ -12,6 +12,8 @@
 // Sin vtile, las capas que no van por vértice se arman antes de la pasada principal (como prelayer), en un arreglo de 2
 // capas. Las partes de la GPU, cada una con su opción: vtile (6), vdepth (7), vlow (8), vsoft (9) y vastc (10).
 #include <ctime>
+#include <dlfcn.h>
+#include <unistd.h>
 #include <filesystem>
 #include <condition_variable>
 #include <deque>
@@ -82,7 +84,7 @@ public:
   // (la página de las capas armadas antes: más alta que la pantalla, 2400 px, para que entren las capas del alto de un post)
   // (páginas de 2176 × 2432: dos capas del ancho de la pantalla, 1080 px, una al lado de la otra y una del alto de la pantalla, 2400;
   //  las de una profundidad van en las páginas de su paridad, y cuando una no alcanza se abre otra)
-  static constexpr int VLP_W = 2176, VLP_H = 2432, NPAGE = 6;
+  static constexpr int VLP_W = 2176, VLP_H = 3072, NPAGE = 6;  // (decimoquinta prueba: 2432 antes; más alta, para la franja de más de vritmo)
 
   struct LayerI {
     int o = 0, e = 0, node = 0, objP1 = 0, parent = -1, depth = 1, nClipOut = 0, dyn = 0;
@@ -101,7 +103,9 @@ public:
     int k = 0, node = -1, spr = -1, sub = -1;
     bool top = false;               // fuera de capas, recortes y tramos (a lo sumo, dentro de la tarjeta)
     int occ = 0;                    // (vocc) 0 sin centro opaco; 1 el de su abanico; 2 el polígono de su caja (occUV)
-    std::vector<float> occUV;       // (en fracciones de la caja)
+    std::vector<float> occUV;       // (en fracciones de la caja: el centro y los vértices de alrededor)
+    bool hasRect = false;           // (decimosexta prueba) el rectángulo opaco de la caja (vfondoc)
+    float rect[4] = {0, 0, 0, 0};
     int knock = -1;                 // (novena prueba, vknock) la capa de la que es una pieza de abajo
     int ctrOf = -1;                 // (vsplit) con una máscara: la operación de su contenedor, si tiene centro opaco
     int lay = -1;                   // (vsplit) la capa (directa) que la contiene, si hay
@@ -151,6 +155,11 @@ public:
     std::vector<int> lowX, lowY;
     int dynBase = 0;
     double top = 0, focus = 1, aw = 1;
+    // (decimosexta prueba, vdesv) el desvanecido del post (focus queda en 1 si el Fondo se repinta encima) y si va así; y los
+    // vértices y polígonos acumulados hasta cada índice (el registro)
+    double fade = 1;
+    bool desv = false;
+    std::vector<std::array<uint32_t, 3>> cum;
     // (novena prueba) las piezas de cada capa (lo que dibuja adentro, a cualquier profundidad); si se puede reemplazar
     // por la cobertura de lo de arriba (vknock: 2 o 3 piezas sueltas, las de arriba cajas del atlas) y si va así en este
     // cuadro
@@ -161,6 +170,17 @@ public:
     std::vector<HL> hl;
     std::vector<uint8_t> kept;
     std::vector<SkIRect> fbox;
+    // (decimoquinta prueba, vritmo: SpikeVkRit.h) con qué matrices se arma en este cuadro (las del programa o, en una
+    // renovación, las suyas, quietas), el pedazo de la pantalla que hace falta (dp), los px por dp, y, en una renovación
+    // (inst), los índices que se pintan en este cuadro y de qué nodos y de qué lugar salieron sus operaciones
+    const float *ne = nullptr;
+    double wT = 0, wB = 0, dpr = 1;
+    bool inst = false;
+    uint32_t rA = 0, rB = 0, nBase = NONE;
+    int slotBase = -1;
+    float nodeD() const { return inst ? static_cast<float>(static_cast<int64_t>(nOff) - static_cast<int64_t>(nBase)) : 0.f; }
+    float postD() const { return inst ? static_cast<float>(slot - slotBase) : 0.f; }
+    bool inRange(uint32_t i) const { return !inst || (i >= rA && i < rB); }
   };
   struct Arr {
     vkc::Img img;
@@ -236,6 +256,30 @@ public:
     vkc::Img ds, aux1, aux2;
     VkDescriptorSet set1 = VK_NULL_HANDLE;
   };
+
+  // (decimoquinta prueba, vadpf) PerformanceHintManager (Android 13 o más): el hilo de render le dice al sistema cuánto
+  // tarda y cuánto tendría que tardar. Se busca al andar, porque el SDK mínimo es más viejo
+  void *hintS_ = nullptr;
+  int hintSt_ = 0;  // 0 sin probar, 1 anda, -1 el celular no lo tiene
+  int (*hintRep_)(void *, int64_t) = nullptr;
+  void hint(double workMs) {
+    if (hintSt_ < 0) return;
+    if (!hintSt_) {
+      hintSt_ = -1;
+      void *lib = dlopen("libandroid.so", RTLD_NOW);
+      if (!lib) return;
+      auto getM = reinterpret_cast<void *(*)()>(dlsym(lib, "APerformanceHint_getManager"));
+      auto mk = reinterpret_cast<void *(*)(void *, const int32_t *, size_t, int64_t)>(dlsym(lib, "APerformanceHint_createSession"));
+      hintRep_ = reinterpret_cast<int (*)(void *, int64_t)>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
+      void *m = getM ? getM() : nullptr;
+      if (!m || !mk || !hintRep_) return;
+      const int32_t tid = static_cast<int32_t>(gettid());
+      // (la mitad del período: la otra mitad es de la GPU)
+      hintS_ = mk(m, &tid, 1, static_cast<int64_t>(0.5e9 / std::max(1.0, Engine::get().cfg.hz)));
+      if (hintS_) hintSt_ = 1;
+    }
+    if (hintS_ && workMs > 0) hintRep_(hintS_, static_cast<int64_t>(workMs * 1e6));
+  }
 
   // ---------- desde el hilo de render (SpikeFeedThread.cpp) ----------
   void surface(ANativeWindow *w) {
@@ -325,7 +369,7 @@ public:
       P_.hue = hue;
       P_.cnt = (E.cfg.vkDbg & 8192) != 0 && D.fragAtomics;
       // (octava prueba) vocc, vfast y el plano de una variante
-      P_.occ = E.cfg.vocc;
+      P_.occ = E.cfg.vocc || E.cfg.vnucleo;
       // (decimotercera prueba) vf16: 3, si el dispositivo tiene shaderFloat16; si no, los de 32 bits
       P_.fast = E.cfg.vf16 && D.float16 ? 3 : E.cfg.vfast;
       P_.flatKey = E.cfg.vflat >= 0 ? static_cast<uint64_t>(E.cfg.vflat) : ~0ull;
@@ -339,7 +383,7 @@ public:
     if (E.cfg.vcost && !costDone && fno > 240) costModel();
     if (E.cfg.atlasDump && !atlasDone && fno > 360) dumpAtlas();
     runDeferred();
-    double up = 0, y = 0;
+    double up = 0, y = 0, waitBufAll = 0;
     {
       std::lock_guard<std::mutex> g(E.mu);
       E.vkHook = [this](Cmd &c) { return upHook(c); };
@@ -352,6 +396,7 @@ public:
       const auto tA = Clock::now();
       VkResult ar = vkAcquireNextImageKHR(D.d, sw.sc, UINT64_MAX, acq[s], VK_NULL_HANDLE, &img);
       const double waitBufMs = msSince(tA);
+      waitBufAll = waitBufMs;
       if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) {
         traceEnd();
         return;
@@ -375,7 +420,12 @@ public:
       y = E.cfg.pace ? E.smoothY(static_cast<double>(ns), E.scrollY.load()) : E.scrollY.load();
       const auto tN = Clock::now();
       traceBegin("sn.vk.nodos");
-      buildFrame(static_cast<double>(ns) / 1e9, y, s, false);
+      {
+        const double to = E.clockTo.exchange(-1);
+        if (to >= 0) { E.clockOff = to - static_cast<double>(ns) / 1e9; E.clockSet = true; }
+        if (to == -2) { E.clockOff = 0; E.clockSet = false; }
+      }
+      buildFrame(static_cast<double>(ns) / 1e9 + E.clockOff, y, s, false);
       dynStep();  // (vdyn; después de buildFrame, que limpia las cuentas del cuadro)
       traceEnd();
       const double nodosMs = msSince(tN);
@@ -463,6 +513,10 @@ public:
               std::lock_guard<std::mutex> q(E.qmu);
               R.queue = static_cast<int16_t>(std::min<size_t>(32000, E.queue.size()));
             }
+            ritLog(R);
+            log16(R);
+            R.fLive = static_cast<int16_t>(fc_.fLive); R.fBlur = static_cast<int16_t>(fc_.fBlur); R.fStep = static_cast<int16_t>(fc_.fStep);
+            R.sMade = static_cast<int16_t>(fc_.sMade); R.msStep = static_cast<float>(fc_.msStep);
             tsRec[s] = ri;
             presRec[presId % PRES_N] = ri;
             logThis = ri;
@@ -483,6 +537,7 @@ public:
     fno++;
     traceEnd();
     const double frameMs = msSince(t0);
+    if (E.cfg.vadpf) hint(frameMs - waitGpuMs - waitBufAll);
     // (vdyn) lo que tardó un cambio de escala: con la pasada propia, el cuadro en que cambió; con setFixedSize, desde el
     // pedido hasta el final del primer cuadro con la superficie nueva
     if (dynSwitched) { dynMsLast = frameMs; dynSwitched = false; }
@@ -538,6 +593,7 @@ private:
   vkc::Buf bCnt[2], bHue[2];
   VkQueryPool spool = VK_NULL_HANDLE;
   bool cValid[2] = {false, false}, sValid[2] = {false, false};
+  double fragMain_ = 0, fragRit_ = 0;  // (268435456, diagnóstico: millones de fragmentos del cuadro; van en g_suave y g_sub)
   std::vector<double> cntAcc = std::vector<double>(CNT_SLOTS * CNT_CLS, 0.0);
   double cntFrames = 0, fragInv = 0, fragInvN = 0;
   bool cntRec = false;
@@ -592,8 +648,9 @@ private:
     std::vector<uint32_t> ranges;  // (pares primero, cantidad) de índices (posts) o de dv (Fondo)
     bool fondo = false;
     double x0 = 0, y0 = 0, den = 1;
-    int rx = 0, ry = 0;
+    int rx = 0, ry = 0, w = 0, h = 0;  // (w × h: su lugar en la textura, con el borde de 1)
     uint32_t mode = 0;
+    float nodeD = 0, postD = 0;  // (vritmo) ver PostGeo::nodeD
   };
   std::vector<LowRun> lowRuns;
   std::vector<std::vector<Seg>> preRounds;  // por profundidad (la más honda primero): tramos de cada capa
@@ -607,12 +664,18 @@ private:
   std::vector<Chunk> chunks;
   double fKey[7] = {-1, -1, -1, -1, -1, -1, -1};
   std::map<std::pair<const FEl *, const FEl *>, StepE> stepsCache;
+#include "SpikeVk17.h"
   struct FrameCnt {
     int idx = 0, feats = 0, calls = 0, ind = 0, passes = 0, nodes = 0, lVert = 0, lPre = 0, lTile = 0, lNoFit = 0, pages = 0, low = 0, live = 0, steps = 0, ana = 0, occl = 0, fondoRe = 0;
     // (octava prueba)
     int clipBoxes = 0, clipPieces = 0, clipOut = 0, clipIn = 0, occN = 0, items = 0, layCells = 0, layCellsAll = 0;
     // (novena prueba: SpikeFeed.h, N9)
     double n9[N9_N] = {};
+    double verts16 = 0, polys16 = 0;  // (decimosexta prueba)
+    // (decimoséptima prueba) figuras dibujadas con su desenfoque en vivo, las que se desenfocaron en este cuadro, las que
+    // van con pasos, los pasos armados y la CPU de armarlos (ms)
+    int fLive = 0, fBlur = 0, fStep = 0, sMade = 0;
+    double msStep = 0;
   } fc_;
   // deferred
   std::deque<std::pair<uint64_t, std::function<void()>>> later;
@@ -664,7 +727,7 @@ private:
     VKC(vkCreateQueryPool(D.d, &qi, nullptr, &opool));
     if (D.pipeStats) {
       qi.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
-      qi.queryCount = 2;
+      qi.queryCount = 4;  // (2 y 3: los fragmentos de pintar los posts, con vkd268435456)
       qi.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
       VKC(vkCreateQueryPool(D.d, &qi, nullptr, &spool));
       qi.pipelineStatistics = 0;
@@ -1043,6 +1106,7 @@ private:
     savedReqs = P_.made.size();
   }
   void makePasses() {
+    ritPasses();
     vkc::RPDesc r;
     r.cf[0] = swFmt;
     r.ds = true;
@@ -1075,6 +1139,20 @@ private:
     o.init = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     o.fin = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     rpOffLoad = vkc::makeRP(D, o);
+    // (diagnóstico de vritmo: [cargar o no][guardar o no], y limpiando sin guardar)
+    {
+      vkc::RPDesc z = o;
+      z.noStore = true;
+      ritRpD_[0] = vkc::makeRP(D, z);
+      z.noLoad = true;
+      ritRpD_[1] = vkc::makeRP(D, z);
+      z.noStore = false;
+      ritRpD_[2] = vkc::makeRP(D, z);
+      z = o;
+      z.clear = true;
+      z.noStore = true;
+      ritRpD_[3] = vkc::makeRP(D, z);
+    }
     o.clear = true;
     o.init = VK_IMAGE_LAYOUT_UNDEFINED;
     rpOffClear = vkc::makeRP(D, o);
@@ -1182,6 +1260,7 @@ private:
   }
   void clearAll() {
     // (al soltar el hilo: los programas y las páginas son del motor; acá, lo armado para la GPU)
+    ritReset();
     for (auto &kv : geos) freeGeo(kv.second);
     geos.clear();
     pageI.clear();
@@ -1191,6 +1270,7 @@ private:
     }
     std::memset(bPM.p, 0xFF, 65536 * 4);
     stepsCache.clear();
+    reset17();
     chunks.clear();
     fKey[0] = -1;
     {
@@ -1551,8 +1631,15 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> pend;
     // (octava prueba) la operación abierta: sus índices terminan donde empieza la siguiente
     int openOp = -1;
+    // (decimosexta prueba) lo acumulado hasta cada índice: vértices y polígonos
+    uint32_t pn = 0;
+    g.cum.assign(1, {g.iOff, 0, 0});
+    auto poly1 = [&]() { pn++; if (g.iOff + in > g.cum.back()[0]) g.cum.push_back({g.iOff + in, vn, pn}); };
     auto closeOp = [&]() {
-      if (openOp >= 0) g.ops[openOp].i1 = g.iOff + in;
+      if (openOp >= 0) {
+        g.ops[openOp].i1 = g.iOff + in;
+        if (in > (g.cum.back()[0] - g.iOff)) g.cum.push_back({g.iOff + in, vn, pn});
+      }
       openOp = -1;
     };
     auto newOp = [&](int k, uint32_t kind, uint32_t node, uint32_t sprAbs, uint32_t extraFl) -> uint32_t * {
@@ -1641,16 +1728,30 @@ private:
           oi.node = n;
           oi.spr = s;
           // (vocc) el centro opaco de la caja, si el armado lo encontró: va al final de su malla (raster.js, occOf)
-          if (code == QUAD && oi.top && loose(n) && s < static_cast<int>(P.MS.size()) && !P.MS[s].empty() && !(O[o + 7] != 0)) {
+          // (decimosexta prueba: o la malla interior, -2, y el rectángulo opaco, -3; ver SpikeCore.h)
+          if (code == QUAD && oi.top && (loose(n) || n < 0) && s < static_cast<int>(P.MS.size()) && !P.MS[s].empty() && !(O[o + 7] != 0)) {
             const std::vector<float> &M = P.MS[s];
             size_t mo = 1;
             for (int q = 0, np = static_cast<int>(M[0]); q < np && mo < M.size(); q++) mo += 1 + 2 * static_cast<size_t>(M[mo]);
-            if (mo + 1 < M.size() && M[mo] == -1) {
-              const int m = static_cast<int>(M[mo + 1]);
-              if (m >= 3 && mo + 2 + 2 * static_cast<size_t>(m) <= M.size()) {
-                oi.occ = 2;
-                oi.occUV.assign(M.begin() + static_cast<long>(mo + 2), M.begin() + static_cast<long>(mo + 2 + 2 * m));
+            while (mo + 1 < M.size()) {
+              if (M[mo] == -3) {
+                if (mo + 5 > M.size()) break;
+                oi.hasRect = true;
+                for (int q = 0; q < 4; q++) oi.rect[q] = M[mo + 1 + q];
+                if (!oi.occ) oi.occ = 3;  // (solo el rectángulo)
+                mo += 5;
+                continue;
               }
+              const bool ctr = M[mo] == -2;
+              const size_t m = static_cast<size_t>(M[mo + 1]), at = mo + 2 + (ctr ? 2 : 0);
+              if ((!ctr && M[mo] != -1) || m < 3 || at + 2 * m > M.size()) break;
+              float cu = 0, cv2 = 0;
+              if (ctr) { cu = M[mo + 2]; cv2 = M[mo + 3]; }
+              else for (size_t q = 0; q < m; q++) { cu += M[at + 2 * q] / static_cast<float>(m); cv2 += M[at + 2 * q + 1] / static_cast<float>(m); }
+              oi.occ = 2;
+              oi.occUV = {cu, cv2};
+              oi.occUV.insert(oi.occUV.end(), M.begin() + static_cast<long>(at), M.begin() + static_cast<long>(at + 2 * m));
+              mo = at + 2 * m;
             }
           }
         }
@@ -1669,6 +1770,7 @@ private:
                 V[vn++] = {B->uv[2 * (pl.v0 + i)], B->uv[2 * (pl.v0 + i) + 1], ref, w};
                 if (i >= 2) { I[in++] = first; I[in++] = first + i - 1; I[in++] = first + i; }
               }
+              poly1();
             }
             g.pcI.push_back({a0, g.iOff + in});
           }
@@ -1687,6 +1789,7 @@ private:
               }
             }
             mo += 2 * cnt;
+            poly1();
           }
         } else {
           // (una caja sin malla: sus 4 esquinas, marcadas con 5 en los 4 bits de arriba, para que vcardg pueda recortarla)
@@ -1703,7 +1806,7 @@ private:
         r[4] = rgbOf(o);
         g.ops.back().node = n;
         g.ops.back().spr = static_cast<int>(O[o + 1]);  // (en los abanicos: su objeto)
-        if (g.ops.back().top && loose(n)) g.ops.back().occ = 1;
+        if (g.ops.back().top && (loose(n) || n < 0)) g.ops.back().occ = 1;
         std::memcpy(&r[5], &ob.bw, 4);
         std::memcpy(&r[6], &ob.bh, 4);
         const uint32_t ref = g.opIdx[k];
@@ -1925,18 +2028,21 @@ private:
     }
   }
   // el rect en pantalla (dp) de la caja de una operación, con el corrimiento del post (para la opacidad por vértice)
-  bool opBounds(Prog &P, int j, double top, SkRect &r) {
+  // (split: también las cajas partidas en mosaicos, cuya página no está en SPR; las demás cuentas las dan por sin rect)
+  bool opBounds(const PostGeo &g, int j, SkRect &r, bool split = false) {
+    const Prog &P = *g.P;
+    const double top = g.top;
     const std::vector<float> &O = P.ops;
     const int code = static_cast<int>(O[j]);
     const int n = static_cast<int>(O[j + 2]);
-    const float *m = n >= 0 ? P.ne.data() + n * ST : P.post0;
+    const float *m = n >= 0 ? g.ne + n * ST : P.post0;
     double x0, y0, w, h;
     if (code == TRI) {
       const Obj &ob = P.objs[static_cast<int>(O[j + 1])];
       x0 = -ob.bw / 2; y0 = -ob.bh / 2; w = ob.bw; h = ob.bh;
     } else {
       const float *S = P.SPR.data() + static_cast<int>(O[j + 1]) * SS;
-      if (bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF] == NONE) return false;
+      if (!(split && splitOf(P, static_cast<int>(O[j + 1]))) && bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF] == NONE) return false;
       if (code == QUAD_BOX) m += 6;
       x0 = S[2]; y0 = S[3]; w = S[4]; h = S[5];
     }
@@ -1949,7 +2055,8 @@ private:
     r = SkRect::MakeLTRB(static_cast<float>(a0 - 1), static_cast<float>(b0 - 1), static_cast<float>(a1 + 1), static_cast<float>(b1 + 1));
     return true;
   }
-  bool vertexOK(Prog &P, const LayerI &L, double top) {
+  bool vertexOK(const PostGeo &g, const LayerI &L) {
+    const Prog &P = *g.P;
     if (!L.group) return false;
     const std::vector<float> &O = P.ops;
     std::vector<SkRect> rs;
@@ -1958,7 +2065,7 @@ private:
       if (code == LAYER || code == LAYER_PLAIN || code == MASK || code == LOW_BEGIN) return false;
       if (code != QUAD && code != QUAD_BOX && code != TRI) continue;
       SkRect r;
-      if (!opBounds(P, j, top, r)) continue;
+      if (!opBounds(g, j, r)) continue;
       if (rs.size() >= 64) return false;
       for (const auto &q : rs)
         if (q.intersects(r)) return false;
@@ -1967,13 +2074,15 @@ private:
     return true;
   }
   // (w0, w1: de dónde a dónde de la pantalla, en dp; con vlhalf, además la franja por la que entra lo que se desliza)
-  SkIRect layerDev(Prog &P, const LayerI &L, double top) { return layerDev(P, L, top, 0, Engine::get().vh); }
-  SkIRect layerDev(Prog &P, const LayerI &L, double top, double w0, double w1) {
+  SkIRect layerDev(const PostGeo &g, const LayerI &L) { return layerDev(g, L, 0, Engine::get().vh); }
+  SkIRect layerDev(const PostGeo &g, const LayerI &L, double w0, double w1) {
+    const Prog &P = *g.P;
+    const double top = g.top;
     Engine &E = Engine::get();
     double x0 = 0, x1 = E.vw, y0 = std::max(w0, top - P.ovTop), y1 = std::min(w1, top + P.H + P.ovBottom);
     if (L.objP1 > 0 && L.node >= 0) {
       const Obj &ob = P.objs[L.objP1 - 1];
-      const float *m = P.ne.data() + L.node * ST;
+      const float *m = g.ne + L.node * ST;
       double a0 = 1e9, b0 = 1e9, a1 = -1e9, b1 = -1e9;
       const SkPoint q[4] = {{ob.r.fLeft, ob.r.fTop}, {ob.r.fRight, ob.r.fTop}, {ob.r.fRight, ob.r.fBottom}, {ob.r.fLeft, ob.r.fBottom}};
       for (auto &p : q) {
@@ -1983,7 +2092,7 @@ private:
       x0 = std::max(x0, std::floor(a0)); x1 = std::min(x1, std::ceil(a1));
       y0 = std::max(y0, std::floor(b0)); y1 = std::min(y1, std::ceil(b1));
     }
-    const double d = E.dpr;
+    const double d = g.dpr;
     SkIRect r = SkIRect::MakeLTRB(static_cast<int>(std::floor(x0 * d)), static_cast<int>(std::floor(y0 * d)), static_cast<int>(std::ceil(x1 * d)), static_cast<int>(std::ceil(y1 * d)));
     if (!r.intersect(SkIRect::MakeLTRB(0, static_cast<int>(std::floor(w0 * d)), static_cast<int>(std::ceil(E.vw * d)) + 1, static_cast<int>(std::ceil(w1 * d)) + 1))) return SkIRect::MakeEmpty();
     return r;
@@ -2065,7 +2174,6 @@ private:
   // el rect (px de la pantalla, sin recortar) que rodea lo que se pinta en una capa: cada caja ya transformada, recortada por
   // las de sus contenedores, más 1 px por lado. Las capas de adentro ya tienen el suyo (g.fbox)
   SkIRect layContent(PostGeo &g, int k) {
-    Engine &E = Engine::get();
     Prog &P = *g.P;
     const LayerI &L = g.lays[k];
     double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -2094,7 +2202,7 @@ private:
           const int code = static_cast<int>(P.ops[j]);
           if (code != QUAD && code != QUAD_BOX && code != TRI) continue;
           SkRect r;
-          if (!opBounds(P, j, g.top, r)) continue;
+          if (!opBounds(g, j, r)) continue;
           a0 = std::min(a0, static_cast<double>(r.fLeft)); b0 = std::min(b0, static_cast<double>(r.fTop));
           a1 = std::max(a1, static_cast<double>(r.fRight)); b1 = std::max(b1, static_cast<double>(r.fBottom));
         }
@@ -2105,15 +2213,15 @@ private:
         for (int c = 0; c < 4; c++) { u.x[c] = X[c]; u.y[c] = Y[c]; }
       } else if (o.kind == K_FAN) {
         const Obj &ob = P.objs[o.spr];
-        const float *m = o.node >= 0 ? P.ne.data() + o.node * ST : P.post0;
+        const float *m = o.node >= 0 ? g.ne + o.node * ST : P.post0;
         const double sdet = std::sqrt(std::fabs(static_cast<double>(m[0]) * m[3] - static_cast<double>(m[1]) * m[2]));
-        const double f = 1 / (E.dpr * (sdet > 0 ? sdet : 1));
+        const double f = 1 / (g.dpr * (sdet > 0 ? sdet : 1));
         u = quadOf(m, -ob.bw / 2 - f, -ob.bh / 2 - f, ob.bw / 2 + f, ob.bh / 2 + f);
       } else {
         if (o.spr < 0) continue;
         const float *S = P.SPR.data() + o.spr * SS;
         if (bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF] == NONE) continue;
-        const float *m = (o.node >= 0 ? P.ne.data() + o.node * ST : P.post0) + (o.kind == K_K && o.node >= 0 ? 6 : 0);
+        const float *m = (o.node >= 0 ? g.ne + o.node * ST : P.post0) + (o.kind == K_K && o.node >= 0 ? 6 : 0);
         u = quadOf(m, S[2], S[3], S[2] + S[4], S[3] + S[5]);
       }
       // (recortado por cada contenedor: un polígono convexo contra otro)
@@ -2139,7 +2247,7 @@ private:
         }
       }
       for (int i = 0; i < n; i++) {
-        const double X = ax[i] * E.dpr, Y = (ay[i] + g.top) * E.dpr;
+        const double X = ax[i] * g.dpr, Y = (ay[i] + g.top) * g.dpr;
         x0 = std::min(x0, X); x1 = std::max(x1, X); y0 = std::min(y0, Y); y1 = std::max(y1, Y);
       }
     }
@@ -2158,10 +2266,10 @@ private:
     for (size_t k = 0; k < g.lays.size(); k++)
       if (g.res[k] == R_PRE && rootOf(g, static_cast<int>(k)) == root) ks.push_back(static_cast<int>(k));
     std::sort(ks.begin(), ks.end(), [&](int a, int b) { return g.lays[a].depth > g.lays[b].depth; });
-    const SkIRect win = SkIRect::MakeLTRB(0, static_cast<int>(std::floor(winT_ * E.dpr)), static_cast<int>(std::ceil(E.vw * E.dpr)) + 1, static_cast<int>(std::ceil(winB_ * E.dpr)) + 1);
+    const SkIRect win = SkIRect::MakeLTRB(0, static_cast<int>(std::floor(g.wT * g.dpr)), static_cast<int>(std::ceil(E.vw * g.dpr)) + 1, static_cast<int>(std::ceil(g.wB * g.dpr)) + 1);
     double px = 0;
     for (int k : ks) {
-      SkIRect box = layerDev(*g.P, g.lays[k], g.top, -1e5, 1e5);
+      SkIRect box = layerDev(g, g.lays[k], -1e5, 1e5);
       if (E.cfg.vlfit) {
         const SkIRect c = layContent(g, k);
         if (c.isEmpty() || !box.intersect(c)) box = SkIRect::MakeEmpty();
@@ -2170,7 +2278,7 @@ private:
       SkIRect d = box;
       if (d.isEmpty() || !d.intersect(win)) d = SkIRect::MakeEmpty();
       // (la ventana de la pantalla en dp, igual que hoy)
-      SkIRect w = layerDev(*g.P, g.lays[k], g.top, winT_, winB_);
+      SkIRect w = layerDev(g, g.lays[k], g.wT, g.wB);
       if (d.isEmpty() || !d.intersect(w)) d = SkIRect::MakeEmpty();
       g.dev[k] = d;
       px += static_cast<double>(d.width()) * d.height();
@@ -2212,7 +2320,10 @@ private:
       for (size_t k = 0; k < g.lays.size(); k++) {
         if (g.res[k] != R_PRE || rootOf(g, static_cast<int>(k)) != static_cast<int>(k)) continue;
         Tree T{&g, static_cast<int>(k), false, false, 0, static_cast<int>(hno_ & 1)};
-        if (halfOn_) {
+        // (vritmo: lo de una renovación se pinta y se copia en el mismo cuadro: no se guarda y va con lo que el cuadro que
+        // viene se pinta de nuevo)
+        if (g.inst && halfOn_) T.turn = 1 - T.turn;
+        if (halfOn_ && !g.inst) {
           T.keep = true;
           for (size_t q = 0; q < g.lays.size(); q++)
             if (g.res[q] == R_PRE && rootOf(g, static_cast<int>(q)) == T.root) {
@@ -2222,7 +2333,7 @@ private:
             }
         }
         if (T.keep) aK += T.area;
-        else { T.area = fitTree(g, T.root); aP += T.area; if (T.was) fc_.n9[N13_OOT] += 1; }
+        else { T.area = fitTree(g, T.root); if (!g.inst) aP += T.area; if (T.was) fc_.n9[N13_OOT] += 1; }
         trees_.push_back(T);
       }
     }
@@ -2256,7 +2367,7 @@ private:
       int best = -1;
       for (size_t i = 0; i < trees_.size(); i++) {
         const Tree &T = trees_[i];
-        if (T.keep || T.turn != me || T.area <= 0 || T.area > 0.5 * (aP - aK)) continue;
+        if (T.keep || T.g->inst || T.turn != me || T.area <= 0 || T.area > 0.5 * (aP - aK)) continue;
         if (best < 0 || T.area > trees_[best].area) best = static_cast<int>(i);
       }
       if (best < 0) return;
@@ -2356,7 +2467,7 @@ private:
       for (const Tree &T : trees_)
         for (size_t k = 0; k < T.g->lays.size(); k++)
           if (T.g->res[k] == R_PRE && rootOf(*T.g, static_cast<int>(k)) == T.root) {
-            const SkIRect d = layerDev(*T.g->P, T.g->lays[k], T.g->top);
+            const SkIRect d = layerDev(*T.g, T.g->lays[k]);
             if (d.isEmpty()) continue;
             PreL L{T.g, static_cast<int>(k), T.g->lays[k].depth};
             L.w = d.width(); L.h = d.height();
@@ -2393,6 +2504,7 @@ private:
       double aP = 0;
       for (Tree &T : trees_) {
         if (T.keep) { T.keep = false; T.area = fitTree(*T.g, T.root); fc_.n9[N13_OOT] += 1; }
+        if (T.g->inst) continue;
         T.turn = static_cast<int>(hno_ & 1);
         aP += T.area;
       }
@@ -2417,7 +2529,7 @@ private:
         for (size_t k = 0; k < g.lays.size(); k++)
           if (rootOf(g, static_cast<int>(k)) == T.root && (g.res[k] == R_PRE)) ks.push_back(static_cast<int>(k));
         for (int k : ks) {
-          if (halfOn_) {
+          if (halfOn_ && !g.inst) {
             HL &h = g.hl[k];
             h.seen = hno_;
             if (T.keep) {
@@ -2467,7 +2579,6 @@ private:
   // (verificación de vlhalf, paso 0) después de la captura: 6 cuadros seguidos a 120 Hz con el scroll moviéndose, y en cada
   // uno lo que se copia tiene que ser exactamente lo que se pintó en el anterior (los mismos píxeles en su página), corrido
   // un número entero de píxeles y cubriendo todo lo que se ve. Devuelve el resumen (JSON)
-  struct Target;
   std::string halfCheck(Target &T, int s) {
     Engine &E = Engine::get();
     vkc::Buf rb = D.buffer(static_cast<VkDeviceSize>(VLP_W) * VLP_H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
@@ -2528,6 +2639,9 @@ private:
     return b;
   }
 
+#include "SpikeVkRit.h"
+#include "SpikeVk16.h"
+
   void buildFrame(double tIn, double y, int s, bool snap) {
     Engine &E = Engine::get();
     fc_ = FrameCnt();
@@ -2549,13 +2663,21 @@ private:
     occFirst8 = -1; occN8 = 0;
     fondoOcc.clear();
     recMs = 0;
-    liveX = 0; liveY = 0; liveRowH = 0; tmpX = 0; tmpY = 0; tmpRowH = 0;
+    tmpX = 0; tmpY = 0; tmpRowH = 0;
+    begin17();
     snapBlur.clear();
     snapNest.clear();
     plates_.clear();
+    mainOrd_.clear();
+    ritPaints_.clear();
     vis.clear();
     postsOn_ = 0;
     mFigs_ = 0;
+    w16_ = W16();
+    desvOver_.clear();
+    desvPosts_.clear();
+    desvOK_ = false;
+    lowFX = -1; lowFY = 0; lowFRowH = 0;
     const int n = static_cast<int>(E.rs.size() / 2);
     if (!n) return;
     const double t = E.cfg.frozen ? 0 : tIn;
@@ -2569,6 +2691,7 @@ private:
       Prog *P = E.find(it->first);
       if (!P || P != it->second.P || P->gen != it->second.gen) {
         freeGeo(it->second);
+        ritDrop(it->first);
         it = geos.erase(it);
       } else {
         ++it;
@@ -2584,6 +2707,9 @@ private:
         if (E.rs[2 * i] - gapH / 2 <= cy) centerI = i;
       }
     }
+    ritBegin(y, tIn, snap);
+    // el Fondo (decimosexta prueba: antes que los posts, para saber si entra entero en la textura a baja resolución)
+    if (!E.cfg.noFondo) fondo(f, t, y);
     // los posts: sus nodos con inc (solo lo que cambia), y a la GPU solo lo que cambió en este cuadro o en el anterior
     for (int i = 0; i < n && !E.cfg.noPosts; i++) {
       const double top = E.rs[2 * i] - y;
@@ -2606,10 +2732,21 @@ private:
       const double aw = f.i == i ? (f.j < 0 ? 1 : 1 - f.t) : f.j == i ? f.t : 0;
       const double op = focusOf(std::fabs(p));
       if (op < 0.002) continue;
+      // (decimoquinta prueba, vritmo) un post a menos de 120 va por su textura: lo que le toca pintar en este cuadro y la copia
+      if (ritOn_ && ritPost(i, *pr, y, tIn, s, on)) continue;
       E.evalPost(*pr, t, p);
       PostGeo *g = geo(*pr);
       if (!g) continue;
+      g->ne = pr->ne.data();
+      g->dpr = E.dpr;
+      mainOrd_.push_back({g, nullptr});
       g->top = top; g->focus = op; g->aw = aw;
+      // (vdesv) entero, y el Fondo repintado encima
+      g->fade = op;
+      g->desv = E.cfg.vdesv && op < 0.999 && desvOK_ && itemPath();
+      if (E.cfg.vdesv && op < 0.999 && !g->desv) w16_.desvNo++;
+      if (g->desv) g->focus = 1;
+      if (snap) desvPosts_.push_back({top * E.dpr, (top + H) * E.dpr, op});
       vis.push_back(g);
       const int nn = pr->nodes();
       const bool all = forceSync > 0 || g->sync[s] != static_cast<int>(fno) - 2;
@@ -2632,6 +2769,7 @@ private:
       g->sync[s] = static_cast<int>(fno);
     }
     if (forceSync > 0 && !snap) forceSync--;
+    ritEnd(y);
     // las capas: por vértice, armadas antes o en el mosaico; y los tramos a baja resolución
     int dynN = 0;
     const double dpr = E.dpr;
@@ -2639,6 +2777,8 @@ private:
     // (decimotercera prueba) vlfit y vlhalf: qué capas se pintan, y el rect de cada una
     const bool plan13 = (E.cfg.vlfit || E.cfg.vlhalf) && !E.cfg.vtile;
     startHalf(y, snap);
+    for (PostGeo *g : vis)
+      if (!g->inst) { g->wT = winT_; g->wB = winB_; }
     int occPost = -1;
     for (size_t vi = 0; vi < vis.size(); vi++) {
       PostGeo &g = *vis[vi];
@@ -2648,13 +2788,14 @@ private:
       for (size_t k = 0; k < g.lays.size(); k++) {
         LayerI &L = g.lays[k];
         float *nd = nodeRec(s, g.nOff + static_cast<uint32_t>(std::max(0, L.node)));
-        const float la = L.node >= 0 ? P.ne[L.node * ST + 14] : 1;
+        const float la = L.node >= 0 ? g.ne[L.node * ST + 14] : 1;
         g.res[k] = R_PRE;
         g.lvl[k] = 0;
+        if (!g.inRange(L.comp0)) { g.res[k] = R_SKIP; g.kept[k] = 0; g.knockOn[k] = 0; continue; }
         bool hasKids = false;
         for (size_t c = 0; c < g.lays.size(); c++)
           if (g.lays[c].parent == static_cast<int>(k)) hasKids = true;
-        if (!hasKids && vertexOK(P, L, g.top)) g.res[k] = R_VERT;
+        if (!hasKids && vertexOK(g, L)) g.res[k] = R_VERT;
         // (novena prueba) las capas de 2 o 3 piezas: cuántas; con vknock, por vértice con la cobertura de lo de arriba
         g.knockOn[k] = 0;
         fc_.n9[N9_LAY] += 1;
@@ -2672,7 +2813,7 @@ private:
         nd[17] = g.res[k] == R_VERT ? la : 1;
         if (g.res[k] != R_PRE) continue;
         if (plan13) continue;  // (vlfit y vlhalf: planLays)
-        g.dev[k] = layerDev(P, L, g.top);
+        g.dev[k] = layerDev(g, L);
         if (g.dev[k].isEmpty()) { g.res[k] = R_SKIP; continue; }
         if (E.cfg.vtile && L.depth <= 2) {
           g.res[k] = R_TILE;
@@ -2690,9 +2831,9 @@ private:
         if (g.res[k] == R_VERT) fc_.lVert++;
       if (snap && plan13)
         for (size_t k = 0; k < g.lays.size(); k++)
-          if (g.res[k] == R_PRE && g.lays[k].parent >= 0 && g.res[g.lays[k].parent] == R_PRE) snapNest.push_back(layerDev(P, g.lays[g.lays[k].parent], g.top));
+          if (g.res[k] == R_PRE && g.lays[k].parent >= 0 && g.res[g.lays[k].parent] == R_PRE) snapNest.push_back(layerDev(g, g.lays[g.lays[k].parent]));
       // la oclusión: la figura opaca de un post enfocado del todo
-      if (E.cfg.vdepth && occPost < 0 && g.occOk && g.focus >= 0.999 && P.oqNode >= 0 && P.ne[P.oqNode * ST + 12] >= 0.999) occPost = static_cast<int>(vi);
+      if (E.cfg.vdepth && occPost < 0 && g.occOk && g.focus >= 0.999 && P.oqNode >= 0 && g.ne[P.oqNode * ST + 12] >= 0.999) occPost = static_cast<int>(vi);
     }
     // las armadas antes: su lugar en cada textura (por la paridad de su profundidad), por filas, de la más alta a la más baja
     {
@@ -2714,7 +2855,7 @@ private:
           // (no entra: va por vértice, aproximada)
           fc_.lNoFit++;
           L.g->res[L.k] = R_VERT;
-          nodeRec(s, L.g->nOff + static_cast<uint32_t>(std::max(0, L.g->lays[L.k].node)))[17] = L.g->lays[L.k].node >= 0 ? L.g->P->ne[L.g->lays[L.k].node * ST + 14] : 1;
+          nodeRec(s, L.g->nOff + static_cast<uint32_t>(std::max(0, L.g->lays[L.k].node)))[17] = L.g->lays[L.k].node >= 0 ? L.g->ne[L.g->lays[L.k].node * ST + 14] : 1;
           continue;
         }
         L.g->px[L.k] = L.x; L.g->py[L.k] = L.y; L.g->pg[L.k] = L.pg;
@@ -2743,6 +2884,7 @@ private:
     // las cajas de este cuadro (capas y tramos)
     for (PostGeo *gp : vis) {
       PostGeo &g = *gp;
+      const double dpr = g.dpr;
       for (size_t k = 0; k < g.lays.size(); k++) {
         float *d = dynRec(s, g.dynBase + g.lays[k].dyn);
         std::memset(d, 0, DYW * 4);
@@ -2768,7 +2910,6 @@ private:
     const double den = dpr / 4;
     int lowX = 0, lowY = 0, lowRowH = 0;
     // (los de los posts, desde arriba de la textura; los del Fondo, desde abajo: cada uno en su mitad)
-    lowFX = -1; lowFY = 0; lowFRowH = 0;
     auto lowPlace = [&](double w, double h, int &rx, int &ry) {
       const int GW = static_cast<int>(std::ceil(w * den)) + 2, GH = static_cast<int>(std::ceil(h * den)) + 2;
       const bool ok = place(lowX, lowY, lowRowH, GW, GH, lowW, lowH / 2, rx, ry);
@@ -2783,9 +2924,11 @@ private:
         float *d = dynRec(s, g.dynBase + L.dyn);
         std::memset(d, 0, DYW * 4);
         g.lowOn[k] = 0;
+        if (!g.inRange(L.comp0)) continue;
         // (vlhalf) un tramo de adentro de una capa que se copia no se dibuja; el de una que se pinta, con la franja de más
         double wt = 0, wb = vh;
-        if (halfOn_) {
+        if (g.inst) { wt = g.wT; wb = g.wB; }
+        else if (halfOn_) {
           bool skip = false;
           for (size_t q = 0; q < g.lays.size(); q++)
             if (L.comp0 >= g.lays[q].in0 && L.comp0 < g.lays[q].in1 && g.res[q] == R_PRE) { if (g.kept[q]) skip = true; wt = winT_; wb = winB_; }
@@ -2796,7 +2939,7 @@ private:
           const int code = static_cast<int>(P.ops[j]);
           if (code != QUAD && code != QUAD_BOX && code != TRI) continue;
           SkRect r;
-          if (!opBounds(P, j, g.top, r)) continue;
+          if (!opBounds(g, j, r)) continue;
           a0 = std::min(a0, static_cast<double>(r.fLeft + 1)); b0 = std::min(b0, static_cast<double>(r.fTop + 1));
           a1 = std::max(a1, static_cast<double>(r.fRight - 1)); b1 = std::max(b1, static_cast<double>(r.fBottom - 1));
         }
@@ -2812,8 +2955,10 @@ private:
         d[8] = 2; d[9] = 1; d[10] = static_cast<float>(lowW); d[11] = static_cast<float>(lowH);
         LowRun R;
         R.x0 = a0; R.y0 = b0; R.den = den; R.rx = rx; R.ry = ry;
+        R.w = static_cast<int>(std::ceil((a1 - a0) * den)) + 2; R.h = static_cast<int>(std::ceil((b1 - b0) * den)) + 2;
         R.mode = 3 | 4;
         R.ranges = {L.in0, L.in1 - L.in0};
+        R.nodeD = g.nodeD(); R.postD = g.postD();
         lowRuns.push_back(R);
         fc_.low++;
         if (snap) snapBlur.push_back(SkIRect::MakeLTRB(static_cast<int>(a0 * dpr), static_cast<int>(b0 * dpr), static_cast<int>(std::ceil(a1 * dpr)), static_cast<int>(std::ceil(b1 * dpr))));
@@ -2831,7 +2976,7 @@ private:
       pp[0] = static_cast<float>(g.top);
       pp[1] = static_cast<float>(g.focus);
       pp[2] = static_cast<float>(g.aw);
-      pp[3] = static_cast<float>(1 / dpr);
+      pp[3] = static_cast<float>(1 / g.dpr);
       // la inversa de post0 (un giro y un corrimiento)
       const float *m = P.post0;
       const double det = static_cast<double>(m[0]) * m[3] - static_cast<double>(m[1]) * m[2];
@@ -2845,7 +2990,17 @@ private:
       pp[20] = static_cast<float>(g.seqBase);
     }
     // los tramos de la pasada principal, de las capas armadas antes (por ronda) y del mosaico
-    for (PostGeo *gp : vis) emitRange(*gp, gp->iOff, gp->iOff + gp->iN, mainSegs, 0, 0);
+    // (vritmo: los que se copian de su textura, en su lugar del orden, con una marca)
+    if (E.cfg.vdesv && desvOK_) mainDesv(s);
+    else for (size_t k = 0; k < mainOrd_.size(); k++) {
+      const MainE &M = mainOrd_[k];
+      if (M.g) { emitRange(*M.g, M.g->iOff, M.g->iOff + M.g->iN, mainSegs, 0, 0); continue; }
+      Seg c;
+      c.t = 4;
+      c.first = static_cast<uint32_t>(k);
+      mainSegs.push_back(c);
+    }
+    for (RPaint &R : ritPaints_) emitRange(R.r->g, R.r->g.rA, R.r->g.rB, R.segs, 0, 0);
     for (PostGeo *gp : vis) {
       PostGeo &g = *gp;
       for (size_t k = 0; k < g.lays.size(); k++) {
@@ -2893,14 +3048,15 @@ private:
         fc_.occl = 1;
       }
     }
-    // el Fondo
-    if (!E.cfg.noFondo) fondo(f, t, y);
+    // (vfondoc) el Fondo, recortado debajo de la figura que cubre la tarjeta
+    if (E.cfg.vfondoc) cutFondo();
     drawPlates();
-    // (vocc) los centros opacos, al final de lo armado en la CPU
-    if (E.cfg.vocc) {
+    // (vocc, vnucleo) los centros opacos, al final de lo armado en la CPU
+    if (E.cfg.vocc || E.cfg.vnucleo) {
       const auto tr = Clock::now();
       buildOcc(s);
       recMs += msSince(tr);
+      w16_.msCore += msSince(tr);
     }
     E.cnt.nodes = fc_.nodes;
     if (dv.size() > CAP_DV) dv.resize(CAP_DV);
@@ -2981,7 +3137,6 @@ private:
     bool ok = false;
   };
   CardF cardOf(PostGeo &g) {
-    Engine &E = Engine::get();
     CardF C;
     const float *m = g.P->post0;
     C.a = m[0]; C.b = m[1]; C.c = m[2]; C.d = m[3]; C.e = m[4]; C.f = m[5];
@@ -2991,7 +3146,7 @@ private:
     C.ie = -(C.ia * C.e + C.ic * C.f); C.iff = -(C.ib * C.e + C.id * C.f);
     const double L = g.card[0], T = g.card[1], R = g.card[2], B = g.card[3];
     if (R <= L || B <= T) return C;
-    const double px = 1 / E.dpr;
+    const double px = 1 / g.dpr;
     const double h = 0.5 * px;
     double rm = std::max(std::max(g.card[4], g.card[5]), std::max(g.card[6], g.card[7]));
     rm = std::min(rm, std::min(R - L, B - T) / 2);
@@ -3055,7 +3210,7 @@ private:
         const float *S = P.SPR.data() + o.spr * SS;
         const uint32_t L = bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF];
         f = L != NONE && (L & 0x80000000u) ? 1u << SRC_ASTC : 1u << SRC_RGBA;
-        const float h = o.node >= 0 ? P.ne[o.node * ST + ((o.fl & F_IN) ? 16 : 15)] : 0.f;
+        const float h = o.node >= 0 ? g.ne[o.node * ST + ((o.fl & F_IN) ? 16 : 15)] : 0.f;
         if (h != 0) f |= FT_HUE;
       }
     } else if (o.kind == K_FAN) {
@@ -3079,7 +3234,7 @@ private:
   }
   // el rect en pantalla (dp) de una operación
   bool opRect(PostGeo &g, const OpI &o, int s, SkRect &r) {
-    if (o.kind <= K_FAN) return opBounds(*g.P, o.k * OPS, g.top, r);
+    if (o.kind <= K_FAN) return opBounds(g, o.k * OPS, r);
     const float *d = dynRec(s, g.dynBase + (o.kind == K_LAY ? g.lays[o.sub].dyn : g.lows[o.sub].dyn));
     if (d[9] == 0) return false;
     r = SkRect::MakeLTRB(d[0] - 1, d[1] - 1, d[2] + 1, d[3] + 1);
@@ -3095,7 +3250,7 @@ private:
       if (o.spr < 0) return false;
       const float *S = P.SPR.data() + o.spr * SS;
       if (bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF] == NONE) return false;
-      const float *m = (o.node >= 0 ? P.ne.data() + o.node * ST : P.post0) + (o.kind == K_K && o.node >= 0 ? 6 : 0);
+      const float *m = (o.node >= 0 ? g.ne + o.node * ST : P.post0) + (o.kind == K_K && o.node >= 0 ? 6 : 0);
       auto put = [&](float u, float v) {
         const double lx = S[2] + u * S[4], ly = S[3] + v * S[5];
         pts.push_back({static_cast<float>(m[0] * lx + m[2] * ly + m[4]), static_cast<float>(m[1] * lx + m[3] * ly + m[5]), 1.f});
@@ -3116,7 +3271,7 @@ private:
       }
     } else if (o.kind == K_FAN) {
       const Obj &ob = P.objs[o.spr];
-      const float *m = o.node >= 0 ? P.ne.data() + o.node * ST : P.post0;
+      const float *m = o.node >= 0 ? g.ne + o.node * ST : P.post0;
       Prim pr;
       E.buildFan(pr, m, ob.pts, ob.bw, ob.bh);
       const int n = static_cast<int>(ob.pts.size());
@@ -3144,11 +3299,10 @@ private:
   // (vlaymesh) la caja de una capa armada antes, solo en las celdas de 32 px que toca lo de adentro (las seguidas de cada
   // fila, en un rect): rects que no se superponen
   bool layCells(PostGeo &g, const OpI &o, int s, std::vector<PV> &pts, std::vector<uint32_t> &st) {
-    Engine &E = Engine::get();
     const LayerI &L = g.lays[o.sub];
     const SkIRect dv = g.dev[o.sub];
     if (dv.isEmpty()) return false;
-    const double dpr = E.dpr;
+    const double dpr = g.dpr;
     constexpr int CS = 32;
     if (halfOn_ && g.kept[o.sub]) {
       // (vlhalf) las celdas de cuando se pintó, corridas con el post; sin ellas (la capa no se veía), el rect entero
@@ -3212,7 +3366,7 @@ private:
     st.clear();
     const double t = g.top;
     int cells = 0;
-    HL *hs = halfOn_ ? &g.hl[o.sub] : nullptr;
+    HL *hs = halfOn_ && !g.inst ? &g.hl[o.sub] : nullptr;
     if (hs) { hs->cells.clear(); hs->hasCells = true; }
     for (int y = 0; y < ny; y++) {
       int x = 0;
@@ -3258,6 +3412,7 @@ private:
       }
     }
     count = FRI0 + frS * FRI + fiN - first;
+    if (count) { fvAt_.push_back({first, nv, static_cast<uint32_t>(st.size())}); }
     return true;
   }
   // ---------- (duodécima prueba) lo que queda fuera de su contenedor, y los pedazos ----------
@@ -3273,21 +3428,20 @@ private:
   }
   // los contenedores de una operación (sus recortes): su caja agrandada 1 px, en las coordenadas del post
   int contQ(PostGeo &g, const OpI &o, Quad4 *out) {
-    Engine &E = Engine::get();
     Prog &P = *g.P;
     const uint32_t *r = reinterpret_cast<const uint32_t *>(bO.p) + static_cast<size_t>(o.oi) * OPW;
     const int ncl = static_cast<int>((o.fl >> 6) & 3u);
     const int nn = P.nodes();
     int n = 0;
     for (int k = 0; k < ncl; k++) {
-      const int cn = static_cast<int>(r[12 + 2 * k] - g.nOff), cs = static_cast<int>(r[13 + 2 * k] - g.sOff);
+      const int cn = static_cast<int>(r[12 + 2 * k] - (g.inst ? g.nBase : g.nOff)), cs = static_cast<int>(r[13 + 2 * k] - g.sOff);
       if (cn < 0 || cn >= nn || cs < 0 || (cs + 1) * SS > static_cast<int>(P.SPR.size())) continue;
-      const float *m = P.ne.data() + cn * ST;
+      const float *m = g.ne + cn * ST;
       const float *S = P.SPR.data() + cs * SS;
       // (1 px de la pantalla, en lo local del contenedor)
       const double sx = std::hypot(m[0], m[1]), sy = std::hypot(m[2], m[3]);
       if (sx < 1e-6 || sy < 1e-6) continue;
-      const double ex = 1 / (E.dpr * sx), ey = 1 / (E.dpr * sy);
+      const double ex = 1 / (g.dpr * sx), ey = 1 / (g.dpr * sy);
       out[n++] = quadOf(m, S[2] - ex, S[3] - ey, S[2] + S[4] + ex, S[3] + S[5] + ey);
     }
     return n;
@@ -3313,18 +3467,17 @@ private:
   }
   // arma los contenedores de la operación y prueba su caja entera (true: queda afuera de alguno)
   bool vinBox(PostGeo &g, const OpI &o) {
-    Engine &E = Engine::get();
     Prog &P = *g.P;
     vinN_ = contQ(g, o, vinQ_);
     if (!vinN_) return false;
     fc_.n9[N12_VINBOX] += 1;
     Quad4 q;
-    const float *m = o.node >= 0 ? P.ne.data() + o.node * ST : P.post0;
+    const float *m = o.node >= 0 ? g.ne + o.node * ST : P.post0;
     if (o.kind == K_FAN) {
       // (con el borde que se desvanece, 1 px)
       const Obj &ob = P.objs[o.spr];
       const double sdet = std::sqrt(std::fabs(static_cast<double>(m[0]) * m[3] - static_cast<double>(m[1]) * m[2]));
-      const double f = 1 / (E.dpr * (sdet > 0 ? sdet : 1));
+      const double f = 1 / (g.dpr * (sdet > 0 ? sdet : 1));
       q = quadOf(m, -ob.bw / 2 - f, -ob.bh / 2 - f, ob.bw / 2 + f, ob.bh / 2 + f);
     } else {
       const float *S = P.SPR.data() + o.spr * SS;
@@ -3370,7 +3523,7 @@ private:
     const BoxG *B = splitOf(P, o.spr);
     if (!B) return;
     const float *S = P.SPR.data() + o.spr * SS;
-    const float *m = (o.node >= 0 ? P.ne.data() + o.node * ST : P.post0) + (o.kind == K_K && o.node >= 0 ? 6 : 0);
+    const float *m = (o.node >= 0 ? g.ne + o.node * ST : P.post0) + (o.kind == K_K && o.node >= 0 ? 6 : 0);
     const bool cardOn = E.cfg.vcardc && (o.fl & F_CARD) && !(mode & 4u);
     CardF C;
     if (cardOn) C = cardOf(g);
@@ -3404,7 +3557,7 @@ private:
         }
       }
       r.outset(1, 1);
-      if (E.cfg.vscr && offWin(r)) continue;
+      if (E.cfg.vscr && offWin(g, r)) continue;
       bool cross = false;
       if (card) {
         if (mx[0] <= X[0] || mn[0] >= X[5] || mx[1] <= Y[0] || mn[1] >= Y[5]) { fc_.clipOut++; continue; }
@@ -3491,7 +3644,7 @@ private:
       SkRect r0;
       fc_.n9[N10_POSTEL] += 1;
       if (opRect(g, o, s, r0)) {
-        if (offWin(r0)) {
+        if (offWin(g, r0)) {
           fc_.n9[N10_POSTELOFF] += 1;
           if (E.cfg.vscr) return;
         }
@@ -3659,8 +3812,8 @@ private:
     if (o.occ != 2 || o.node < 0 || o.spr < 0) return false;
     const float *S = P.SPR.data() + o.spr * SS;
     if (bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF] == NONE) return false;
-    const float *ne = P.ne.data() + o.node * ST;
-    for (size_t i = 0; i + 1 < o.occUV.size(); i += 2) {
+    const float *ne = g.ne + o.node * ST;
+    for (size_t i = 2; i + 1 < o.occUV.size(); i += 2) {
       const double lx = S[2] + o.occUV[i] * S[4], ly = S[3] + o.occUV[i + 1] * S[5];
       poly.push_back({static_cast<float>(ne[0] * lx + ne[2] * ly + ne[4]), static_cast<float>(ne[1] * lx + ne[3] * ly + ne[5]), 1});
     }
@@ -3698,7 +3851,7 @@ private:
       Prog &P = *g.P;
       if (centerOf(g, ct, cc) && ct.node >= 0) {
         const float *S = P.SPR.data() + ct.spr * SS;
-        const float *ne = P.ne.data() + ct.node * ST;
+        const float *ne = g.ne + ct.node * ST;
         auto put = [&](float u, float v) {
           const double lx = S[2] + u * S[4], ly = S[3] + v * S[5];
           cbox.push_back({static_cast<float>(ne[0] * lx + ne[2] * ly + ne[4]), static_cast<float>(ne[1] * lx + ne[3] * ly + ne[5]), 1});
@@ -3818,7 +3971,7 @@ private:
     };
     for (size_t k = 0; k < segs.size(); k++) {
       const Seg &sg = segs[k];
-      if (sg.t == 3) {
+      if (sg.t >= 3) {
         close();
         Item m;
         m.mark = static_cast<int>(k);
@@ -3829,7 +3982,11 @@ private:
       if (sg.t != 0 || !sg.g) continue;
       PostGeo &g = *sg.g;
       auto [a, b] = opsIn(g, sg.first, sg.count);
+      const size_t o0 = out.size(), f0 = fvAt_.size();
       for (size_t q = a; q < b; q++) opItems(g, g.ops[q], sg.mode, s, out);
+      // (decimosexta prueba) los vértices y los pedazos que se mandan
+      for (size_t q = o0; q < out.size(); q++) if (out[q].first < FRI0) countGeo(g, out[q].first, out[q].first + out[q].count, fc_.verts16, fc_.polys16);
+      for (size_t q = f0; q < fvAt_.size(); q++) { fc_.verts16 += fvAt_[q][1]; fc_.polys16 += fvAt_[q][2]; }
     }
     close();
     // (los seguidos de la misma clave y con índices seguidos, en uno)
@@ -3837,6 +3994,7 @@ private:
     for (size_t i = 0; i < out.size(); i++) {
       if (w > 0 && out[i].mark < 0 && out[w - 1].mark < 0 && out[w - 1].feat == out[i].feat && out[w - 1].first + out[w - 1].count == out[i].first) {
         out[w - 1].count += out[i].count;
+        out[w - 1].r.join(out[i].r);  // (vritmo: el rect de lo que toca una parte sale de acá)
         continue;
       }
       out[w++] = out[i];
@@ -3847,12 +4005,14 @@ private:
   }
   void buildItems(int s) {
     fvN = fiN = 0;
+    fvAt_.clear();
     frS = s;
     mainItems.clear();
     preItems.assign(preRounds.size(), {});
     if (!itemPath()) return;
     segItems(mainSegs, s, mainItems);
     for (size_t r = 0; r < preRounds.size(); r++) segItems(preRounds[r], s, preItems[r]);
+    for (RPaint &R : ritPaints_) segItems(R.segs, s, R.items);
   }
 
   // ---------- (octava prueba, vocc) los centros opacos ----------
@@ -3861,11 +4021,11 @@ private:
   // 1 en este cuadro. (El diseño los colapsa en el shader de vértices; acá se arman en el hilo de render, que sobra.)
   // Con la tarjeta, el centro se recorta a lo que la tarjeta no toca. Después, los del Fondo (Chunk::occ).
   int occFirst8 = -1, occN8 = 0;
+  std::vector<std::array<uint32_t, 3>> fvAt_;  // (por lo que arma emitPolys: su primer índice, sus vértices y sus polígonos)
   void buildOcc(int s) {
     Engine &E = Engine::get();
     (void)s;
     occFirst8 = static_cast<int>(dv.size());
-    const float A1 = 254.5f / 255.f;
     auto tri = [&](float x0, float y0, float x1, float y1, float x2, float y2, uint32_t seq) {
       const float X[3] = {x0, x1, x2}, Y[3] = {y0, y1, y2};
       for (int k = 0; k < 3; k++) {
@@ -3875,73 +4035,63 @@ private:
         dv.push_back(v);
       }
     };
-    std::vector<PV> poly, clipped;
+    // (decimosexta prueba) cada malla interior se dibuja triángulo por triángulo desde su centro: no siempre es convexa
+    std::vector<PV> core, cp, t3, clipped;
+    const double minA = snmesh::CORE_MIN / (static_cast<double>(E.dpr) * E.dpr);
     for (int vi = static_cast<int>(vis.size()) - 1; vi >= 0; vi--) {
       PostGeo &g = *vis[vi];
-      Prog &P = *g.P;
+      if (g.inst) continue;
       CardF C;
       bool cardDone = false;
       for (int q = static_cast<int>(g.ops.size()) - 1; q >= 0; q--) {
         const OpI &o = g.ops[q];
-        if (!o.occ || o.node < 0) continue;
-        const float *ne = P.ne.data() + o.node * ST;
-        const double a = g.focus * ((o.fl & F_AW) ? g.aw : 1.0) * ne[12];
-        if (a < A1) continue;
-        poly.clear();
+        if ((o.occ != 1 && o.occ != 2) || !opaque16(g, o)) continue;
         if (o.occ == 1) {
-          const Obj &ob = P.objs[o.spr];
-          Prim pr;
-          E.buildFan(pr, ne, ob.pts, ob.bw, ob.bh);
-          const int n = static_cast<int>(ob.pts.size());
-          for (int i = 0; i < n; i++) poly.push_back({pr.pos[1 + i].fX, pr.pos[1 + i].fY, 1});
-        } else {
-          const float *S = P.SPR.data() + o.spr * SS;
-          if (bpm()[static_cast<uint32_t>(S[0]) & 0xFFFF] == NONE) continue;
-          for (size_t i = 0; i + 1 < o.occUV.size(); i += 2) {
-            const double lx = S[2] + o.occUV[i] * S[4], ly = S[3] + o.occUV[i + 1] * S[5];
-            poly.push_back({static_cast<float>(ne[0] * lx + ne[2] * ly + ne[4]), static_cast<float>(ne[1] * lx + ne[3] * ly + ne[5]), 1});
-          }
+          const Obj &ob = g.P->objs[o.spr];
+          const float *m = matOf(g, o);
+          if (std::fabs(static_cast<double>(m[0]) * m[3] - static_cast<double>(m[1]) * m[2]) * ob.bw * ob.bh < minA) continue;
         }
-        if (poly.size() < 3) continue;
+        if (!coreOf16(g, o, core)) continue;
+        SkRect b = SkRect::MakeLTRB(1e9f, 1e9f, -1e9f, -1e9f);
+        for (auto &p : core) { b.fLeft = std::min(b.fLeft, p.x); b.fRight = std::max(b.fRight, p.x); b.fTop = std::min(b.fTop, p.y); b.fBottom = std::max(b.fBottom, p.y); }
+        if (b.fRight <= 0 || b.fLeft >= E.vw || b.fBottom + g.top <= 0 || b.fTop + g.top >= E.vh) continue;
         const uint32_t seq = g.seqBase + static_cast<uint32_t>(o.k) + 1;
-        if (o.fl & F_CARD) {
-          // (a lo que la tarjeta no toca: el rect de la tarjeta achicado en su radio mayor y un píxel)
+        const size_t n = core.size() - 1;
+        const float top = static_cast<float>(g.top);
+        bool whole = !(o.fl & F_CARD);
+        if (!whole) {
+          // (a lo que la tarjeta no toca: la cruz del centro)
           if (!cardDone) { C = cardOf(g); cardDone = true; }
           if (!C.ok) continue;
-          std::vector<PV> cp;
-          for (auto &p : poly) cp.push_back({static_cast<float>(C.ia * p.x + C.ic * p.y + C.ie), static_cast<float>(C.ib * p.x + C.id * p.y + C.iff), 1});
-          // (la cruz del centro: los dos brazos por separado)
-          const double arms[2][4] = {{C.X[2], C.Y[1], C.X[3], C.Y[4]}, {C.X[1], C.Y[2], C.X[4], C.Y[3]}};
-          for (int arm = 0; arm < 2; arm++) {
-            // (el segundo brazo sin la parte del primero, para no pintar dos veces la profundidad: da igual, pero cuesta)
-            if (arm == 1) {
-              std::vector<PV> l, r2;
-              clipRect(cp, arms[1][0], arms[1][1], C.X[2], arms[1][3], l);
-              clipRect(cp, C.X[3], arms[1][1], arms[1][2], arms[1][3], r2);
-              for (auto *pc : {&l, &r2}) {
-                if (pc->size() < 3) continue;
-                for (size_t i = 1; i + 1 < pc->size(); i++) {
-                  const PV *v3[3] = {&(*pc)[0], &(*pc)[i], &(*pc)[i + 1]};
-                  float X[3], Y[3];
-                  for (int k = 0; k < 3; k++) { X[k] = static_cast<float>(C.a * v3[k]->x + C.c * v3[k]->y + C.e); Y[k] = static_cast<float>(C.b * v3[k]->x + C.d * v3[k]->y + C.f + g.top); }
-                  tri(X[0], Y[0], X[1], Y[1], X[2], Y[2], seq);
-                }
-              }
-              continue;
-            }
-            clipRect(cp, arms[0][0], arms[0][1], arms[0][2], arms[0][3], clipped);
-            for (size_t i = 1; i + 1 < clipped.size(); i++) {
-              const PV *v3[3] = {&clipped[0], &clipped[i], &clipped[i + 1]};
+          cp.clear();
+          double a0 = 1e9, b0 = 1e9, a1 = -1e9, b1 = -1e9;
+          for (auto &p : core) {
+            cp.push_back({static_cast<float>(C.ia * p.x + C.ic * p.y + C.ie), static_cast<float>(C.ib * p.x + C.id * p.y + C.iff), 1});
+            a0 = std::min<double>(a0, cp.back().x); a1 = std::max<double>(a1, cp.back().x); b0 = std::min<double>(b0, cp.back().y); b1 = std::max<double>(b1, cp.back().y);
+          }
+          if (a1 <= C.X[1] || a0 >= C.X[4] || b1 <= C.Y[1] || b0 >= C.Y[4]) continue;
+          whole = (a0 >= C.X[2] && a1 <= C.X[3] && b0 >= C.Y[1] && b1 <= C.Y[4]) || (a0 >= C.X[1] && a1 <= C.X[4] && b0 >= C.Y[2] && b1 <= C.Y[3]);
+        }
+        const size_t at = dv.size();
+        for (size_t i = 1; i <= n; i++) {
+          const size_t j = i % n + 1;
+          if (whole) { tri(core[0].x, core[0].y + top, core[i].x, core[i].y + top, core[j].x, core[j].y + top, seq); continue; }
+          t3 = {cp[0], cp[i], cp[j]};
+          // (los dos brazos, el segundo sin la parte del primero)
+          const double R[3][4] = {{C.X[2], C.Y[1], C.X[3], C.Y[4]}, {C.X[1], C.Y[2], C.X[2], C.Y[3]}, {C.X[3], C.Y[2], C.X[4], C.Y[3]}};
+          for (const auto &r : R) {
+            clipRect(t3, r[0], r[1], r[2], r[3], clipped);
+            for (size_t k = 1; k + 1 < clipped.size(); k++) {
+              const PV *v3[3] = {&clipped[0], &clipped[k], &clipped[k + 1]};
               float X[3], Y[3];
-              for (int k = 0; k < 3; k++) { X[k] = static_cast<float>(C.a * v3[k]->x + C.c * v3[k]->y + C.e); Y[k] = static_cast<float>(C.b * v3[k]->x + C.d * v3[k]->y + C.f + g.top); }
+              for (int z = 0; z < 3; z++) { X[z] = static_cast<float>(C.a * v3[z]->x + C.c * v3[z]->y + C.e); Y[z] = static_cast<float>(C.b * v3[z]->x + C.d * v3[z]->y + C.f + g.top); }
               tri(X[0], Y[0], X[1], Y[1], X[2], Y[2], seq);
             }
           }
-        } else {
-          const float t = static_cast<float>(g.top);
-          for (size_t i = 1; i + 1 < poly.size(); i++) tri(poly[0].x, poly[0].y + t, poly[i].x, poly[i].y + t, poly[i + 1].x, poly[i + 1].y + t, seq);
         }
+        if (dv.size() == at) continue;
         fc_.occN++;
+        w16_.cores++;
       }
     }
     // el Fondo (los elementos de atrás hacia adelante en chunks; acá al revés)
@@ -4116,19 +4266,38 @@ private:
     const double key[7] = {static_cast<double>(f.i), static_cast<double>(f.j), f.t, pI, pJ, pi ? static_cast<double>(pi->geomVer) : -1, pj ? static_cast<double>(pj->geomVer) : -1};
     bool same = std::memcmp(key, fKey, sizeof key) == 0 && static_cast<int>(chunks.size()) == cnum;
     // (en la captura todo se rehace)
-    if (snapping) same = false;
+    if (snapping && !snapSame_) same = false;
     std::memcpy(fKey, key, sizeof key);
+    // (decimoséptima prueba) los pasos que falten, de a una figura por cuadro; y lo desenfocado que se puede volver a usar
+    if (E.cfg.vpasos) stepsPlan(f, y);
+    if (stepsNew_) { same = false; stepsNew_ = false; }
+    keep17(f);
     if (static_cast<int>(chunks.size()) != cnum) chunks.assign(cnum, Chunk());
     const float id[6] = {1, 0, 0, 1, 0, 0};
-    for (int k = 0; k < cnum; k++) {
-      Chunk &C = chunks[k];
-      const MEl &m = E.mels_[off + k];
-      if (same && C.valid && !C.live && (E.cfg.frozen || !subtreeTime(m))) continue;
-      C = Chunk();
-      C.valid = true;
-      walk(C, off + k, 1, id, E.vw, E.vh, t, 1, 0, 0, true);
-      fc_.fondoRe++;
+    const size_t lives0 = lives.size();
+    const int tmp0[3] = {tmpX, tmpY, tmpRowH};
+    for (int pass = 0; pass < 2; pass++) {
+      liveOver_ = false;
+      for (int k = 0; k < cnum; k++) {
+        Chunk &C = chunks[k];
+        const MEl &m = E.mels_[off + k];
+        // (vquieto: una figura desenfocada en vivo que no cambió tampoco se rehace; su máscara sigue en su lugar)
+        if (same && C.valid && (!C.live || E.cfg.vquieto) && (E.cfg.frozen || !subtreeTime(m))) continue;
+        C = Chunk();
+        C.valid = true;
+        walk(C, off + k, 1, id, E.vw, E.vh, t, 1, 0, 0, true);
+        fc_.fondoRe++;
+      }
+      // (vquieto: no entró una máscara porque quedaban las de antes: se empieza de nuevo, con la textura vacía)
+      if (!liveOver_ || !liveLoad_) break;
+      liveReset();
+      liveLoad_ = false;
+      same = false;
+      lives.resize(lives0);
+      tmpX = tmp0[0]; tmpY = tmp0[1]; tmpRowH = tmp0[2];
     }
+    for (int k = 0; k < cnum; k++) { fc_.fLive += chunks[k].lives; fc_.fStep += chunks[k].steps; }
+    for (const auto &li : lives) (li.steps ? fc_.sMade : fc_.fBlur)++;
     // armar la lista: con vlow, los tramos seguidos de cajas desenfocadas van a baja resolución
     const double dpr = E.dpr;
     const double den0 = dpr / 4;
@@ -4160,8 +4329,8 @@ private:
           }
           e++;
         }
-        const double a0 = std::max(0.0, std::floor(static_cast<double>(u.fLeft))), b0 = std::max(0.0, std::floor(static_cast<double>(u.fTop)));
-        const double a1 = std::min(static_cast<double>(E.vw), std::ceil(static_cast<double>(u.fRight))), b1 = std::min(vh, std::ceil(static_cast<double>(u.fBottom)));
+        double a0 = std::max(0.0, std::floor(static_cast<double>(u.fLeft))), b0 = std::max(0.0, std::floor(static_cast<double>(u.fTop)));
+        double a1 = std::min(static_cast<double>(E.vw), std::ceil(static_cast<double>(u.fRight))), b1 = std::min(vh, std::ceil(static_cast<double>(u.fBottom)));
         // (vlowm) conviene si la suma de las áreas pasa la de la caja que lo pasa a la pantalla; la resolución, ¼ o más
         // si el desvío más chico lo pide (al menos 2,5 puntos por desvío)
         bool worth = nb >= 2;
@@ -4172,15 +4341,37 @@ private:
           if (den > den0 * 1.0001) fc_.n9[N10_LOWDEN] += 1;
         }
         if (worth) {
-          const int GW = static_cast<int>(std::ceil((a1 - a0) * den)) + 2, GH = static_cast<int>(std::ceil((b1 - b0) * den)) + 2;
+          int GW = static_cast<int>(std::ceil((a1 - a0) * den)) + 2, GH = static_cast<int>(std::ceil((b1 - b0) * den)) + 2;
           int rx = -1, ry = -1;
-          if (a1 > a0 && b1 > b0 && GW <= lowW && GH <= lowH) lowFondoPlace(GW, GH, rx, ry);
+          // (vdesv) si el Fondo entero es este tramo: con la pantalla entera, sobre un rectángulo negro opaco (la pantalla
+          // empieza negra: se ve igual), para repintarlo encima de los posts desvanecidos
+          bool all = E.cfg.vdesv && k == 0;
+          for (int q = e; q < cnum && all; q++) all = none(q);
+          if (all) {
+            const int W2 = static_cast<int>(std::ceil(E.vw * den)) + 2, H2 = static_cast<int>(std::ceil(vh * den)) + 2;
+            if (W2 <= lowW && H2 <= lowH) lowFondoPlace(W2, H2, rx, ry);
+            else if (lowW < LOW_W || lowH < LOW_H) lowMiss = true;
+            if (rx >= 0) { a0 = 0; b0 = 0; a1 = E.vw; b1 = vh; GW = W2; GH = H2; } else all = false;
+          }
+          if (rx < 0 && a1 > a0 && b1 > b0 && GW <= lowW && GH <= lowH) lowFondoPlace(GW, GH, rx, ry);
           if (rx < 0 && a1 > a0 && b1 > b0 && (lowW < LOW_W || lowH < LOW_H)) lowMiss = true;
           if (rx >= 0) {
             LowRun R;
             R.fondo = true;
-            R.x0 = a0; R.y0 = b0; R.den = den; R.rx = rx; R.ry = ry;
+            R.x0 = a0; R.y0 = b0; R.den = den; R.rx = rx; R.ry = ry; R.w = GW; R.h = GH;
             const uint32_t first = static_cast<uint32_t>(dv.size());
+            if (all) {
+              const float m = static_cast<float>(2 / den), QX[4] = {-m, E.vw + m, E.vw + m, -m}, QY[4] = {-m, -m, static_cast<float>(vh) + m, static_cast<float>(vh) + m};
+              for (int c : {0, 1, 2, 0, 2, 3}) {
+                vkc::DV v{};
+                v.pos[0] = QX[c]; v.pos[1] = QY[c];
+                v.col[3] = 1;
+                v.info[0] = SRC_SOLID;
+                dv.push_back(v);
+              }
+              desvOK_ = true;
+              desvR_ = {a0, b0, den, rx, ry};
+            }
             for (int q = k; q < e; q++) dv.insert(dv.end(), chunks[q].v.begin(), chunks[q].v.end());
             for (int q = k; q < e; q++) {
               for (double a : chunks[q].area) fc_.n9[N9_F_LOW] += a / (E.vw * E.vh);
@@ -4251,7 +4442,7 @@ private:
   }
   // (décima prueba) entera fuera de la pantalla (W × H, dp), con 1 dp de margen para no perder un borde suavizado
   // (los elementos de los posts: con vlhalf, la pantalla y la franja por la que entra lo que se desliza)
-  bool offWin(const SkRect &b) const { return b.isEmpty() || b.fRight < -1 || b.fBottom < winT_ - 1 || b.fLeft > Engine::get().vw + 1 || b.fTop > winB_ + 1; }
+  bool offWin(const PostGeo &g, const SkRect &b) const { return b.isEmpty() || b.fRight < -1 || b.fBottom < g.wT - 1 || b.fLeft > Engine::get().vw + 1 || b.fTop > g.wB + 1; }
   static bool offRect(const SkRect &b, double W, double H) { return b.isEmpty() || b.fRight < -1 || b.fBottom < -1 || b.fLeft > W + 1 || b.fTop > H + 1; }
   bool skippedOff_ = false;  // (softEl no armó un desenfoque en vivo por quedar afuera, con vscr)
   int lowFX = -1, lowFY = 0, lowFRowH = 0;
@@ -4536,7 +4727,10 @@ private:
         bb.join(SkRect::MakeXYWH(v.pos[0], v.pos[1], 0.01f, 0.01f));
         C.v.push_back(v);
       }
-      if (snapping) snapBlur.push_back(SkIRect::MakeLTRB(static_cast<int>(bb.fLeft * dpr), static_cast<int>(bb.fTop * dpr), static_cast<int>(std::ceil(bb.fRight * dpr)), static_cast<int>(std::ceil(bb.fBottom * dpr))));
+      if (snapping) {
+        snapBlur.push_back(SkIRect::MakeLTRB(static_cast<int>(bb.fLeft * dpr), static_cast<int>(bb.fTop * dpr), static_cast<int>(std::ceil(bb.fRight * dpr)), static_cast<int>(std::ceil(bb.fBottom * dpr))));
+        figs17_.push_back(snapBlur.back());
+      }
     };
     const FEl *a = f.a, *b = f.b;
     if (E.cfg.vsoft && b && a->shape == b->shape && (a->shape == 0 || a->shape == 1)) {
@@ -4573,6 +4767,32 @@ private:
       }
       if (se) C.live = true;  // (los pasos se arman en este cuadro: el próximo los usa)
     }
+    // (decimoséptima prueba, vpasos) con los pasos ya desenfocados del par de posts, si están; si no, en vivo
+    if (E.cfg.vpasos && b && f.pa && f.pb) {
+      if (const StepF *se = stepsFor(f, RW, RH)) {
+        if (E.cfg.vscr) {
+          const double X[4] = {-bw / 2 - r, bw / 2 + r, bw / 2 + r, -bw / 2 - r}, Y[4] = {-bh / 2 - r, -bh / 2 - r, bh / 2 + r, bh / 2 + r};
+          SkRect bb = SkRect::MakeEmpty();
+          for (int c = 0; c < 4; c++)
+            bb.join(SkRect::MakeXYWH(static_cast<float>(M[0] * X[c] + M[2] * Y[c] + M[4]), static_cast<float>(M[1] * X[c] + M[3] * Y[c] + M[5]), 0.01f, 0.01f));
+          if (offRect(bb, E.vw, E.vh)) { skippedOff_ = true; return true; }
+        }
+        const double sp = std::min(1.0, std::max(0.0, f.tb)) * (se->N - 1);
+        const int s0 = std::min(se->N - 2, static_cast<int>(std::floor(sp)));
+        const StepE::S &A = se->s[s0], &B = se->s[s0 + 1];
+        quad(-bw / 2 - r, -bh / 2 - r, bw + 2 * r, bh + 2 * r, [&](vkc::DV &v, double x, double y) {
+          v.info[0] = 8;  // S_MIX
+          const double u = (x + bw / 2 + r) / (bw + 2 * r), w = (y + bh / 2 + r) / (bh + 2 * r);
+          v.uv[0] = static_cast<float>((A.x + u * (A.bw + 2 * A.r) / A.q) / 2048);
+          v.uv[1] = static_cast<float>((A.y + w * (A.bh + 2 * A.r) / A.q) / 2048);
+          v.x[0] = static_cast<float>((B.x + u * (B.bw + 2 * B.r) / B.q) / 2048);
+          v.x[1] = static_cast<float>((B.y + w * (B.bh + 2 * B.r) / B.q) / 2048);
+          v.p[0] = static_cast<float>(sp - s0);
+        });
+        C.steps++;
+        return true;
+      }
+    }
     // en vivo: el polígono en la grilla, desenfocado en la GPU
     const double q = blur / 2.5;
     const int GW = static_cast<int>(std::ceil((bw + 2 * r) / q)), GH = static_cast<int>(std::ceil((bh + 2 * r) / q));
@@ -4585,15 +4805,28 @@ private:
         bb.join(SkRect::MakeXYWH(static_cast<float>(M[0] * X[c] + M[2] * Y[c] + M[4]), static_cast<float>(M[1] * X[c] + M[3] * Y[c] + M[5]), 0.01f, 0.01f));
       if (offRect(bb, E.vw, E.vh)) { skippedOff_ = true; return true; }
     }
-    int tx, ty, dx, dy;
-    if (!place(tmpX, tmpY, tmpRowH, GW, GH, LIVE_W, LIVE_H, tx, ty)) return false;
-    if (!place(liveX, liveY, liveRowH, GW, GH, LIVE_W, LIVE_H, dx, dy)) return false;
-    LiveItem li;
-    li.tx = tx; li.ty = ty; li.GW = GW; li.GH = GH; li.dx = dx; li.dy = dy;
+    int tx, ty, dx = 0, dy = 0;
     int np = 0;
     const SkPoint *pts = E.ptsOf(f, np);
-    for (int k = 0; k < np; k++) li.poly.push_back({static_cast<float>(tx + (pts[k].fX * bw + r) / q), static_cast<float>(ty + (pts[k].fY * bh + r) / q)});
-    lives.push_back(std::move(li));
+    // (vquieto) la misma máscara (la forma en su grilla) ya está en la textura: no se vuelve a desenfocar
+    uint64_t lk = 0;
+    bool hit = false;
+    if (E.cfg.vquieto) {
+      lk = hash17(pts, static_cast<size_t>(np) * sizeof(SkPoint), 0x51ed27);
+      const double g[4] = {bw, bh, r, q};
+      lk = hash17(g, sizeof g, lk);
+      auto it = liveC_.find(lk);
+      if (it != liveC_.end()) { hit = true; dx = it->second.first; dy = it->second.second; }
+    }
+    if (!hit) {
+      if (!place(tmpX, tmpY, tmpRowH, GW, GH, LIVE_W, LIVE_H, tx, ty)) return false;
+      if (!place(liveX, liveY, liveRowH, GW, GH, LIVE_W, LIVE_H, dx, dy)) { liveOver_ = true; return false; }
+      LiveItem li;
+      li.tx = tx; li.ty = ty; li.GW = GW; li.GH = GH; li.dx = dx; li.dy = dy;
+      for (int k = 0; k < np; k++) li.poly.push_back({static_cast<float>(tx + (pts[k].fX * bw + r) / q), static_cast<float>(ty + (pts[k].fY * bh + r) / q)});
+      lives.push_back(std::move(li));
+      if (E.cfg.vquieto) liveC_[lk] = {dx, dy};
+    }
     quad(-bw / 2 - r, -bh / 2 - r, GW * q, GH * q, [&](vkc::DV &v, double x, double y) {
       v.info[0] = 5;
       v.uv[0] = static_cast<float>((dx + (x + bw / 2 + r) / q) / LIVE_W);
@@ -4845,7 +5078,9 @@ private:
       vkCmdEndRenderPass(c);
       pc.extra[0] = 0; pc.extra[1] = 1.f / LIVE_H; pc.extra[3] = 1;
       if (!vv.empty()) {
-        beginRP(c, rpR8Clear, fbLive, LIVE_W, LIVE_H, 1, false, false, scl ? nullptr : &aD);
+        // (vquieto: si en la textura hay máscaras que se siguen usando, se carga y se limpia solo el lugar de las nuevas)
+        beginRP(c, liveLoad_ ? rpR8Load : rpR8Clear, fbLive, LIVE_W, LIVE_H, 1, false, false, scl && !liveLoad_ ? nullptr : &aD);
+        if (liveLoad_) clear17(c, false, aD);
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pb);
         push(c, pc, P_.lay);
         vkCmdDraw(c, static_cast<uint32_t>(vv.size()), 1, fV, 0);
@@ -4854,7 +5089,13 @@ private:
       }
       if (!sv.empty()) {
         pc.size[0] = 2048; pc.size[1] = 2048;
-        beginRP(c, rpR8Load, fbSteps, 2048, 2048, 1, false, false);
+        // (decimoséptima prueba: solo la parte que se escribe, y limpia: puede tener pasos de un par que ya pasó)
+        SkIRect aS = SkIRect::MakeEmpty();
+        for (auto &li : lives) if (li.steps) aS.join(SkIRect::MakeXYWH(li.dx, li.dy, li.GW, li.GH));
+        aS.outset(2, 2);
+        if (!aS.intersect(SkIRect::MakeWH(2048, 2048))) aS = SkIRect::MakeWH(1, 1);
+        beginRP(c, rpR8Load, fbSteps, 2048, 2048, 1, false, false, &aS);
+        clear17(c, true, aS);
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pb);
         push(c, pc, P_.lay);
         vkCmdDraw(c, static_cast<uint32_t>(sv.size()), 1, fS, 0);
@@ -4866,6 +5107,7 @@ private:
         if (it != stepsCache.end()) it->second.ready = true;
       }
       stepsMade.clear();
+      ready17();
     }
     if (ts) vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, s * 8 + 2);
     // 2. lo desenfocado a baja resolución
@@ -4873,6 +5115,12 @@ private:
       beginRP(c, rpOffClear, fbLow, lowW, lowH, 1, false, false);
       bindSet(P_.lay);
       for (auto &R : lowRuns) {
+        // (decimoquinta prueba) cada tramo, recortado a su lugar: lo que se salía de la pantalla pintaba sobre el de al lado
+        // (2097152, diagnóstico: sin recortar, como hasta la decimocuarta)
+        if (!(Engine::get().cfg.vkDbg & 2097152)) {
+          VkRect2D sc{{std::max(0, R.rx), std::max(0, R.ry)}, {static_cast<uint32_t>(R.w), static_cast<uint32_t>(R.h)}};
+          vkCmdSetScissor(c, 0, 1, &sc);
+        }
         vkc::PC pc;
         pc.k[0] = pc.k[1] = static_cast<float>(R.den);
         pc.off[0] = static_cast<float>(R.rx + 1 - R.x0 * R.den);
@@ -4880,6 +5128,7 @@ private:
         pc.size[0] = static_cast<float>(lowW); pc.size[1] = static_cast<float>(lowH);
         pc.dpr = dpr;
         pc.mode = R.mode | dbgBit;
+        pc.extra[0] = R.nodeD; pc.extra[1] = R.postD;
         if (R.fondo) {
           vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, P_.get(D, RC_OFF, PK_DYN, 0, false, false, false, featDV(R.ranges[0], R.ranges[1])));
           bindDyn();
@@ -4999,6 +5248,8 @@ private:
           pc.off[0] = -static_cast<float>(static_cast<int>(sg.first));
           pc.off[1] = -static_cast<float>(static_cast<int>(sg.count));
           pc.mode = sg.mode | dbgBit;
+          pc.k[0] = pc.k[1] = pc.dpr = static_cast<float>(sg.g->dpr);
+          pc.extra[0] = sg.g->nodeD(); pc.extra[1] = sg.g->postD();
           push(c, pc, P_.lay);
       };
       if (itemPath() && r < preItems.size()) {
@@ -5018,14 +5269,52 @@ private:
       lay[tx] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     if (ts) vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, s * 8 + 4);
+    // (los fragmentos: con el conteo de siempre, o solo con la consulta, 268435456, que no cambia los shaders)
+    const bool fragQ = (E.cfg.vkDbg & 268435456) != 0;
+    const bool statQ = (P_.cnt || fragQ) && spool != VK_NULL_HANDLE && ts;
+    if (statQ) vkCmdResetQueryPool(c, spool, s, 1);
+    if (statQ && fragQ) { vkCmdResetQueryPool(c, spool, s + 2, 1); vkCmdBeginQuery(c, spool, s + 2, 0); }
+    // 3b. (vritmo) lo que se renueva en este cuadro, cada post en su textura
+    const bool rJoin = ritJoin();
+    int rPg = -1;  // (la página de la pasada abierta)
+    if (rJoin) std::stable_sort(ritPaints_.begin(), ritPaints_.end(), [](const RPaint &a, const RPaint &b) { return a.r->pg < b.r->pg; });
+    for (size_t rk = 0; rk < ritPaints_.size(); rk++) {
+      RPaint &R = ritPaints_[rk];
+      curFeat = NONE;
+      if (rJoin) {
+        if (R.r->pg != rPg) {
+          if (rPg >= 0) vkCmdEndRenderPass(c);
+          rPg = ritJoinBegin(c, rk, R.r->pg) ? R.r->pg : -1;
+        }
+        if (rPg < 0 || !ritJoinPart(c, R)) continue;
+      } else if (!ritPaintBegin(c, R)) continue;
+      bindFeat = [&](uint32_t f) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, P_.get(D, RC_OFF, PK_STATIC, 0, false, dbgVs, false, f)); };
+      bindSet(P_.lay);
+      bindStatic();
+      const PostGeo &g = R.r->g;
+      vkc::PC pc;
+      pc.k[0] = pc.k[1] = pc.dpr = static_cast<float>(g.dpr);
+      pc.off[0] = static_cast<float>(R.r->x - R.r->reg.fLeft);
+      pc.off[1] = static_cast<float>(R.r->y - R.r->reg.fTop);
+      pc.size[0] = RP_W; pc.size[1] = RP_H;
+      pc.mode = dbgBit;
+      pc.extra[0] = g.nodeD(); pc.extra[1] = g.postD();
+      push(c, pc, P_.lay);
+      // (1048576, diagnóstico: la pasada de cada post sin dibujar nada, lo que cuesta cargarla y guardarla)
+      if (!(E.cfg.vkDbg & 1048576)) for (const Item &it : R.items) if (it.mark < 0) addItem(it);
+      flushInd();
+      if (!rJoin) vkCmdEndRenderPass(c);
+    }
+    if (rPg >= 0) vkCmdEndRenderPass(c);
+    if (statQ && fragQ) vkCmdEndQuery(c, spool, s + 2);
+    if (ts) vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, s * 8 + 5);
     // 4. la pasada principal
     const bool tile = E.cfg.vtile;
     const bool dep = E.cfg.vdepth;
     const bool occQ = (E.cfg.vkDbg & 32) != 0;
     if (occQ) vkCmdResetQueryPool(c, opool, s, 1);
-    const bool statQ = P_.cnt && spool != VK_NULL_HANDLE && ts;
-    if (statQ) vkCmdResetQueryPool(c, spool, s, 1);
-    const bool occ8 = E.cfg.vocc;
+    // (decimosexta prueba) la profundidad, solo en los cuadros con algo opaco
+    const bool occ8 = (E.cfg.vocc || E.cfg.vnucleo) && occFirst8 >= 0;
     const bool split9 = E.cfg.vsplit && itemPath();  // (vsplit: la profundidad, el lugar en el orden de pintado)
     bool needDS = dep || occFirst >= 0 || occ8 || split9;
     for (const FC &f : fondoCmds) needDS = needDS || f.t != 0;
@@ -5112,8 +5401,28 @@ private:
     };
     bindTarget(0, 0);
     if (itemPath()) {
-      for (const Item &it : mainItems)
-        if (it.mark < 0) addItem(it);
+      for (const Item &it : mainItems) {
+        if (it.mark < 0) { addItem(it); continue; }
+        if (mainSegs[it.mark].t == 5) {
+          // (vdesv) el Fondo encima del post que se acaba de dibujar
+          const Seg &d = mainSegs[it.mark];
+          flushInd();
+          if (d.first + d.count > dvN) continue;
+          vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, P_.get(D, rc, PK_DYN, 0, dep, false, (E.cfg.vkDbg & 1) != 0, featDV(d.first, d.count)));
+          bindDyn();
+          push(c, pc, P_.lay);
+          vkCmdDraw(c, d.count, 1, d.first, 0);
+          fc_.calls++;
+          bindStatic();
+          bindTarget(0, 0);
+          continue;
+        }
+        if (mainSegs[it.mark].t != 4) continue;
+        flushInd();
+        ritCopy(c, *mainOrd_[mainSegs[it.mark].first].r, M.w, M.h, rX, rY, needDS);
+        bindStatic();
+        bindTarget(0, 0);
+      }
     }
     for (const Seg &sg : mainSegs) {
       if (itemPath()) break;
@@ -5174,7 +5483,7 @@ private:
       fc_.calls++;
       vkCmdEndRenderPass(c);
     }
-    if (ts) vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, s * 8 + 5);
+    if (ts) { vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qpool, s * 8 + 6); ritW_[s] = ritWork_; }
     if (P_.cnt) {
       VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
       mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -5219,6 +5528,11 @@ private:
           fragInv += static_cast<double>(n);
           fragInvN++;
         }
+        fragMain_ = static_cast<double>(n) / 1e6;
+        if (E.cfg.vkDbg & 268435456) {
+          n = 0;
+          fragRit_ = vkGetQueryPoolResults(D.d, spool, s + 2, 1, sizeof n, &n, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS ? static_cast<double>(n) / 1e6 : -1;
+        }
       }
     }
     if (oValid[s]) {
@@ -5230,24 +5544,31 @@ private:
       }
     }
     if (!tsValid[s]) return;
-    uint64_t q[6] = {0};
-    if (vkGetQueryPoolResults(D.d, qpool, s * 8, 6, sizeof q, q, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+    uint64_t q[7] = {0};
+    if (vkGetQueryPoolResults(D.d, qpool, s * 8, 7, sizeof q, q, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
     tsValid[s] = false;
     const double k = D.tsPeriod / 1e6;
-    lastGpuMs = (q[5] - q[0]) * k;  // (vdyn)
+    // (q[5]: entre las capas y la pasada principal, lo que se pinta de los posts con su propio ritmo)
+    lastGpuMs = (q[6] - q[0]) * k;  // (vdyn)
+    ritGpu(lastGpuMs, ritW_[s]);
     Engine &E = Engine::get();
     std::lock_guard<std::mutex> g(E.smu);
     auto &S = E.stats;
     // (décima prueba) en el cuadro del registro al que corresponden
     if (tsRec[s] >= 0 && tsRec[s] < E.frameLogN) {
       auto &R = E.frameLog[tsRec[s]];
-      R.gpu = static_cast<float>((q[5] - q[0]) * k);
-      for (int p = 0; p < 5; p++) R.gp[p] = static_cast<float>((q[p + 1] - q[p]) * k);
+      R.gpu = static_cast<float>((q[6] - q[0]) * k);
+      for (int p = 0; p < 4; p++) R.gp[p] = static_cast<float>((q[p + 1] - q[p]) * k);
+      R.gp[4] = static_cast<float>((q[6] - q[5]) * k);
+      R.gPaint = static_cast<float>((q[5] - q[4]) * k);
+      R.frag = E.cfg.vkDbg & 268435456 ? static_cast<float>(fragMain_) : -1;
+      if (E.cfg.vkDbg & 268435456) { R.gp[0] = static_cast<float>(fragRit_); R.gp[1] = static_cast<float>(fragMain_); }
     }
     tsRec[s] = -1;
     if (!S.rec) return;
-    S.vgFrame.push_back(static_cast<float>((q[5] - q[0]) * k));
-    for (int p = 0; p < 5; p++) S.vgPass[p].push_back(static_cast<float>((q[p + 1] - q[p]) * k));
+    S.vgFrame.push_back(static_cast<float>((q[6] - q[0]) * k));
+    for (int p = 0; p < 4; p++) S.vgPass[p].push_back(static_cast<float>((q[p + 1] - q[p]) * k));
+    S.vgPass[4].push_back(static_cast<float>((q[6] - q[5]) * k));
   }
   // (décima prueba) cuándo se mostró cada cuadro (VK_GOOGLE_display_timing), en el cuadro del registro de su presentación
   void readPresents() {
@@ -5290,9 +5611,9 @@ private:
       const double scr = static_cast<double>(sw.ext.width) * sw.ext.height * 4 * sw.views.size() / 1048576.0;
       char m[700];
       std::snprintf(m, sizeof m,
-                    ",\"mem\":{\"atlasMB\":%.1f,\"capasMB\":%.1f,\"bajaMB\":%.1f,\"auxMB\":%.1f,\"pantallaMB\":%.1f,\"totalMB\":%.1f,\"paginas\":%d,\"baja\":\"%dx%d\"}"
+                    ",\"mem\":{\"atlasMB\":%.1f,\"capasMB\":%.1f,\"bajaMB\":%.1f,\"auxMB\":%.1f,\"pantallaMB\":%.1f,\"totalMB\":%.1f,\"paginas\":%d,\"baja\":\"%dx%d\",\"ritmoMB\":%.1f},\"adpf\":%d,\"rit\":{\"s\":%.3f}"
                     ",\"vrs\":{\"ext\":%s,\"pipeline\":%s,\"primitive\":%s,\"attachment\":%s,\"rates\":%s},\"f16\":{\"shaderFloat16\":%s,\"storageInputOutput16\":%s,\"usa\":%s}",
-                    ma, ml, mlo, mx, scr, ma + ml + mlo + mx + scr, layCap, lowW, lowH, D.vrsExt ? "true" : "false", D.vrsPipe ? "true" : "false",
+                    ma, ml, mlo, mx, scr, ma + ml + mlo + mx + scr + ritMB(), layCap, lowW, lowH, ritMB(), hintSt_, ritS_, D.vrsExt ? "true" : "false", D.vrsPipe ? "true" : "false",
                     D.vrsPrim ? "true" : "false", D.vrsAtt ? "true" : "false", D.vrsRates.c_str(),
                     D.float16 ? "true" : "false", D.io16 ? "true" : "false", P_.fast == 3 ? "true" : "false");
       j.insert(j.size() - 1, m);
@@ -5401,6 +5722,13 @@ private:
     const int W = static_cast<int>(sw.ext.width), H = static_cast<int>(sw.ext.height);
     if (W <= 0 || H <= 0) return;
     if (setDirty[0]) writeSet(0);
+    // (8388608: solo la escena del filtro de Vello, sin el modelo de costo, que tarda más de un minuto y calienta)
+    if (E.cfg.vkDbg & 8388608) {
+      filterScene();
+      logLine("SNRUN {\"ev\":\"costDone\",\"n\":0}");
+      tsValid[0] = tsValid[1] = false;
+      return;
+    }
     vkc::Img img = D.image(VK_FORMAT_R8G8B8A8_UNORM, W, H, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     VkFramebuffer fb = vkc::makeFB(D, rpOffClear, {img.v}, W, H);
     VkQueryPool qp = VK_NULL_HANDLE;
@@ -5548,6 +5876,7 @@ private:
                     k.n, m2, m8, perScreen, perM, W, H, layers);
       logLine(b);
     }
+    filterScene();
     logLine("SNRUN {\"ev\":\"costDone\",\"n\":" + std::to_string(pipes.size()) + "}");
     for (VkPipeline p : pipes) vkDestroyPipeline(D.d, p, nullptr);
     for (auto &kv : mods)
@@ -5557,6 +5886,115 @@ private:
     D.free(img);
     tsValid[0] = tsValid[1] = false;
     (void)E;
+  }
+
+  // (decimoquinta prueba, "El filtro de Vello") la escena sintética, igual a la del programa de Vello (tools/t15/vello):
+  // 1080 × 2400, imágenes de pantalla completa a 1:1 con alfa, una encima de otra (2 y 8), y 8 más 14 grupos con opacidad
+  // (dos imágenes que se superponen, primero a una página y después a la pantalla, como las capas de los posts: 2,65
+  // pantallas en total, lo que mide Toda extrema). 60 cuadros seguidos de cada una
+  void filterScene() {
+    static constexpr int FW = 1080, FH = 2400, GW = 1000, GH = 490;
+    ritPipes();
+    vkc::Img src = D.image(VK_FORMAT_R8G8B8A8_UNORM, FW, FH, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    vkc::Img dst = D.image(VK_FORMAT_R8G8B8A8_UNORM, FW, FH, 1, RT_, VK_IMAGE_ASPECT_COLOR_BIT);
+    vkc::Img page = D.image(VK_FORMAT_R8G8B8A8_UNORM, VLP_W, 3520, 1, RT_, VK_IMAGE_ASPECT_COLOR_BIT);
+    vkc::Buf up = D.buffer(static_cast<VkDeviceSize>(FW) * FH * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    uint32_t h = 1;
+    for (int y = 0; y < FH; y++)
+      for (int x = 0; x < FW; x++) {
+        h = h * 1664525u + 1013904223u;
+        const int a = 128 + ((x / 60 + y / 60) & 1) * 64;
+        const int v[3] = {x * 255 / FW, y * 255 / FH, static_cast<int>(h >> 28) * 8};
+        uint8_t *o = up.p + (static_cast<size_t>(y) * FW + x) * 4;
+        for (int c = 0; c < 3; c++) o[c] = static_cast<uint8_t>(v[c] * a / 255);
+        o[3] = static_cast<uint8_t>(a);
+      }
+    oneShot([&](VkCommandBuffer c) {
+      vkc::barrier(c, src.i, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+      VkBufferImageCopy bc{};
+      bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      bc.imageExtent = {FW, FH, 1};
+      vkCmdCopyBufferToImage(c, up.b, src.i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+      vkc::barrier(c, src.i, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    });
+    VkFramebuffer fd = vkc::makeFB(D, rpOffClear, {dst.v}, FW, FH), fp = vkc::makeFB(D, rpOffClear, {page.v}, VLP_W, 3520);
+    VkPipeline pl = ritPipe(rpOffClear);
+    VkDescriptorPool dp = VK_NULL_HANDLE;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pc.maxSets = 2; pc.poolSizeCount = 1; pc.pPoolSizes = &ps;
+    VKC(vkCreateDescriptorPool(D.d, &pc, nullptr, &dp));
+    VkDescriptorSet ds[2];
+    for (int k = 0; k < 2; k++) {
+      VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+      da.descriptorPool = dp; da.descriptorSetCount = 1; da.pSetLayouts = &ritSL_;
+      VKC(vkAllocateDescriptorSets(D.d, &da, &ds[k]));
+      VkDescriptorImageInfo ii{samp, k ? page.v : src.v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+      VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+      w.dstSet = ds[k]; w.descriptorCount = 1; w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &ii;
+      vkUpdateDescriptorSets(D.d, 1, &w, 0, nullptr);
+    }
+    VkQueryPool qp = VK_NULL_HANDLE;
+    VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qi.queryType = VK_QUERY_TYPE_TIMESTAMP; qi.queryCount = 2;
+    VKC(vkCreateQueryPool(D.d, &qi, nullptr, &qp));
+    auto pass = [&](VkCommandBuffer c, VkFramebuffer fb, int w, int hh, int set) {
+      VkClearValue cv{};
+      VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+      bi.renderPass = rpOffClear; bi.framebuffer = fb; bi.renderArea = {{0, 0}, {static_cast<uint32_t>(w), static_cast<uint32_t>(hh)}};
+      bi.clearValueCount = 1; bi.pClearValues = &cv;
+      vkCmdBeginRenderPass(c, &bi, VK_SUBPASS_CONTENTS_INLINE);
+      VkViewport v{0, 0, static_cast<float>(w), static_cast<float>(hh), 0, 1};
+      vkCmdSetViewport(c, 0, 1, &v);
+      vkCmdSetScissor(c, 0, 1, &bi.renderArea);
+      vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+      vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, ritPL_, 0, 1, &ds[set], 0, nullptr);
+    };
+    // (un rectángulo de w × h en (x, y), desde (u, v) de una textura de tw × th; todo en px)
+    auto rect = [&](VkCommandBuffer c, float x, float y, float w, float hh, float u, float v, float tw, float th, float W, float H, float al) {
+      const float p[16] = {x, y, x + w, y + hh, u / tw, v / th, (u + w) / tw, (v + hh) / th, (u + 0.5f) / tw, (v + 0.5f) / th, (u + w - 0.5f) / tw, (v + hh - 0.5f) / th, W, H, al, 0};
+      vkCmdPushConstants(c, ritPL_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, p);
+      vkCmdDraw(c, 6, 1, 0, 0);
+    };
+    const struct { const char *n; int k, g; } SC[3] = {{"capas2", 2, 0}, {"capas8", 8, 0}, {"capas8g14", 8, 14}};
+    for (const auto &q : SC) {
+      std::vector<double> t;
+      for (int rep = 0; rep < 60; rep++) {
+        oneShot([&](VkCommandBuffer c) {
+          vkCmdResetQueryPool(c, qp, 0, 2);
+          vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qp, 0);
+          if (q.g) {
+            pass(c, fp, VLP_W, 3520, 0);
+            for (int g = 0; g < q.g; g++) {
+              const float x = static_cast<float>((g & 1) * 1088), y = static_cast<float>((g >> 1) * 500);
+              rect(c, x, y, 700, 343, 40, 60, FW, FH, VLP_W, 3520, 1);
+              rect(c, x + 300, y + 147, 700, 343, 200, 900, FW, FH, VLP_W, 3520, 1);
+            }
+            vkCmdEndRenderPass(c);
+          }
+          pass(c, fd, FW, FH, 0);
+          for (int k = 0; k < q.k; k++) rect(c, 0, 0, FW, FH, 0, 0, FW, FH, FW, FH, 1);
+          if (q.g) vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, ritPL_, 0, 1, &ds[1], 0, nullptr);
+          for (int g = 0; g < q.g; g++) rect(c, 40, static_cast<float>(g * 146), GW, GH, static_cast<float>((g & 1) * 1088), static_cast<float>((g >> 1) * 500), VLP_W, 3520, FW, FH, 0.5f);
+          vkCmdEndRenderPass(c);
+          vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, 1);
+        });
+        uint64_t z[2] = {0, 0};
+        if (vkGetQueryPoolResults(D.d, qp, 0, 2, sizeof z, z, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) t.push_back(static_cast<double>(z[1] - z[0]) * D.tsPeriod / 1e6);
+      }
+      std::sort(t.begin(), t.end());
+      char b[200];
+      if (!t.empty()) {
+        std::snprintf(b, sizeof b, "SNRUN {\"ev\":\"cost\",\"name\":\"filtro-%s\",\"ms\":%.4f,\"p10\":%.4f,\"p90\":%.4f,\"n\":%zu}", q.n, t[t.size() / 2], t[t.size() / 10], t[t.size() * 9 / 10], t.size());
+        logLine(b);
+      }
+    }
+    vkDestroyPipeline(D.d, pl, nullptr);
+    vkDestroyQueryPool(D.d, qp, nullptr);
+    vkDestroyDescriptorPool(D.d, dp, nullptr);
+    vkDestroyFramebuffer(D.d, fd, nullptr);
+    vkDestroyFramebuffer(D.d, fp, nullptr);
+    D.free(src); D.free(dst); D.free(page); D.free(up);
   }
 
   // ---------- la captura de la verificación ----------
@@ -5592,9 +6030,16 @@ private:
     dbgVs = vs;
     snapping = true;
     resetHalf();
-    buildFrame(E.snapT, E.snapY, s, true);
+    ritReset();
     Target T;
     T.fb = fbSnap; T.fb0 = fbSnap0; T.fbT = fbSnapTile; T.rp = rpSnap; T.rp0 = rpSnap0; T.rpT = rpTileSnap; T.w = W; T.h = H; T.at = &att[1];
+    ritWarm(T, s);
+    const std::vector<SkIRect> blur17 = warm17(T, s);
+    snapSame_ = E.cfg.vquieto;
+    buildFrame(E.snapT, E.snapY, s, true);
+    snapSame_ = false;
+    snapBlur.insert(snapBlur.end(), blur17.begin(), blur17.end());
+    figs17_.insert(figs17_.end(), figsWarm_.begin(), figsWarm_.end());
     oneShot([&](VkCommandBuffer cb) {
       record(cb, T, s, false);
       VkBufferImageCopy bc{};
@@ -5602,8 +6047,21 @@ private:
       bc.imageExtent = {static_cast<uint32_t>(W), static_cast<uint32_t>(H), 1};
       vkCmdCopyImageToBuffer(cb, snapImg.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, bRead.b, 1, &bc);
     });
+    extra17_ = extra17();
     std::string half;
-    if (E.cfg.vlhalf) {
+    const bool rit = ritOn_ && !E.cfg.vdesvRef;
+    if (rit) {
+      const std::vector<uint8_t> first(bRead.p, bRead.p + static_cast<size_t>(W) * H * 4);
+      const FrameCnt keep = fc_;
+      const auto nest = snapNest;
+      const auto blur = snapBlur;
+      dbgVs = false;
+      half = ritCheck(T, s, first);
+      fc_ = keep;
+      snapNest = nest;
+      snapBlur = blur;
+      std::memcpy(bRead.p, first.data(), first.size());
+    } else if (E.cfg.vlhalf && !E.cfg.vdesvRef) {
       const std::vector<uint8_t> first(bRead.p, bRead.p + static_cast<size_t>(W) * H * 4);
       const FrameCnt keep = fc_;
       const auto nest = snapNest;
@@ -5616,6 +6074,8 @@ private:
       std::memcpy(bRead.p, first.data(), first.size());
     }
     resetHalf();
+    ritReset();
+    ritStill_ = false;
     snapping = false;
     dbgVs = false;
     forceSync = 2;
@@ -5629,12 +6089,13 @@ private:
     if (swFmt == VK_FORMAT_B8G8R8A8_UNORM)
       for (auto &p : S.px) p = (p & 0xFF00FF00u) | ((p >> 16) & 0xFFu) | ((p & 0xFFu) << 16);
     // (con halfCheck, los nodos ya son los del último cuadro: la cuenta de los vértices no se compara)
-    std::string v = vs && half.empty() ? vsCheck(s) : "";
+    // (con vdesvref, lo de los posts en su textura ya se soltó)
+    std::string v = vs && half.empty() && !(E.cfg.vdesvRef && !E.cfg.vdesv) ? vsCheck(s) : "";
     vsResult = v;
     char b[400];
     std::snprintf(b, sizeof b, "\"vk\":true,\"calls\":%d,\"ind\":%d,\"passes\":%d,\"lVert\":%d,\"lPre\":%d,\"lTile\":%d,\"lNoFit\":%d,\"pages\":%d,\"low\":%d,\"live\":%d,\"steps\":%d,\"ana\":%d,\"occl\":%d%s%s",
                   fc_.calls, fc_.ind, fc_.passes, fc_.lVert, fc_.lPre, fc_.lTile, fc_.lNoFit, fc_.pages, fc_.low, fc_.live, fc_.steps, fc_.ana, fc_.occl, v.empty() ? "" : ",\"vs\":", v.c_str());
-    S.extra = b + std::string(",\"placas\":") + std::to_string(static_cast<int>(fc_.n9[N13_PLATE])) + (half.empty() ? "" : ",\"half\":" + half);
+    S.extra = b + std::string(",\"placas\":") + std::to_string(static_cast<int>(fc_.n9[N13_PLATE])) + extra16() + extra17_ + (half.empty() ? "" : std::string(rit ? ",\"rit\":" : ",\"half\":") + half);
     E.snapResult = std::string("{\"ok\":true,\"slot\":") + std::to_string(slot) + ",\"w\":" + std::to_string(W) + ",\"h\":" + std::to_string(H) +
                    ",\"calls\":" + std::to_string(fc_.calls) + ",\"t\":" + std::to_string(E.snapT) + ",\"y\":" + std::to_string(E.snapY) + "," + S.extra + "}";
   }
@@ -5655,7 +6116,7 @@ private:
         if (code != QUAD && code != QUAD_BOX && code != TRI) continue;
         if (g.opIdx[k] == NONE) continue;
         const int n = static_cast<int>(O[o + 2]);
-        const float *m = n >= 0 ? P.ne.data() + n * ST : P.post0;
+        const float *m = n >= 0 ? g.ne + n * ST : P.post0;
         Prim pr;
         if (code == TRI) {
           const Obj &ob = P.objs[static_cast<int>(O[o + 1])];

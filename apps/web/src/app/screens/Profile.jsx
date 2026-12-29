@@ -12,6 +12,7 @@ import { PROFILE_TABS as TABS, ProfileHead } from '../../components/Profile.jsx'
 import { cache } from '../store.js';
 import { loadVersion } from '../SaveSheet.jsx';
 import { useApp, usePostList } from '../ctx.js';
+import { StyleCard, useSeen } from '../Shell.jsx';
 import { useViewState } from '../viewstate.js';
 import { TopBar, BackBtn, EnterPill, Sheet, Seg, BottomNav, Avatar, I, MoreMenu, StyleTile, feedItems, replyItems, Loading, ErrorNote, authorLine } from '../ui.jsx';
 
@@ -22,6 +23,7 @@ export default function Profile({ username }) {
   const app = useApp();
   const { me } = app;
   const fv = useRef(null);
+  const center = useSeen(); // el post que está al centro, o 'profile'
   // al volver a esta entrada del historial: el perfil, la pestaña, lo que ya se había cargado y dónde estaba
   // (viewstate.js); se actualiza por detrás
   const saved = useViewState(() => ({ prof: { username, user, tab, posts, styles, list, at: fv.current && fv.current.snap() } }));
@@ -146,7 +148,8 @@ export default function Profile({ username }) {
     ? { label: 'Editar perfil', onClick: () => app.editProfile({ user, posts: tab === 'posts' && !list.loading ? posts : null }) }
     : { label: user && user.followedByMe ? 'Siguiendo' : 'Seguir', on: !!(user && user.followedByMe), onClick: () => toggleFollow() };
   // "Estilo de este perfil": la hoja de Estilo, con este perfil de ejemplo
-  const openStyle = () => app.openStyle({ version: user.look, s: look.s, assets: look.assets, user });
+  const ownLook = look && { version: user.look, s: look.s, assets: look.assets, user };
+  const openStyle = () => app.openStyle(ownLook);
   const items = [
     ...(look ? [['Estilo de este perfil', openStyle]] : []),
     ...(user ? [['Buscar en sus posts', () => app.search({ tab: 'posts', de: user.username })]] : []),
@@ -216,6 +219,7 @@ export default function Profile({ username }) {
         profile={look}
         items={tab === 'estilos' || (!user && !err) ? [] : tab === 'resp' ? replyItems(posts, act) : feedItems(posts, act)}
         waiting={list.loading || (!user && !err)}
+        onSeen={center.set}
         head={head}
         onNearEnd={() => { if (list.next) load(tab, list.next); }}
       />
@@ -232,6 +236,7 @@ export default function Profile({ username }) {
       >
         <span className="gtitle">{handleOf({ username })}</span>
       </TopBar>
+      <StyleCard seen={center} find={(k) => (k === 'profile' ? ownLook : posts.find((p) => p.id === k))} />
       {menu && (
         <MoreMenu
           onClose={() => setMenu(false)}

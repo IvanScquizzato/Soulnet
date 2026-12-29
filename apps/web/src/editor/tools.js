@@ -169,7 +169,7 @@ const build = (pr) => [
         ['cont', 'Contenido', [{ t: 'galitems' }]],
         ['lugar', 'Lugar', [{ t: 'galplace' }]],
         ['prop', 'Proporción', [
-          { t: 'label', text: 'Proporción' },
+          { t: 'label', ph: 1, text: 'Proporción' },
           { t: 'galratio' },
           { t: 'seg', k: 'galFit', o: [['cover', 'Cubrir'], ['contain', 'Contener']] },
           { t: 'hint', text: 'Todas las fotos y videos comparten la caja. Cubrir la llena y recorta; Contener los muestra enteros. Original usa la proporción del primero.' },
@@ -287,6 +287,7 @@ export const T_GALERIA = 'galeria';
 export const T_TARJETA = 'tarjeta';
 export const T_PESTANAS = 'pestanas';
 export const T_ELEMENTOS = 'elementos';
+export const T_MARCO = 'marco';
 export const T_ANIM = 'anim';
 
 // los deslizadores de una animación, en una sola fila

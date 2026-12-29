@@ -2,6 +2,7 @@
 // manda sola: no hay tokens en el cliente.
 import * as versions from './versions.js';
 import * as files from './files.js';
+import * as fonts from '../render/fontreg.js';
 
 export const API = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
 
@@ -177,3 +178,4 @@ export const api = {
 };
 
 files.configure({ renew: (ids) => api.fileUrls(ids) });
+fonts.configure({ all: () => api.fonts(), mine: () => api.myFonts() });

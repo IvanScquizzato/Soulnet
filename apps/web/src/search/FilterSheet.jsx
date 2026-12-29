@@ -1,5 +1,6 @@
 // Las hojas de filtros (docs/busqueda.md, "Hojas de filtros"): la completa, con todos los de la pestaña, y la chica, con uno
 // solo. Trabajan sobre un borrador de la búsqueda (`s`): se aplica al cerrarlas, de cualquier forma.
+// En escritorio no hay hojas: los filtros están siempre a la vista en el panel, y cada cambio se aplica al instante.
 import { useRef, useState } from 'react';
 import { BY_FOLLOWED, MY_STYLES, SEARCH_MAX, countFilters, filterOf, filtersOf, hasMode, ordersOf, searchParams, wantsAll } from '@soulnet/model/search';
 import Mini from '../components/Mini.jsx';
@@ -8,6 +9,7 @@ import { useApp } from '../app/ctx.js';
 import { useDialog, useDragDown, useKeyboard } from '../app/dialog.js';
 import { I } from '../app/ui.jsx';
 import { Colors, Fonts, Move, Pills, Row, ShapedAvatar, Shapes, SmallStyle } from './bits.jsx';
+import { ActiveFilters } from './FilterRow.jsx';
 import { PROFILE_PARTS, colorsText, tabName } from './labels.js';
 import { learnStyle, nameOf, styleId, useNames } from './names.js';
 import { edit, withFilter, withoutFilters } from './state.js';
@@ -104,16 +106,10 @@ function Like({ s, onClear }) {
   );
 }
 
-// s: el borrador; onChange(búsqueda); onClose: cerrarla (y aplicar). only: el id del único filtro, o null para todos.
-export default function FilterSheet({ s, only, onChange, onClose }) {
+// Las secciones: el orden, "Parecido a" y la de cada filtro.
+function useSections(s, onChange) {
   const app = useApp();
-  const box = useRef(null);
-  const kb = useKeyboard();
   useNames([s], true);
-  useDialog(box, onClose);
-  const drag = useDragDown(box, onClose, '.sfs-top');
-  const n = countFilters(s);
-
   const body = (d) => {
     const list = s.f[d.id] || [];
     const set = (l, more) => onChange(withFilter(s, d.id, l, more));
@@ -176,6 +172,53 @@ export default function FilterSheet({ s, only, onChange, onClose }) {
     </Section>
   );
   const like = s.like && <Section key="like" title="Parecido a"><Like s={s} onClear={() => onChange(edit(s, { like: null }))} /></Section>;
+  return { order, like, section };
+}
+const shownIn = (s) => filtersOf(s.tab).filter((d) => !d.hidden || s.f[d.id]);
+
+// El panel de escritorio (docs/interfaz.md, "Escritorio"): los activos arriba, las mismas secciones que la hoja completa y, las
+// que van después de Fecha, plegadas en "Más filtros".
+export function FilterPanel({ s, onChange, onClear }) {
+  const { order, like, section } = useSections(s, onChange);
+  const list = shownIn(s);
+  // Luz es la primera después de Fecha (Perfiles no tiene Fecha)
+  const luz = list.findIndex((d) => d.id === 'luz');
+  const cut = luz < 0 ? list.length : luz;
+  const rest = list.slice(cut);
+  const used = rest.filter((d) => s.f[d.id]).length;
+  const [more, setMore] = useState(false);
+  const box = useRef(null);
+  const see = (id) => {
+    if (rest.some((d) => d.id === id)) setMore(true);
+    requestAnimationFrame(() => { const el = box.current && box.current.querySelector(`[data-f="${id}"]`); if (el) el.scrollIntoView({ block: 'nearest' }); });
+  };
+  const wrap = (id, node) => node && <div key={id} data-f={id}>{node}</div>;
+  return (
+    <section className="gbar dcard dfilters" aria-label="Filtros" ref={box}>
+      <div className="dfilters-h">
+        <h2>Filtros · {tabName(s.tab)}</h2>
+        {countFilters(s) > 0 && <button type="button" className="glink" onClick={() => onChange(withoutFilters(s))}>Limpiar</button>}
+      </div>
+      <ActiveFilters s={s} onOpen={see} onClear={onClear} />
+      {wrap('orden', order)}
+      {wrap('like', like)}
+      {list.slice(0, cut).map((d) => wrap(d.id, section(d)))}
+      {rest.length > 0 && (
+        <button type="button" className="dmore" aria-expanded={more ? 'true' : 'false'} onClick={() => setMore(!more)}>Más filtros{used > 0 && <b>{used}</b>}{I.down}</button>
+      )}
+      {more && rest.map((d) => wrap(d.id, section(d)))}
+    </section>
+  );
+}
+
+// s: el borrador; onChange(búsqueda); onClose: cerrarla (y aplicar). only: el id del único filtro, o null para todos.
+export default function FilterSheet({ s, only, onChange, onClose }) {
+  const box = useRef(null);
+  const kb = useKeyboard();
+  useDialog(box, onClose);
+  const drag = useDragDown(box, onClose, '.sfs-top');
+  const n = countFilters(s);
+  const { order, like, section } = useSections(s, onChange);
 
   const title = !only ? `Filtros · ${tabName(s.tab)}` : only === 'orden' ? 'Orden' : only === 'like' ? 'Parecido a' : filterOf(s.tab, only).name;
   return (
@@ -187,7 +230,7 @@ export default function FilterSheet({ s, only, onChange, onClose }) {
           <button type="button" className="gib" aria-label="Cerrar" onClick={onClose}>{I.close}</button>
         </div>
         <div className="sfs-in">
-          {!only && <>{order}{like}{filtersOf(s.tab).filter((d) => !d.hidden || s.f[d.id]).map(section)}</>}
+          {!only && <>{order}{like}{shownIn(s).map(section)}</>}
           {only === 'orden' ? order : only === 'like' ? like : only && section(filterOf(s.tab, only))}
         </div>
         <div className="sfs-b">

@@ -46,6 +46,8 @@ describe('styleTraits', () => {
     const t = traits({ font: 'fraunces', nameFont: 'pixel', textFx: 'none', textStyles: [{ id: 't1', name: 'a', font: 'bungee', fx: 'glow' }, { id: 't2', name: 'b', font: 'base', fx: 'base' }] });
     expect(t.filter((x) => x.startsWith('fuente:')).sort()).toEqual(['fuente:bungee', 'fuente:fraunces', 'fuente:pixel']);
     expect(t.filter((x) => x.startsWith('efecto:'))).toEqual(['efecto:glow']);
+    // las que agregan los usuarios no suman: se busca solo por las 13
+    expect(traits({ font: 'cmx2ae33t000hacvedgp939p0' }).filter((x) => x.startsWith('fuente:'))).toEqual([]);
   });
 
   it('elementos, formas, texturas, ubicación y letras rellenas', () => {

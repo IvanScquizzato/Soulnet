@@ -285,11 +285,11 @@ button.grto::after{content:'';position:absolute;inset:-6px 0}
 .gtop{view-transition-name:topbar}
 .gnav{view-transition-name:nav}
 .gfab{view-transition-name:fab}
-.fv>.fbg,.wrap>.fbg{view-transition-name:fondo}
+.fv>.fbg,.dfr>.fbg{view-transition-name:fondo}
 /* el contenido (lo que se desliza) va con su propio nombre: así se dibuja encima del Fondo durante la transición (un
    elemento con nombre se dibuja encima de lo que no tiene, y en el orden del documento: primero el Fondo, después el
    contenido). Si el contenido quedara en la página, el Fondo lo taparía hasta el final de la transición. */
-.fv>.stage,.wrap>.stage,.gpage>.gpage-in{view-transition-name:content}
+.fv>.stage,.dfr>.stage,.gpage>.gpage-in{view-transition-name:content}
 .gtoast{view-transition-name:toast}
 .np-tap>.post,.np-mine>.post,#mine{view-transition-name:mine-post}
 .npsheet,.wbar{view-transition-name:np-panel}

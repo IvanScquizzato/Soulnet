@@ -93,7 +93,7 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
   const toStep = (st, back) => {
     const from = stepRef.current;
     if (from === st) return;
-    vt(() => setStep(st), st === 'create' ? 'up' : from === 'create' ? 'down' : back ? 'back' : 'fwd');
+    vt(() => setStep(st), st === 'create' ? 'up' : from === 'create' ? 'down' : back ? 'back' : 'fwd', { flat: st === 'create' || from === 'create' });
   };
 
   // ---------- historial: cada paso, una entrada ----------
@@ -405,7 +405,7 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
       />
     );
     return (
-      <div className="scr npw" ref={scrRef}>
+      <div className={'scr npw' + (reply ? '' : ' npd')} ref={scrRef}>
         <FeedView ref={writeFeed} items={items(mineNode(body))} padTop={70} centerFirst={!reply} focusKey="mine" view={freeArea} className="npw-feed" />
         <TopBar
           left={<BackBtn label="Volver a elegir el estilo" onClick={() => history.back()} />}
@@ -450,7 +450,7 @@ export default function NewPost({ query = {}, reply = null, onExit, onDone }) {
     () => { if (v) goStep('write'); },
   ) : null;
   return (
-    <div className="scr">
+    <div className={'scr' + (reply ? '' : ' npd')}>
       <FeedView items={items(preview)} padTop={70} centerFirst={!reply} focusKey={preview ? 'mine' : null} view={freeArea} className="np-prev" />
       <TopBar left={<BackBtn label="Cerrar" onClick={() => history.back()} />} right={<span className="gib" />}>
         <span className="gtitle">{title}</span>

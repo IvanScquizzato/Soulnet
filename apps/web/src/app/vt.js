@@ -10,6 +10,7 @@
 import { flushSync } from 'react-dom';
 import { fondoNow, fondoFrom, fondoGo, fondoEnd } from '../render/feed.js';
 import { repaintFeedFor } from '../render/anim.js';
+import { desk } from './desk.js';
 
 export const canVT = typeof document !== 'undefined' && !!document.startViewTransition;
 if (typeof document !== 'undefined' && !canVT) document.documentElement.classList.add('novt');
@@ -48,7 +49,7 @@ function centeredAround() {
   let best = null;
   let bw = 0.5;
   // (lo de Alrededor de un perfil va con su tarjeta)
-  for (const sl of document.querySelectorAll('.slot:not(.prf)')) {
+  for (const sl of document.querySelectorAll('.slot:not(.prf):not(.dback *)')) {
     const w = parseFloat(sl.style.getPropertyValue('--aw'));
     if (w >= bw) { best = sl; bw = w; }
   }
@@ -82,7 +83,8 @@ const clearAround = () => {
 // Las barras de vidrio de cada vista (las de nombre topbar, nav y np-panel): cuáles hay y si son de vidrio. Con eso,
 // app.css pone el desenfoque en la capa que une las dos capturas (html.vtp-<nombre>) o en la captura que entra o sale
 // (html.vto-<nombre>).
-const BARS = { topbar: '.gtop', nav: '.gnav', sfield: '.sfield', 'np-panel': '.npsheet, .wbar, .app>.ctl' };
+// (dnav, dtop, dfield y dbody: los menús de escritorio)
+const BARS = { topbar: '.gtop', nav: '.gnav', sfield: '.sfield:not(.dbar)', dnav: '.dnav', dtop: '.dbar:not(.sfield)', dfield: '.dbar.sfield', dbody: '.dpanel .dcard', 'np-panel': '.npsheet, .wbar, .app>.ctl' };
 const scanBars = () => Object.fromEntries(Object.entries(BARS).map(([n, q]) => {
   const el = document.querySelector(q);
   return [n, el ? { glass: el.classList.contains('gbar') } : null];
@@ -122,6 +124,8 @@ let running = null;
 let pending = null; // { queue: [cambios], inUpdate, merged }
 // una transición está armando su vista nueva: lo que aparece ahora entra con ella (no necesita su propia animación)
 export const vtPreparing = () => !!(pending && pending.inUpdate);
+// un cambio sin transición: si hay una por armar su vista, entra en ella después de lo que ya espera (si no, lo pisaría)
+export const vtless = (update) => { if (pending && !pending.inUpdate) pending.queue.push(update); else update(); };
 
 // Si llega otro cambio antes de que la transición empiece a animarse (por ejemplo, tocar Perfil mientras Mis estilos
 // todavía se prepara), no se arranca otra: el cambio entra en la misma, que va de lo que se veía a donde se termina.
@@ -129,6 +133,8 @@ export const vtPreparing = () => !!(pending && pending.inUpdate);
 // Si ya se estaba animando, se corta y empieza la nueva.
 // opts.cls: una clase que lleva <html> mientras dura (por ejemplo, 'vt-tabs': al cambiar de pestaña en el perfil, la
 // cabecera queda quieta y solo se desliza lo de abajo)
+// opts.flat: en escritorio, lo que se abre o se cierra (Nuevo post, la pantalla de creación) va encima de toda la vista: sube o
+// baja entero, y lo de atrás solo se funde (desk.css, html.vt-flat). En el celular no cambia nada.
 export function vt(update, dir = 'fwd', opts = {}) {
   if (!canVT || reduce()) { update(); return; }
   const root = document.documentElement;
@@ -149,14 +155,16 @@ export function vt(update, dir = 'fwd', opts = {}) {
   clearBarCls(root);
   const oldBars = scanBars();
   if (opts.cls) root.classList.add(opts.cls);
+  const flat = !!opts.flat && desk().on;
+  if (flat) root.classList.add('vt-flat');
   // el Fondo que se ve ahora: el de la vista nueva se transforma desde este, como al deslizar de un post al siguiente
-  const from = fondoNow();
+  const from = flat ? null : fondoNow();
   let fh = null;
   clearHero();
   clearAround();
-  const oldAround = centeredAround();
+  const oldAround = flat ? null : centeredAround();
   nameAround(oldAround, 'aw', 'pie');
-  const a = heroEl();
+  const a = flat ? null : heroEl();
   if (a) a.style.viewTransitionName = 'hero';
   const p = { queue: [update], inUpdate: false, merged: false };
   pending = p;
@@ -173,14 +181,14 @@ export function vt(update, dir = 'fwd', opts = {}) {
       // lo que todavía llegue va como cualquier cambio (ya no entra en esta captura)
       if (pending === p) pending = null;
     }
-    const b = heroEl();
+    const b = flat ? null : heroEl();
     if (b) b.style.viewTransitionName = 'hero';
     clearAround();
-    const newAround = centeredAround();
+    const newAround = flat ? null : centeredAround();
     const same = !!(oldAround && newAround && newAround.id && newAround.id === oldAround.id);
     nameAround(newAround, same ? 'aw' : 'awn', same ? 'pie' : 'pien');
     // si la vista nueva no tiene Fondo (Mis estilos), el viejo se funde como cualquier captura
-    if (fh && !document.querySelector('.fv>.fbg, .wrap>.fbg')) { fondoEnd(fh); fh = null; }
+    if (fh && !document.querySelector('.fv>.fbg, .dfr>.fbg')) { fondoEnd(fh); fh = null; }
     // con Fondo en las dos vistas, no se funden las capturas: se ve en vivo el de la nueva, que se transforma
     if (fh) root.classList.add('vtf');
     markBars(root, oldBars, scanBars());
@@ -212,6 +220,7 @@ export function vt(update, dir = 'fwd', opts = {}) {
     root.classList.remove('vting');
     root.classList.remove('vtf');
     if (opts.cls) root.classList.remove(opts.cls);
+    root.classList.remove('vt-flat');
     clearBarCls(root);
   });
 }

@@ -282,6 +282,20 @@ struct Cfg {
   // tiene). placaAll (verificación): la placa en lugar de cada post, aunque esté armado
   bool pace = true, pace2 = false;  // (scroll parejo; pace2: unos 41 ms hasta la pantalla; con pace3, 57, que con 4 búferes hacía perder cuadros)
   bool vplaca = false, vlfit = false, vlhalf = false, vf16 = false, placaAll = false;
+  // (decimoquinta prueba, "Los posts a su propio ritmo") vritmo: 0, todos a 120; 1, cada post a 120, 90, 80 o 60 según lo que
+  // tarda la GPU; 90, 80 o 60, todos a ese. vrapido: al deslizar rápido, lo que va por textura se pinta a 0,8. vadpf: el
+  // hilo de render le avisa al sistema cuánto tarda (PerformanceHintManager)
+  int vritmo = 0;
+  bool vrapido = false, vadpf = false;
+  // (decimosexta prueba, "Pintar menos en los posts") vmesh3: el umbral (px) de las mallas con los lados justos (0, las de
+  // siempre); vnucleo: la malla interior descarta lo que tapa; vfondoc: el Fondo recortado debajo de la figura que cubre la
+  // tarjeta; vdesv: el desvanecido del post entero, repintando el Fondo encima. vdesvRef (verificación): el post armado en
+  // una textura y copiado con su opacidad
+  double vmesh3 = 0;
+  bool vnucleo = false, vfondoc = false, vdesv = false, vdesvRef = false;
+  // (decimoséptima prueba) vpasos: la transformación del Fondo con pasos ya desenfocados y guardados; vquieto: no volver a
+  // desenfocar una forma que no cambió
+  bool vpasos = false, vquieto = false;
 };
 
 // contadores de un cuadro (los llena SpikeVk.h; lo demás que mide va en Stats, vk)
@@ -341,6 +355,10 @@ enum N9 {
   // emparejarlos), los cuadros en que no entraron en las páginas (se pintan todas), las que se copian sin cubrir lo que
   // se ve (tiene que dar 0) o corridas un número no entero de píxeles (también), y los ms de la CPU en decidirlo
   N13_PLATE, N13_FONDOMISS, N13_RESV, N13_PAINT, N13_LPAINT, N13_LKEEP, N13_OOT, N13_REBAL, N13_HALFALL, N13_HBAD, N13_HSUB, N13_LAYMS, N13_USEDPG,
+  // (decimoquinta prueba, vritmo) las partes que se pintan y las copias; las renovaciones enteras en un cuadro (y las que
+  // fueron porque lo pintado no alcanzaba a cubrir); las que no entran en las texturas; los cambios de ritmo; las copias que no
+  // cubren lo que se ve y las que muestran algo a medias (tienen que dar 0); las pantallas pintadas y copiadas; los ms de la CPU
+  N15_PAINTS, N15_COPIES, N15_FULL, N15_FULLCOV, N15_NOFIT, N15_CHG, N15_BAD, N15_INCOMP, N15_PPX, N15_CPX, N15_MS,
   N9_N
 };
 static const char *const N9_NAMES[N9_N] = {
@@ -351,7 +369,8 @@ static const char *const N9_NAMES[N9_N] = {
   "postEls", "postElsAfuera", "fondoFigs", "fondoFigsAfuera", "fondoFigsTransf",
   "indices", "pedazosCruzan", "vinCajas", "vinCajasAfuera", "vinPedazos", "vinPedazosAfuera", "vinMs",
   "placas", "fondoFalta", "capasReserva", "capasPintadas", "capasN", "capasCopiadas", "capasFueraDeTurno", "capasEmparejar",
-  "capasNoEntran", "capasSinCubrir", "capasCorridaNoEntera", "capasMs", "paginasUsadas"};
+  "capasNoEntran", "capasSinCubrir", "capasCorridaNoEntera", "capasMs", "paginasUsadas",
+  "ritPartes", "ritCopias", "ritEnteras", "ritEnterasBorde", "ritNoEntran", "ritCambios", "ritSinCubrir", "ritIncompletas", "ritPintado", "ritCopiado", "ritMs"};
 
 struct Stats {
   bool rec = false;
@@ -414,8 +433,28 @@ public:
   std::mutex symu;
   std::atomic<double> paceNs{0};  // el período pedido (ns); 0, sin ajustar
   std::atomic<int> syLate{0};
+  // (decimoséptima prueba, vrecorre) el recorrido de un scroll normal, grabado (1) o reproducido (2): (ns desde el
+  // comienzo, y). Reproducido, el renderer saca la posición de acá y la lista se queda quieta
+  std::vector<SY> path;
+  int pathMode = 0;
+  double pathT0 = 0;
+  static double monoNs() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return static_cast<double>(t.tv_sec) * 1e9 + static_cast<double>(t.tv_nsec);
+  }
+  double pathAt(double ns) const {
+    if (path.empty()) return 0;
+    const double t = ns - pathT0;
+    auto it = std::upper_bound(path.begin(), path.end(), t, [](double v, const SY &e) { return v < e.ns; });
+    if (it == path.begin()) return path.front().y;
+    if (it == path.end()) return path.back().y;
+    const SY &b = *it, &a = *(it - 1);
+    return a.y + (b.y - a.y) * (t - a.ns) / std::max(1.0, b.ns - a.ns);
+  }
   void putY(double ns, double y) {
     std::lock_guard<std::mutex> g(symu);
+    if (pathMode == 1 && path.size() < 20000 && (path.empty() || ns - pathT0 > path.back().ns)) path.push_back({ns - pathT0, y});
     if (syN && ns <= sy[(syN - 1) & 15].ns) { sy[(syN - 1) & 15].y = y; return; }
     sy[syN & 15] = {ns, y};
     syN++;
@@ -423,6 +462,7 @@ public:
   double smoothY(double ns, double fallback) {
     const double per = paceNs.load();
     std::lock_guard<std::mutex> g(symu);
+    if (pathMode == 2) return std::round(pathAt(ns - std::max(0.0, per)) * dpr) / dpr;
     if (per <= 0 || !syN) return fallback;
     const double t = ns - per;
     const int n = std::min(syN, 16);
@@ -453,6 +493,10 @@ public:
     }
     return std::round(y * dpr) / dpr;  // (en píxeles enteros, como el scroll del sistema)
   }
+  std::atomic<double> clockTo{-1};  // (decimosexta prueba) la hora (s) desde la que siguen las animaciones: los lugares quietos, iguales
+  double clockOff = 0;
+  bool clockSet = false;
+  std::atomic<int> coreBad{0};  // (decimosexta prueba) cajas con centro opaco cuya malla interior no pasó la comprobación
   Stats stats;
   Cnt cnt;
   // (décima prueba, "Antes de medir") el registro por cuadro de toda la corrida, en memoria reservada al empezar (lo
@@ -465,6 +509,22 @@ public:
     float nodos = 0, grabar = 0, enviar = 0, presentar = 0, waitGpu = 0, waitBuf = 0, wall = 0, cpu = 0;
     float upKB = 0;
     int16_t lost = 0, morph = 0, mFigs = 0, busy = 0, pump = 0, posts = 0, lives = 0, lows = 0, queue = 0;
+    // (decimoquinta prueba) pintar los posts en sus texturas (ms de la GPU), el trabajo del cuadro (pantallas, por su peso),
+    // la CPU en decidirlo, las renovaciones enteras, las que no entran, los cambios de ritmo, los errores, las texturas en uso
+    // y el ritmo de cada post que se ve (post, ritmo)
+    float gPaint = -1, rWork = 0, rMs = 0;
+    int16_t rFull = 0, rNoFit = 0, rChg = 0, rBad = 0, rTex = 0, rpN = 0;
+    int16_t rp[6][2] = {};
+    // (decimosexta prueba) los fragmentos de la pasada principal (millones; -1 sin la consulta); los vértices, los pedazos y los
+    // índices de los posts; las mallas interiores dibujadas, los posts con el Fondo recortado y cuánto se recortó (pantallas);
+    // lo que se repinta del Fondo encima de los desvanecidos (pantallas), cuántos van así y cuántos no pudieron, y las celdas
+    // donde se pisan dos posts; y la CPU de cada parte (ms)
+    float frag = -1, verts = 0, polys = 0, idx = 0, cutScr = 0, desvScr = 0, msCore = 0, msFondo = 0, msDesv = 0;
+    int16_t cores = 0, holes = 0, desvPosts = 0, desvNo = 0, over = 0;
+    // (decimoséptima prueba) las figuras del Fondo con su desenfoque en vivo, las que se desenfocaron en el cuadro, las que
+    // van con pasos, los pasos armados y su CPU (ms)
+    int16_t fLive = 0, fBlur = 0, fStep = 0, sMade = 0;
+    float msStep = 0;
   };
   std::vector<FR> frameLog;
   int frameLogN = 0;
@@ -1621,6 +1681,9 @@ inline bool occOf(const uint8_t *px, int rw, int rh, int bpp, bool rot, const st
 }
 // (duodécima prueba) lo que partir una malla necesita está en SpikeSplit.h, que también se prueba en la PC
 #include "SpikeSplit.h"
+// (decimosexta prueba) las mallas con los lados justos y la malla interior
+#include "SpikeCore.h"
+#include "SpikeCoreChk.h"
 inline double threadCpuMs() {
   timespec ts{};
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
@@ -1687,6 +1750,15 @@ public:
       C.pace = !snfeed::flag(runtime, c, "nopace"); C.pace2 = !snfeed::flag(runtime, c, "pace3"); C.vplaca = snfeed::flag(runtime, c, "vplaca"); C.placaAll = snfeed::flag(runtime, c, "placaAll");
       C.vlfit = snfeed::flag(runtime, c, "vlfit"); C.vlhalf = snfeed::flag(runtime, c, "vlhalf");
       C.vf16 = snfeed::flag(runtime, c, "vf16");
+      C.vritmo = static_cast<int>(snfeed::num(runtime, c, "vritmo", 0));
+      C.vrapido = snfeed::flag(runtime, c, "vrapido"); C.vadpf = snfeed::flag(runtime, c, "vadpf");
+      C.vmesh3 = snfeed::num(runtime, c, "vmesh3", 0);
+      C.vnucleo = snfeed::flag(runtime, c, "vnucleo"); C.vfondoc = snfeed::flag(runtime, c, "vfondoc");
+      C.vpasos = snfeed::flag(runtime, c, "vpasos"); C.vquieto = snfeed::flag(runtime, c, "vquieto");
+      C.vdesv = snfeed::flag(runtime, c, "vdesv"); C.vdesvRef = snfeed::flag(runtime, c, "vdesvRef");
+      snmesh::g_meshTh.store(C.vmesh3);
+      snmesh::g_core.store(C.vnucleo || C.vfondoc);
+      snmesh::g_boxDpr.store(E.dpr);
       C.ubMs = snfeed::num(runtime, c, "ub", 2);
       C.hz = snfeed::num(runtime, c, "hz", 60);
     }
@@ -1838,12 +1910,17 @@ public:
     FILE *f = std::fopen(path.c_str(), "w");
     if (!f) return jsi::Value(-1);
     std::fprintf(f, "i,t,y,dt,vsync,pres,lost,gpu,g_sub,g_suave,g_baja,g_capas,g_princ,nodos,grabar,enviar,presentar,esp_gpu,esp_buf,reloj,cpu,"
-                    "morph,mfigs,up_kb,busy,pump,posts,vivos,tramos,cola\n");
+                    "morph,mfigs,up_kb,busy,pump,posts,vivos,tramos,cola,g_pintar,trabajo,rit_ms,enteras,noentran,cambios,errores,texturas,frag,verts,pedazos,indices,nucleos,ms_nucleo,fondo_posts,fondo_rec,ms_fondo,desv_area,desv_posts,desv_no,solapadas,ms_desv,f_vivas,f_desenf,f_pasos,pasos_hechos,ms_pasos,ritmos\n");
     for (int k = 0; k < E.frameLogN; k++) {
       const auto &r = E.frameLog[k];
-      std::fprintf(f, "%d,%.2f,%.1f,%.3f,%.0f,%.0f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.1f,%d,%d,%d,%d,%d,%d\n",
+      std::fprintf(f, "%d,%.2f,%.1f,%.3f,%.0f,%.0f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.1f,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%.4f,%.0f,%.0f,%.0f,%d,%.4f,%d,%.4f,%.4f,%.4f,%d,%d,%d,%.4f,%d,%d,%d,%d,%.4f,",
                    k, r.tMs, r.y, r.dtMs, r.vsyncNs, r.presNs, r.lost, r.gpu, r.gp[0], r.gp[1], r.gp[2], r.gp[3], r.gp[4], r.nodos, r.grabar, r.enviar,
-                   r.presentar, r.waitGpu, r.waitBuf, r.wall, r.cpu, r.morph, r.mFigs, r.upKB, r.busy, r.pump, r.posts, r.lives, r.lows, r.queue);
+                   r.presentar, r.waitGpu, r.waitBuf, r.wall, r.cpu, r.morph, r.mFigs, r.upKB, r.busy, r.pump, r.posts, r.lives, r.lows, r.queue,
+                   r.gPaint, r.rWork, r.rMs, r.rFull, r.rNoFit, r.rChg, r.rBad, r.rTex,
+                   r.frag, r.verts, r.polys, r.idx, r.cores, r.msCore, r.holes, r.cutScr, r.msFondo, r.desvScr, r.desvPosts, r.desvNo, r.over, r.msDesv,
+                   r.fLive, r.fBlur, r.fStep, r.sMade, r.msStep);
+      for (int q = 0; q < r.rpN; q++) std::fprintf(f, "%s%d:%d", q ? "|" : "", r.rp[q][0], r.rp[q][1]);
+      std::fputc('\n', f);
     }
     std::fclose(f);
     return jsi::Value(E.frameLogN);
@@ -2256,6 +2333,65 @@ public:
     return jsi::Value(E.heldParts.count(static_cast<int>(arguments[0].asNumber())) > 0);
   }
   JSI_HOST_FUNCTION(fondoNow) { return jsi::Value(snfeed::Engine::get().fondoPost.load()); }
+  // (decimoséptima prueba, vrecorre) pathRec(): empieza a grabar el recorrido; pathSave(ruta): termina y lo escribe (CSV),
+  // devuelve cuántas posiciones; pathPlay(ruta): lo lee y lo empieza a reproducir, devuelve cuántas; pathOff(): vuelve al
+  // scroll de la lista; pathY(): dónde va el recorrido ahora (dp; -1 si no se está reproduciendo)
+  JSI_HOST_FUNCTION(pathRec) {
+    auto &E = snfeed::Engine::get();
+    std::lock_guard<std::mutex> g(E.symu);
+    E.path.clear();
+    E.path.reserve(20000);
+    E.pathT0 = snfeed::Engine::monoNs();
+    E.pathMode = 1;
+    return jsi::Value::undefined();
+  }
+  JSI_HOST_FUNCTION(pathSave) {
+    auto &E = snfeed::Engine::get();
+    const std::string file = arguments[0].asString(runtime).utf8(runtime);
+    std::lock_guard<std::mutex> g(E.symu);
+    E.pathMode = 0;
+    const size_t sl = file.rfind('/');
+    if (sl != std::string::npos) ::mkdir(file.substr(0, sl).c_str(), 0777);
+    FILE *f = std::fopen(file.c_str(), "w");
+    if (!f) return jsi::Value(-1);
+    for (const auto &p : E.path) std::fprintf(f, "%.0f,%.4f\n", p.ns, p.y);
+    std::fclose(f);
+    return jsi::Value(static_cast<double>(E.path.size()));
+  }
+  JSI_HOST_FUNCTION(pathPlay) {
+    auto &E = snfeed::Engine::get();
+    const std::string file = arguments[0].asString(runtime).utf8(runtime);
+    std::vector<snfeed::Engine::SY> v;
+    if (FILE *f = std::fopen(file.c_str(), "r")) {
+      double a = 0, b = 0;
+      while (std::fscanf(f, "%lf,%lf", &a, &b) == 2) v.push_back({a, b});
+      std::fclose(f);
+    }
+    std::lock_guard<std::mutex> g(E.symu);
+    E.path = std::move(v);
+    E.pathT0 = snfeed::Engine::monoNs();
+    E.pathMode = E.path.size() > 10 ? 2 : 0;
+    return jsi::Value(static_cast<double>(E.path.size()));
+  }
+  // (decimoséptima prueba, la verificación) opt17(vpasos, vquieto): cambia solo esas dos, con el mismo atlas armado
+  JSI_HOST_FUNCTION(opt17) {
+    auto &E = snfeed::Engine::get();
+    std::lock_guard<std::mutex> g(E.mu);
+    E.cfg.vpasos = arguments[0].getBool();
+    E.cfg.vquieto = arguments[1].getBool();
+    return jsi::Value::undefined();
+  }
+  JSI_HOST_FUNCTION(pathOff) {
+    auto &E = snfeed::Engine::get();
+    std::lock_guard<std::mutex> g(E.symu);
+    E.pathMode = 0;
+    return jsi::Value::undefined();
+  }
+  JSI_HOST_FUNCTION(pathY) {
+    auto &E = snfeed::Engine::get();
+    std::lock_guard<std::mutex> g(E.symu);
+    return jsi::Value(E.pathMode == 2 ? E.pathAt(snfeed::Engine::monoNs()) : -1.0);
+  }
   JSI_HOST_FUNCTION(scrollNow) { return jsi::Value(snfeed::Engine::get().scrollY.load()); }
   // goneLog(): las desapariciones y las bajadas al borrador de la corrida (JSON)
   JSI_HOST_FUNCTION(goneLog) {
@@ -2281,6 +2417,8 @@ public:
   JSI_HOST_FUNCTION(finishPcs) {
     auto surf = JsiSkSurface::objectFromValue(runtime, arguments[0]);
     std::vector<std::vector<double>> cands;
+    // (decimosexta prueba: true, la malla interior de sus píxeles)
+    const bool core = arguments[3].isBool() && arguments[3].getBool() && snmesh::g_core.load();
     if (arguments[3].isObject()) {
       auto ca = arguments[3].asObject(runtime).asArray(runtime);
       cands.resize(ca.size(runtime));
@@ -2288,7 +2426,7 @@ public:
     }
     auto pcs = snfeed::readNumsD(runtime, arguments[12]);
     auto n = [&](int k) { return arguments[k].asNumber(); };
-    const PcsOut R = pcsOf(surf.get(), arguments[1].getBool(), arguments[2].getBool(), cands, n(4), n(5), n(6), n(7), static_cast<int>(n(8)), static_cast<int>(n(9)),
+    const PcsOut R = pcsOf(surf.get(), arguments[1].getBool(), arguments[2].getBool(), cands, core, n(4), n(5), n(6), n(7), static_cast<int>(n(8)), static_cast<int>(n(9)),
                            static_cast<int>(n(10)), static_cast<int>(n(11)), pcs, static_cast<int>(n(13)), arguments[14].getBool());
     jsi::Object res(runtime);
     if (R.error) { res.setProperty(runtime, "error", true); return res; }
@@ -2306,7 +2444,7 @@ public:
   }
   // el núcleo de finishPcs (también lo usa el lote dibujado en C++, prepBatch)
   struct PcsOut { bool error = false, dead = false; std::vector<int> empty; double bytes = 0, cover = 0, overlap = 0, read = 0, mesh = 0, cut = 0; };
-  static PcsOut pcsOf(SkSurface *surf, bool a8, bool wantMesh, const std::vector<std::vector<double>> &cands, double lx, double ly, double lw, double lh, int w, int h, int part, int kb,
+  static PcsOut pcsOf(SkSurface *surf, bool a8, bool wantMesh, const std::vector<std::vector<double>> &cands, bool core, double lx, double ly, double lw, double lh, int w, int h, int part, int kb,
                       const std::vector<double> &pcs, int strip, bool chk) {
     auto &E = snfeed::Engine::get();
     const double c0 = snmesh::threadCpuMs();
@@ -2323,6 +2461,9 @@ public:
     if (wantMesh) {
       hasMesh = snmesh::meshOf(px.data(), w, h, bpp, false, mesh);
       if (!hasMesh) mesh.assign(1, 0.0);  // (toda transparente: sin polígonos, no se dibuja)
+      const double q = snmesh::g_boxDpr.load();
+      if (hasMesh) snmesh::meshReduce(mesh, lw * q, lh * q, snmesh::g_meshTh.load());
+      if (hasMesh && core && snmesh::coreOf(px.data(), w, h, bpp, lw * q, lh * q, snmesh::CORE_MIN, mesh)) E.coreBad.fetch_add(1);
       if (hasMesh && !cands.empty()) {
         std::vector<double> oc;
         if (snmesh::occOf(px.data(), w, h, bpp, false, cands, lx, ly, lw, lh, w, h, oc)) {
@@ -2447,7 +2588,7 @@ public:
     if (t) G.posts[id] = std::move(t); else G.posts.erase(id);
     return jsi::Value::undefined();
   }
-  // prepRun(id del post, clave, W, vw, vh, dpr, mosaicos A8, mosaicos RGBA, low, occl): preparar, desde un hilo de armado.
+  // prepRun(id del post, clave, W, vw, vh, dpr, mosaicos A8, mosaicos RGBA, low, occl, merge): preparar, desde un hilo de armado.
   // Devuelve [ok, json, textos, elementos, programa, Fondo, plantillas, CPU, reloj, núcleo al empezar y al terminar,
   // reloj del motor al empezar y al terminar] o { error }
   JSI_HOST_FUNCTION(prepRun) {
@@ -2464,6 +2605,7 @@ public:
     snprep::Args a;
     a.W = arguments[2].asNumber(); a.vw = arguments[3].asNumber(); a.vh = arguments[4].asNumber(); a.dpr = arguments[5].asNumber();
     a.totA8 = arguments[6].asNumber(); a.totRgba = arguments[7].asNumber(); a.low = arguments[8].getBool(); a.occl = arguments[9].getBool();
+    a.merge = count > 10 && arguments[10].isBool() && arguments[10].getBool();
     snfeed::traceBegin("sn.preparar");
     std::shared_ptr<snprep::Prepped> P;
     std::string err;
@@ -2558,7 +2700,7 @@ public:
       auto surf = snprep::drawBox(*L->P, k, w, h);
       const double dc = snmesh::threadCpuMs() - c0, dr = snfeed::Engine::nowMs() - r0;
       const auto &S = L->P->S[k];
-      const auto R = pcsOf(surf.get(), b[3] != 0, L->mesh, {}, S.lx, S.ly, S.lw, S.lh, w, h, L->part, k, std::vector<double>(b + 5, b + 5 + np * 7), L->strip, L->chk);
+      const auto R = pcsOf(surf.get(), b[3] != 0, L->mesh, {}, S.core() && snmesh::g_core.load(), S.lx, S.ly, S.lw, S.lh, w, h, L->part, k, std::vector<double>(b + 5, b + 5 + np * 7), L->strip, L->chk);
       auto &o = L->out;
       o.insert(o.end(), {R.error ? 2.0 : R.dead ? 1.0 : 0.0, R.bytes, dc, dr, R.read, R.mesh, R.cut, R.cover, R.overlap, static_cast<double>(R.empty.size())});
       o.insert(o.end(), R.empty.begin(), R.empty.end());
@@ -2656,7 +2798,50 @@ public:
       snmesh::g_sn[j] = a.getValueAtIndex(runtime, 16 + j).asNumber();
     }
     snmesh::g_dirs.store(true, std::memory_order_release);
+    // (decimosexta prueba) las 128 de la malla interior
+    if (count > 1 && arguments[1].isObject()) {
+      auto b = arguments[1].asObject(runtime).asArray(runtime);
+      if (b.size(runtime) != 256) return jsi::Value(false);
+      for (int j = 0; j < 128; j++) {
+        snmesh::g_c128[j] = b.getValueAtIndex(runtime, j).asNumber();
+        snmesh::g_s128[j] = b.getValueAtIndex(runtime, 128 + j).asNumber();
+      }
+      snmesh::g_d128.store(true, std::memory_order_release);
+    }
     return jsi::Value(true);
+  }
+  // (decimosexta prueba) clockAt(s): desde el próximo cuadro las animaciones siguen desde esa hora (-2: la de siempre)
+  JSI_HOST_FUNCTION(clockAt) {
+    snfeed::Engine::get().clockTo.store(arguments[0].asNumber());
+    return jsi::Value::undefined();
+  }
+  // coreStats(): cuántas cajas con centro opaco no pasaron la comprobación de la malla interior
+  JSI_HOST_FUNCTION(coreStats) { return jsi::Value(snfeed::Engine::get().coreBad.load()); }
+  // meshCmp(superficie, a8, w, h, lw, lh, dpr, umbral): lo que calcula C++ para una caja: [la malla de siempre, la reducida, y con
+  // la malla interior y el rectángulo] (Float64) y sus píxeles, para repetirlo con mesh.js (check14.js)
+  JSI_HOST_FUNCTION(meshCmp) {
+    auto surf = JsiSkSurface::objectFromValue(runtime, arguments[0]);
+    const bool a8 = arguments[1].getBool();
+    const int w = static_cast<int>(arguments[2].asNumber()), h = static_cast<int>(arguments[3].asNumber()), bpp = a8 ? 1 : 4;
+    const double sx = arguments[4].asNumber() * arguments[6].asNumber(), sy = arguments[5].asNumber() * arguments[6].asNumber();
+    std::vector<uint8_t> px(static_cast<size_t>(w) * h * bpp);
+    auto info = a8 ? SkImageInfo::MakeA8(w, h) : SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    if (!surf || !surf->readPixels(info, px.data(), static_cast<size_t>(w) * bpp, 0, 0)) return jsi::Value::null();
+    jsi::Object o(runtime);
+    std::vector<double> m, c;
+    if (snmesh::meshOf(px.data(), w, h, bpp, false, m)) {
+      o.setProperty(runtime, "m", bufOf(runtime, m.data(), m.size() * 8));
+      for (double th : {250.0, 1000.0, 4000.0}) {
+        auto r = m;
+        snmesh::meshReduce(r, sx, sy, th);
+        o.setProperty(runtime, th == 250 ? "r250" : th == 1000 ? "r1000" : "r4000", bufOf(runtime, r.data(), r.size() * 8));
+      }
+      o.setProperty(runtime, "bad", snmesh::coreOf(px.data(), w, h, bpp, sx, sy, snmesh::CORE_MIN, c));
+      o.setProperty(runtime, "opaco", snmesh::coreHoles(px.data(), w, h, bpp, c));
+      o.setProperty(runtime, "c", bufOf(runtime, c.data(), c.size() * 8));
+    }
+    o.setProperty(runtime, "px", bufOf(runtime, px.data(), px.size()));
+    return o;
   }
   // postLog(): las entradas de cada post en la pantalla durante la corrida (JSON; ver Engine::Visit)
   JSI_HOST_FUNCTION(postLog) {
@@ -2713,6 +2898,9 @@ public:
     installHostMethod(runtime, prototype, "coreNow", &JsiSpikeFeed::coreNow);
     installHostMethod(runtime, prototype, "finishBox", &JsiSpikeFeed::finishBox);
     installHostMethod(runtime, prototype, "meshDirs", &JsiSpikeFeed::meshDirs);
+    installHostMethod(runtime, prototype, "clockAt", &JsiSpikeFeed::clockAt);
+    installHostMethod(runtime, prototype, "coreStats", &JsiSpikeFeed::coreStats);
+    installHostMethod(runtime, prototype, "meshCmp", &JsiSpikeFeed::meshCmp);
     installHostMethod(runtime, prototype, "postLog", &JsiSpikeFeed::postLog);
     installHostMethod(runtime, prototype, "layerMiss", &JsiSpikeFeed::layerMiss);
     installHostMethod(runtime, prototype, "finishPcs", &JsiSpikeFeed::finishPcs);
@@ -2733,6 +2921,12 @@ public:
     installHostMethod(runtime, prototype, "partHeld", &JsiSpikeFeed::partHeld);
     installHostMethod(runtime, prototype, "fondoNow", &JsiSpikeFeed::fondoNow);
     installHostMethod(runtime, prototype, "scrollNow", &JsiSpikeFeed::scrollNow);
+    installHostMethod(runtime, prototype, "pathRec", &JsiSpikeFeed::pathRec);
+    installHostMethod(runtime, prototype, "pathSave", &JsiSpikeFeed::pathSave);
+    installHostMethod(runtime, prototype, "pathPlay", &JsiSpikeFeed::pathPlay);
+    installHostMethod(runtime, prototype, "pathOff", &JsiSpikeFeed::pathOff);
+    installHostMethod(runtime, prototype, "opt17", &JsiSpikeFeed::opt17);
+    installHostMethod(runtime, prototype, "pathY", &JsiSpikeFeed::pathY);
     installHostMethod(runtime, prototype, "goneLog", &JsiSpikeFeed::goneLog);
   }
 };

@@ -14,7 +14,7 @@ import { check14 } from './src/render/check14.js';
 import { startCpp, addPosts, dropPosts, cppEnv } from './src/render/prepcpp.js';
 import { flingCurve } from './src/render/hora.js';
 import { workers } from './src/render/raster.js';
-import { meshDirs } from './src/render/mesh.js';
+import { meshDirs, coreDirs } from './src/render/mesh.js';
 import { runOnUISync } from 'react-native-worklets';
 import { packProg } from './src/render/feedc.js';
 import { check4 } from './src/render/check4.js';
@@ -78,18 +78,21 @@ const FIJAS = ['cpp', 'inc', 'thread', 'mclip', 'vk', 'low', 'mesh', 'cull', 'oc
 // resolución; vcardc: la tarjeta recortada en la CPU; vsmall: programas chicos; vlaymesh y vlfit: las capas con su malla y
 // en su rectángulo justo; vwarm: los programas de antes, al empezar; vscr y vin: no mandar lo que queda fuera de la
 // pantalla o de su contenedor; armlote: las cajas en lotes; vplaca: la placa del color de la tarjeta mientras no hay
-// borrador; prepguarda, prepantes y prepcpp: guardar lo preparado, adelantarlo y prepararlo en C++ (SpikePrep.h).
-const ADOPTADAS = ['vhue', 'vlow', 'vcardc', 'vsmall', 'vlaymesh', 'vwarm', 'vlowm', 'vscr', 'vin', 'armlote', 'vplaca', 'vlfit', 'prepguarda', 'prepantes', 'prepcpp'];
+// borrador; vmesh250: las mallas sin los lados que ahorran menos de 250 px (vmesh3); vfondoc: el Fondo recortado debajo de
+// la tarjeta; vpasos y vquieto: lo que se transforma en el Fondo, con pasos ya desenfocados y sin rehacer lo que no cambió
+// (SpikeVk17.h); merge: lo quieto, y lo que se mueve igual, que va seguido y encimado, en una sola caja; prepguarda, prepantes y prepcpp: guardar lo preparado, adelantarlo y prepararlo en C++ (SpikePrep.h).
+const ADOPTADAS = ['vhue', 'vlow', 'vcardc', 'vsmall', 'vlaymesh', 'vwarm', 'vlowm', 'vscr', 'vin', 'armlote', 'vplaca', 'vlfit', 'vmesh250', 'vfondoc', 'vpasos', 'vquieto', 'merge', 'prepguarda', 'prepantes', 'prepcpp'];
 // Lo del renderer propio y del armado que no se adoptó (queda apagado; cada una está en docs/tecnologia.md): vlhalf es para
 // 120 Hz; las demás se descartaron o quedaron para después.
 const APAGADAS = [
-  'vtile', 'vdepth', 'vsoft', 'vastc', 'vhueb', 'vcard', 'vcardg', 'vocc', 'vfast', 'vfaste', 'vlclear', 'vknock', 'vrs', 'vdyn', 'vdynfs', 'vsplit', 'vsclear', 'vlhalf', 'vf16', 'armhora',
+  'vtile', 'vdepth', 'vsoft', 'vastc', 'vhueb', 'vcard', 'vcardg', 'vocc', 'vfast', 'vfaste', 'vlclear', 'vknock', 'vrs', 'vdyn', 'vdynfs', 'vsplit', 'vsclear', 'vlhalf', 'vf16', 'armhora', 'vrapido', 'vadpf', 'vnucleo', 'vdesv',
 ];
 // Para medir y para las verificaciones: vcost (el modelo de costo), vdyn90 (la resolución fija en 0,9), vmem0 (las
 // superficies auxiliares todas al empezar), armchk (la malla y el centro opaco también en JavaScript, comparados), churn (ida
-// y vuelta antes de las capturas), prepya (todos los posts preparados antes de empezar), placatodo (la placa de cada post
+// y vuelta antes de las capturas), vdesvref (el desvanecido de referencia: el post en una textura, copiado con su opacidad), prepya (todos los posts preparados antes de empezar), placatodo (la placa de cada post
 // aunque esté armado), lugares (las capas de página corridas), nopace y pace3 (el scroll parejo) y atlas (las páginas en PNG)
-const DE_PRUEBA = ['vcost', 'vdyn90', 'vmem0', 'armchk', 'churn', 'prepya', 'placatodo', 'lugares', 'nopace', 'pace3'];
+const T_STILL = 100; // (s; still con reloj=1: la hora de las animaciones en el primer lugar)
+const DE_PRUEBA = ['vcost', 'vdyn90', 'vmem0', 'armchk', 'churn', 'prepya', 'placatodo', 'lugares', 'nopace', 'pace3', 'vdesvref'];
 // (los nombres de antes que ahora van siempre: se aceptan para que valgan las listas del corredor; vnada: sin nada más)
 const DE_ANTES = ['base4', 'thr', 'chunk', 'draft', 'stage', 'norot', 'vnada', ...FIJAS];
 // (decimocuarta prueba) prepcpp cubre las opciones de la base: arm3 con lotes, sin las cajas partidas por zona
@@ -104,7 +107,11 @@ function setOpts(s) {
   OPTS.ub = num(/^ub(\d+)$/, 4);
   OPTS.vflat = num(/^vflat(\d+)$/, -1);
   OPTS.atlasDump = l.includes('atlas');
-  const no = l.filter((x) => ![...ADOPTADAS, ...APAGADAS, ...DE_PRUEBA, ...DE_ANTES, 'atlas'].includes(x) && !/^(ub|vflat|cap)\d+$/.test(x));
+  // (decimoquinta prueba) vritmo: cada post a su ritmo (1), o todos a 90, 80 o 60 (vritmo90, vritmo80, vritmo60)
+  OPTS.vritmo = l.includes('vritmo') ? 1 : num(/^vritmo(\d+)$/, 0);
+  // (decimosexta prueba) vmesh3 (el umbral, 1000 px) o vmesh250, vmesh1000 y vmesh4000
+  OPTS.vmesh3 = l.includes('vmesh3') ? 1000 : num(/^vmesh(250|1000|4000)$/, 0);
+  const no = l.filter((x) => ![...ADOPTADAS, ...APAGADAS, ...DE_PRUEBA, ...DE_ANTES, 'atlas'].includes(x) && !/^(ub|vflat|cap)\d+$/.test(x) && !/^vritmo(90|80|60)?$/.test(x) && !/^vmesh(3|250|1000|4000)$/.test(x));
   if (no.length) log({ ev: 'error', where: 'opciones', msg: `ya no existen: ${no.join(', ')}` });
 }
 setOpts('');
@@ -160,7 +167,8 @@ function useAtlasBuilder({ posts, FF, W, vw, vh, fonts, rs, span }) {
     const st = { arm: null, dead: false };
     const push3 = (items) => { if (!st.dead) pushDirect(items); };
     const md = meshDirs();
-    Skia.Feed.meshDirs([...md.cs, ...md.sn]);
+    const cd = coreDirs();
+    Skia.Feed.meshDirs([...md.cs, ...md.sn], [...cd.cs, ...cd.sn]);
     if (OPTS.prepcpp && !cppPrep()) log({ ev: 'error', where: 'prepcpp', msg: 'con estas opciones no va: se prepara en JavaScript' });
     let ids = null;
     if (cppPrep()) {
@@ -170,8 +178,8 @@ function useAtlasBuilder({ posts, FF, W, vw, vh, fonts, rs, span }) {
       log({ ev: 'info', what: 'prepcpp', posts: ids.length, cpu: +(Skia.Feed.cpuNow() - c0).toFixed(1) });
     }
     const B3 = new Builder3({
-      cpp: ids ? cppEnv(ids, { W, vw, vh, dpr: DPR, low: !!OPTS.low, occl: !!OPTS.occl }) : null,
-      n: posts.length, nA8, nRgba, pool, vh, mesh: !!OPTS.mesh, occ: !!(OPTS.vocc || OPTS.vsplit), chk: !!OPTS.armchk, log, push: push3,
+      cpp: ids ? cppEnv(ids, { W, vw, vh, dpr: DPR, low: !!OPTS.low, occl: !!OPTS.occl, merge: !!OPTS.merge }) : null,
+      n: posts.length, nA8, nRgba, pool, vh, mesh: !!OPTS.mesh, occ: !!(OPTS.vocc || OPTS.vsplit || OPTS.vnucleo || OPTS.vfondoc), chk: !!OPTS.armchk, log, push: push3,
       span: (i) => span[i], card: (i) => [rs[i].t, rs[i].b], scroll: () => Skia.Feed.scrollNow(),
       skew: !!OPTS.lugares, lote: !!OPTS.armlote, hora: !!OPTS.armhora, fondo: OPTS.vplaca ? () => Skia.Feed.fondoNow() : null,
       guarda: !!OPTS.prepguarda, antes: !!OPTS.prepantes,
@@ -397,7 +405,7 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
       vlowm: !!OPTS.vlowm, vsclear: !!OPTS.vsclear, vscr: !!OPTS.vscr,
       resA8: RES[0], resRgba: RES[1], vin: !!OPTS.vin,
       vdyn: OPTS.vdynfs ? 2 : OPTS.vdyn ? 1 : 0, vdynFix: OPTS.vdyn90 ? 0.9 : 0,
-      nopace: !!OPTS.nopace, pace3: !!OPTS.pace3, vplaca: !!OPTS.vplaca, vlfit: !!OPTS.vlfit, vlhalf: !!OPTS.vlhalf, vf16: !!OPTS.vf16, placaAll: !!OPTS.placatodo,
+      nopace: !!OPTS.nopace, pace3: !!OPTS.pace3, vplaca: !!OPTS.vplaca, vlfit: !!OPTS.vlfit, vlhalf: !!OPTS.vlhalf, vf16: !!OPTS.vf16, vritmo: OPTS.vritmo, vrapido: !!OPTS.vrapido, vadpf: !!OPTS.vadpf, vmesh3: OPTS.vmesh3, vnucleo: !!OPTS.vnucleo, vfondoc: !!OPTS.vfondoc, vdesv: !!OPTS.vdesv, vpasos: !!OPTS.vpasos, vquieto: !!OPTS.vquieto, vdesvRef: !!OPTS.vdesvref, placaAll: !!OPTS.placatodo,
       ub: OPTS.ub, hz: HZ,
     }, OPTS.vplaca || OPTS.placatodo ? plates(posts) : new Float32Array(0));
     return () => {
@@ -407,7 +415,12 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
   }, [L, vw, vh, frozen, posts]);
   const builder = useAtlasBuilder({ posts, FF: L.FF, W, vw, vh, fonts, rs: L.rs, span: L.span });
   // (el hilo de render lee la última posición del scroll al empezar cada cuadro)
-  useAnimatedReaction(() => scrollY.value, (v) => { Skia.Feed.setScroll(v); });
+  // (decimoséptima prueba, vrecorre) reproduciendo un recorrido grabado, la lista se queda quieta y la posición sale de ahí:
+  // la del cuadro la saca el hilo de render (smoothY) y esta es la que usa la carga de los posts
+  const play = useSharedValue(false);
+  const playY = useSharedValue(0);
+  const [lock, setLock] = useState(false);
+  useAnimatedReaction(() => (play.value ? playY.value : scrollY.value), (v) => { Skia.Feed.setScroll(v); });
   // (undécima prueba) los lanzamientos: al soltar el dedo, dónde va a frenar el scroll (la cuenta de OverScroller de
   // Android con la velocidad que da React Native, en px por ms) y el post que va a quedar en el centro
   const centerAt = useCallback((y) => { const c = y + vh / 2; let i = 0; for (let k = 0; k < L.rs.length; k++) if (L.rs[k].t - GAP / 2 <= c) i = k; return i; }, [L, vh]);
@@ -435,7 +448,7 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
   // 96 dp, con la hora
   const spC = L.span;
   useAnimatedReaction(() => {
-    const y = scrollY.value;
+    const y = play.value ? playY.value : scrollY.value;
     let first = -1;
     let last = -1;
     for (let i = 0; i < spC.length; i++) if (spC[i][1] > y && spC[i][0] < y + vh) { if (first < 0) first = i; last = i; }
@@ -456,7 +469,8 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
     const dt = fi.timeSincePreviousFrame || 0;
     // (cuarta prueba: el scroll que usan las vistas en este cuadro, para medir el desfase con lo que dibuja el hilo propio)
     // (siempre: también cuenta los fps del hilo de UI para el panel; el desfase solo se anota mientras se mide)
-    Skia.Feed.markUI(fi.timestamp, scrollY.value);
+    if (play.value) { const py = Skia.Feed.pathY(); if (py >= 0) playY.value = py; }
+    Skia.Feed.markUI(fi.timestamp, play.value ? playY.value : scrollY.value);
     if (auto.value) {
       let y = pos.value + dir.value * SPEED * (dt / 1000);
       if (y >= maxY) { y = maxY; dir.value = -1; }
@@ -497,6 +511,15 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
       // (las pruebas de la cuarta: llevar la feed a un lugar)
       scrollTo: (y) => listRef.current && listRef.current.scrollToOffset({ offset: y, animated: false }),
       maxY: () => maxY,
+      // (decimoséptima prueba, vrecorre) la lista quieta y el recorrido de `file`; devuelve cuántas posiciones tiene
+      lock: (on) => setLock(on),
+      play: (file) => {
+        const n = file ? Skia.Feed.pathPlay(file) : 0;
+        if (!file) Skia.Feed.pathOff();
+        playY.value = file && n > 10 ? Math.max(0, Skia.Feed.pathY()) : scrollY.value;
+        play.value = !!file && n > 10;
+        return n;
+      },
       // (décima prueba) dónde está cada post en el contenido y el alto de la pantalla (para ubicar las capturas)
       lay: () => ({ rs: L.rs, vh }),
       // listo para medir: el armado ya publicó algún post
@@ -598,6 +621,7 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
         renderScrollComponent={Scroller}
         contentContainerStyle={{ paddingTop: TOP, paddingBottom: BOTTOM }}
         showsVerticalScrollIndicator={false}
+        scrollEnabled={!lock}
         onScrollBeginDrag={onBeginDrag}
         onScrollEndDrag={onEndDrag}
         onMomentumScrollEnd={onMomEnd}
@@ -632,6 +656,8 @@ function posAt(k, C) {
   const i = best;
   if (tok === 'eb') return Math.round(Math.max(0, Math.min(M, rs[i + 1].t - H + 30)));
   if (tok === 'lt') return Math.round(Math.max(0, Math.min(M, rs[i].b - 30)));
+  // (decimosexta prueba) qN: el medio entre el post N y el que sigue, en el medio de la pantalla
+  if (tok[0] === 'q') { const j = Math.min(rs.length - 2, +tok.slice(1)); return Math.round(Math.max(0, Math.min(M, (rs[j].b + rs[j + 1].t) / 2 - H / 2))); }
   // (decimotercera prueba) pN: el post N en el medio de la pantalla
   if (tok[0] === 'p') { const r = rs[Math.min(rs.length - 1, +tok.slice(1))]; return Math.round(Math.max(0, Math.min(M, (r.t + r.b) / 2 - H / 2))); }
   const want = +tok.slice(1) / 100;
@@ -668,6 +694,9 @@ export default function App() {
       {
         const v = 'C'; // (el nombre de la variante en los registros: la única que queda)
         setNote(`${FEEDS[f] || f} · ${HZ} Hz · ${q.opt || 'lo adoptado'}`);
+        // (la app abre con una feed ya montada: si es la misma, sin desmontarla se quedaba con los Hz y las opciones de antes)
+        setId('vacia');
+        await wait(50); // eslint-disable-line no-await-in-loop
         setId(f);
         // (nuevos y vistos: se empieza apenas se abre la feed)
         await wait(q.nv ? 50 : 5000);
@@ -731,6 +760,8 @@ export default function App() {
         }
         // (décima prueba, paso 1) parado: still=lugar,lugar,... (ver posAt), secs segundos en cada uno, sin deslizar (quien
         // mide no arrastra) y sin cargar nada (se espera a que todo lo que se ve esté completo); un registro por lugar
+        // (decimosexta prueba) con bajar=1, después se vuelve arriba y sigue la corrida de siempre
+        let quietos = null;
         if (q.still) {
           log({ ev: 'phase', phase: 'warm', feed: f, mode: v });
           const toks = q.still.split(',');
@@ -741,23 +772,41 @@ export default function App() {
             await wait(500); // eslint-disable-line no-await-in-loop
             await settle(30000); // eslint-disable-line no-await-in-loop
             await wait(1500); // eslint-disable-line no-await-in-loop
+            // (decimosexta prueba) todas las corridas con las animaciones desde la misma hora en cada lugar
+            if (q.reloj === '1') { Skia.Feed.clockAt(T_STILL + 20 * k); await wait(300); } // eslint-disable-line no-await-in-loop
             ctl.current.start(false);
-            await wait(secs * 1000); // eslint-disable-line no-await-in-loop
+            await wait((+q.stillsecs || secs) * 1000); // eslint-disable-line no-await-in-loop
             const r = safeStop(`still-${k}`);
             out.push({ k, at: toks[k], y, n: r && r.frames10 ? r.frames10.n : 0, settled: ctl.current.settled().ok });
             log({ ev: 'info', what: 'still', k, at: toks[k], y });
           }
+          if (q.reloj === '1') Skia.Feed.clockAt(-2);
+          if (q.bajar === '1') {
+            quietos = out;
+            ctl.current.scrollTo(0);
+            await wait(500);
+            await settle(30000);
+          } else {
           log({ ev: 'result', feed: f, mode: v, dbg: DBG, scroll: { still: out }, fling: null });
           setId('vacia');
           await wait(2500);
           continue; // eslint-disable-line no-continue
+          }
         }
-        log({ ev: 'phase', phase: 'warm', feed: f, mode: v });
+        // (decimoséptima prueba) graba=ruta: el recorrido de esta corrida, desde los arrastres de antes de medir; recorre=ruta
+        // (vrecorre): la lista quieta y el renderer reproduce ese recorrido solo
+        if (q.recorre) { ctl.current.lock(true); await wait(400); }
+        log({ ev: 'phase', phase: 'warm', feed: f, mode: v, bajar: 1 });
+        if (q.graba) Skia.Feed.pathRec();
+        if (q.recorre) log({ ev: 'info', what: 'recorre', n: ctl.current.play(q.recorre) });
         await wait(3000);
         log({ ev: 'phase', phase: 'scroll', feed: f, mode: v });
         ctl.current.start(false); // (el scroll lo hacen arrastres reales desde la PC: tools/bench.mjs)
         await wait(secs * 1000);
         const scroll = safeStop('scroll');
+        if (q.graba) log({ ev: 'info', what: 'graba', n: Skia.Feed.pathSave(q.graba) });
+        if (q.recorre) { ctl.current.play(null); ctl.current.lock(false); }
+        if (quietos && scroll) scroll.still = quietos;
         log({ ev: 'phase', phase: 'fling', feed: f, mode: v });
         ctl.current.start(false);
         await wait(fl * 1000);
@@ -813,13 +862,14 @@ export default function App() {
     const T0 = 7.3; // (el tiempo de cada lugar: T0 + 1,7 s por lugar, en medio de las animaciones)
     const results = [];
     const posY = (k) => posAt(k, ctl.current);
-    const shot = async (slot, k) => {
+    // (quieto: ya está en su lugar y con todo armado, no se vuelve a esperar)
+    const shot = async (slot, k, quieto) => {
       const tr = Date.now();
       ctl.current.scrollTo(posY(k));
-      await wait(1500);
+      await wait(quieto ? 50 : 1500);
       let st = ctl.current.settled();
       while (!st.ok && Date.now() - tr < 45000) { await wait(250); st = ctl.current.settled(); } // eslint-disable-line no-await-in-loop
-      await wait(1200);
+      await wait(quieto ? 50 : 1200);
       st = ctl.current.settled();
       const y = posY(k);
       Skia.Feed.snap(slot, T0 + 1.7 * KS.indexOf(k), y);
@@ -833,6 +883,35 @@ export default function App() {
     {
       const mode = 'ui'; // (los nombres de las capturas lo llevan, como siempre)
       for (const f of feeds) {
+        // (decimoséptima prueba, mismo=1) la feed se arma una sola vez y en cada lugar cambian solo vpasos y vquieto: al
+        // armarla de nuevo las cajas caen en otros lugares del atlas, y eso solo ya cambia píxeles de a 1 nivel
+        if (q.mismo) {
+          HZ = 60;
+          setOpts(base);
+          setNote(`imagen ${f} · mismo atlas`);
+          setId(f);
+          await wait(4000); // eslint-disable-line no-await-in-loop
+          for (let p = 0; p < KS.length; p++) {
+            const k = KS[p], file = `${dir}/${f}-${mode}-${kName(k)}`;
+            Skia.Feed.opt17(false, false);
+            const s0 = await shot(0, k); // eslint-disable-line no-await-in-loop
+            results.push({ feed: f, mode, opt: 'inc', at: k, snap: s0 });
+            for (const name of opts) {
+              const on = name.split('.');
+              Skia.Feed.opt17(on.includes('vpasos'), on.includes('vquieto'));
+              const s1 = await shot(9, k, true); // eslint-disable-line no-await-in-loop
+              let c = Skia.Feed.cmpSnaps(0, 9, `${file}-${name}`, name === opts[0] ? `${file}-inc` : '');
+              try { c = JSON.parse(c); } catch (e) { c = { ok: false, msg: 'sin comparación' }; }
+              results.push({ feed: f, mode, opt: name, at: k, snap: s1, ...c, cmpOk: !!c.ok, ok: !!c.ok });
+              log({ ev: 'info', what: 'imagen', feed: f, opt: name, at: k, diff: c.diff, maxDelta: c.maxDelta });
+            }
+          }
+          Skia.Feed.opt17(false, false);
+          setId('vacia');
+          await wait(1500); // eslint-disable-line no-await-in-loop
+          Skia.Feed.dropSnaps();
+          continue;
+        }
         // primero con inc (una captura por lugar, slots 0-2); después cada opción, comparada lugar por lugar
         // (a.b: a y b juntas sobre la base, comparadas contra la base; a+b: b sobre a, comparada contra a)
         const sets = [['inc', base, ''], ...opts.map((x) => { const [o, d] = x.split(':'); return [d ? `${o}-${d}` : o, `${base},${o.split(/[+.]/).join(',')}`, d || '']; })];
@@ -983,7 +1062,7 @@ export default function App() {
       // (un error en la verificación se anota y la termina: antes quedaba callada hasta que el corredor la cortaba)
       if (c.cmd === 'check') runCheck(c.q).catch((e) => log({ ev: 'check', what: 'error', ok: false, msg: String((e && e.stack) || e).slice(0, 500) }) || log({ ev: 'done' }));
       // ver: abre una feed con sus opciones, sin medir, para deslizarla a mano (soulnetspike3://ver?feed=…&opt=…)
-      if (c.cmd === 'ver') { DBG = c.q.dbg || ''; setOpts(c.q.opt); HZ = +(c.q.hz || 60); setNote(`${c.q.opt || '-'} · ${HZ} Hz`); setShot(null); setId('vacia'); setTimeout(() => setId(c.q.feed || 'mezclada'), 300); }
+      if (c.cmd === 'ver') { DBG = c.q.dbg || ''; setOpts(c.q.opt); HZ = +(c.q.hz || 60); setNote(c.q.nom || `${c.q.opt || '-'} · ${HZ} Hz`); setShot(null); setId('vacia'); setTimeout(() => setId(c.q.feed || 'mezclada'), 300); }
       if (c.cmd === 'shot') { DBG = c.q.dbg || ''; setOpts(c.q.opt); HZ = +(c.q.hz || 60); setId(c.q.feed || 'samples'); setShot({ i: +(c.q.i || 0) }); }
     };
     Linking.getInitialURL().then(go);

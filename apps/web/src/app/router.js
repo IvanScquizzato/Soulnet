@@ -1,6 +1,7 @@
 // Rutas de la aplicación en el hash de la URL (#/post/abc), así compartir un post no cambia el dominio.
 import { useEffect, useRef, useState } from 'react';
 import { vt, setHero } from './vt.js';
+import { takeBackdrop } from './desk.js';
 import { snapshot, setEntry, newEntryKey, arrive, entryKey } from './viewstate.js';
 
 export const href = (path) => '#' + path;
@@ -94,8 +95,12 @@ export function useRoute() {
       // (si se llega desde "Responde a", viaja la respuesta que se tocó, que queda primera)
       const pid = (r) => (r.parts[0] === 'post' && r.parts[1] && (r.query.first || r.parts[1])) || null;
       setHero(dir === 'back' || dir === 'down' ? pid(cur.current) : pid(next));
+      // Nuevo post se abre o se cierra encima de la vista (en escritorio, atenuada detrás)
+      const was = cur.current.parts[0] === 'nuevo';
+      const flat = (next.parts[0] === 'nuevo') !== was;
+      if (flat && !was) takeBackdrop();
       cur.current = next;
-      vt(() => setR(next), dir);
+      vt(() => setR(next), dir, { flat });
     };
     // dos lugares seguidos del historial pueden tener la misma dirección (ver rewrite): ir de uno al otro no la cambia
     const pop = () => { const st = history.state; if (location.hash === shown && st && typeof st.i === 'number' && st.i !== curI) on(); };

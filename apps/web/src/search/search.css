@@ -36,6 +36,7 @@
 /* la fila de filtros */
 .sfilters{position:absolute;z-index:20;left:0;right:0;bottom:calc(var(--nav) + 76px);display:flex;gap:6px;padding:0 12px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x}
 .sfilters::-webkit-scrollbar{display:none}
+.sactives{display:contents}
 .spill,.sact{flex:none;height:44px;border-radius:22px;display:flex;align-items:center;font:600 14px var(--ui);white-space:nowrap}
 .spill{position:relative;z-index:auto;gap:8px;padding:0 14px;border:0;cursor:pointer}
 .spill svg{width:18px;height:18px}

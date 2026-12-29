@@ -1,6 +1,6 @@
 // Piezas que comparten los controles del editor de posts y los del editor de perfil.
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { fontStack } from '@soulnet/model/constants';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { HEX, fontStack } from '@soulnet/model/constants';
 import { tsColor } from '@soulnet/model/color';
 
 // Fila que se desliza de costado; al aparecer, centra la opción elegida.
@@ -24,6 +24,31 @@ export function useNativeChange(ref, fn) {
     el.addEventListener('change', h);
     return () => el.removeEventListener('change', h);
   }, [ref]);
+}
+
+// Un campo para escribir el color (escritorio). Mientras no es un color válido, el estilo no cambia.
+export function HexField({ value, onChange, label }) {
+  const [draft, setDraft] = useState(null);
+  const put = (raw) => {
+    setDraft(raw);
+    const t = raw.trim().toLowerCase().replace(/^#?/, '#');
+    const v = /^#[0-9a-f]{3}$/.test(t) ? '#' + [...t.slice(1)].map((c) => c + c).join('') : t;
+    if (HEX.test(v) && v !== value && t.length !== 4) onChange(v);
+    return v;
+  };
+  // la forma corta (#fa0) se toma al salir del campo: puede ser el principio de una larga
+  const end = () => {
+    const t = (draft || '').trim().toLowerCase().replace(/^#?/, '#');
+    if (/^#[0-9a-f]{3}$/.test(t)) onChange('#' + [...t.slice(1)].map((c) => c + c).join(''));
+    setDraft(null);
+  };
+  return (
+    <label className="hexf">
+      <span>Hex</span>
+      <input type="text" className="fld" spellCheck={false} autoComplete="off" maxLength={7} aria-label={`${label}, en hex`} value={draft ?? value}
+        onChange={(e) => put(e.target.value)} onBlur={end} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+    </label>
+  );
 }
 
 export function TsChip({ t, s, pressed, onClick, ...rest }) {

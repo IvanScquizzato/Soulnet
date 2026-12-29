@@ -8,8 +8,9 @@
 //   (prepInit), para no tenerlos en dos lugares. Los textos en mayúsculas y las iniciales los manda JavaScript hechos (tu,
 //   ini): pasar a mayúsculas como toUpperCase() necesita las tablas de Unicode.
 // - Lo preparado queda acá con una clave (prepRun) hasta que JavaScript la suelta (prepDrop).
-// - Cubre las opciones de la base: mclip, arm3 y sin merge, vocc ni vsplit (si no, App.js avisa y no arranca).
+// - Cubre las opciones de la base: mclip, arm3 y merge (lo quieto y lo que se mueve igual, junto), sin vocc ni vsplit (si no, App.js avisa).
 // Se incluye desde SpikeFeed.h (usa su Prog, su FEl y su cola).
+#include <array>
 #include "JsiSkFontMgrFactory.h"
 #include "JsiSkSVGFactory.h"
 #include "JsiSkTypefaceFontProvider.h"
@@ -815,12 +816,16 @@ struct Spr {
   double lx = 0, ly = 0, lw = 0, lh = 0, kx = 0, ky = 0;
   bool a8 = false, blur = false;
   RGB rgb;
-  enum F { BODY, PARA, EL, KIDS, LETTERS, KCLIP, SHADOWS, BORDER, CONTENT, FONDO } f = BODY;
+  enum F { BODY, PARA, EL, KIDS, LETTERS, KCLIP, SHADOWS, BORDER, CONTENT, FONDO, MERGED } f = BODY;
   const El *E = nullptr;
+  std::vector<const El *> run; // MERGED: los elementos que van juntos, en su orden
+  double ox = 0, oy = 0; // MERGED: el centro del nodo con el que se mueven
   int w = 0; // PARA: 0 entero, 1 el efecto, 2 las letras
   const Item *it = nullptr;
   const FNode *fd = nullptr;
   bool mask() const { return f == KCLIP || f == LETTERS; }
+  // (decimosexta prueba) las que pueden tener malla interior: las figuras desenfocadas, las imágenes y lo junto
+  bool core() const { return f == MERGED || (f == BODY && E && (E->body.t == snfeed::K_FIG || E->body.t == snfeed::K_IMAGE)); }
 };
 struct Px { int w = 0, h = 0; bool a8 = false; };
 constexpr int TILE = 256, INNER = 254, PAGE = snfeed::PAGE, GAP = 2;
@@ -970,6 +975,7 @@ struct Prepped {
 constexpr double PER = 2.5;
 struct Builder {
   Prepped &P;
+  bool merge = false; // lo quieto y lo que se mueve igual, junto
   std::vector<snfeed::Obj> objs;
   std::unordered_map<const El *, int> nodeOf;
   int node(const El &E, int par) {
@@ -1047,7 +1053,64 @@ struct Builder {
     s.lx = b.x; s.ly = b.y; s.lw = b.w; s.lh = b.h; s.kx = k; s.ky = k; s.a8 = a8; if (a8) s.rgb = {255, 255, 255}; s.f = f; s.E = &E;
     return spr(s);
   }
-  void list(const std::vector<std::unique_ptr<El>> &L, int par, int part) { for (auto &E : L) el(*E, par, part); }
+  // (atlas.js, moveKey) cómo se mueve un elemento: sus animaciones, sin importar el orden; false: no se junta con nada
+  static bool moveKey(const El &E, std::vector<std::array<double, 5>> &key) {
+    key.clear();
+    for (auto &k : E.kids) if (k->sub) return false;
+    if (E.kids.empty() && E.hasBody && E.body.t == snfeed::K_FIG && E.body.soft) return false;
+    if (E.anims.empty()) return true;
+    if (E.has(A_BLINK) || E.has(A_RAINBOW)) return false;
+    for (auto &a : E.anims) key.push_back({static_cast<double>(a.fx), static_cast<double>(a.by), a.amt, a.per, a.cyc});
+    std::sort(key.begin(), key.end());
+    return true;
+  }
+  // (atlas.js, sameRun) hasta dónde llega la tanda que empieza en i: los que se mueven igual (y, si giran o escalan, con
+  // el mismo centro)
+  static size_t sameRun(const std::vector<std::unique_ptr<El>> &L, size_t i) {
+    std::vector<std::array<double, 5>> key, other;
+    const El &A = *L[i];
+    size_t j = i + 1;
+    if (!moveKey(A, key)) return j;
+    const bool centro = A.has(A_ROCK) || A.has(A_SPIN) || A.has(A_PULSE) || A.has(A_STRETCH);
+    while (j < L.size() && moveKey(*L[j], other) && other == key && (!centro || (std::abs(L[j]->cx - A.cx) < 0.01 && std::abs(L[j]->cy - A.cy) < 0.01))) j++;
+    return j;
+  }
+  // (atlas.js, emitList) una lista de hermanos: los seguidos quietos o que se mueven igual, en una sola caja a color si se superponen
+  void list(const std::vector<std::unique_ptr<El>> &L, int par, int part) {
+    for (size_t i = 0; i < L.size();) {
+      const size_t j = merge ? sameRun(L, i) : i + 1;
+      if (j - i >= 2) {
+        double sum = 0, x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+        for (size_t q = i; q < j; q++) {
+          const El &E = *L[q];
+          const Bx b = sb(E);
+          if (!b.ok) continue;
+          sum += b.w * b.h;
+          x0 = std::min(x0, E.cx + b.x);
+          y0 = std::min(y0, E.cy + b.y);
+          x1 = std::max(x1, E.cx + b.x + b.w);
+          y1 = std::max(y1, E.cy + b.y + b.h);
+        }
+        if (x1 > x0 && (x1 - x0) * (y1 - y0) < sum) {
+          const El &A = *L[i];
+          const bool mueve = !A.anims.empty();
+          Spr s;
+          s.f = Spr::MERGED;
+          // (la caja junta se mueve con el nodo del primero, así que se mide desde su centro; quieta, no necesita nodo)
+          s.ox = mueve ? A.cx : 0; s.oy = mueve ? A.cy : 0;
+          s.lx = x0 - s.ox; s.ly = y0 - s.oy; s.lw = x1 - x0; s.lh = y1 - y0; s.kx = s.ky = sharpK(A.anims);
+          for (size_t q = i; q < j; q++) s.run.push_back(L[q].get());
+          // (quieta, se ubica con la caja del contenedor o con el post)
+          if (mueve) { const int n = node(A, par); quad(n, spr(std::move(s)), part); }
+          else op(par >= 0 ? snfeed::QUAD_BOX : snfeed::QUAD, spr(std::move(s)), par, 255, 255, 255, part, par >= 0 ? 1 : 0);
+          i = j;
+          continue;
+        }
+      }
+      el(*L[i], par, part);
+      i++;
+    }
+  }
   void el(const El &E, int par, int part) {
     const int n = node(E, par);
     bool sub = false;
@@ -1167,7 +1230,8 @@ struct Builder {
         B.hasOpaque = true;
         B.oq[0] = static_cast<float>(x0); B.oq[1] = static_cast<float>(y0); B.oq[2] = static_cast<float>(x1 - x0); B.oq[3] = static_cast<float>(y1 - y0);
         B.oq[4] = static_cast<float>(std::max(0.0, P.s.radius));
-        B.oqNode = nodeOf[&E];
+        const auto on = nodeOf.find(&E); // (junto con otros: sin nodo propio)
+        B.oqNode = on == nodeOf.end() ? -1 : on->second;
       }
     }
     if (best < 0.3 * P.W * P.H) { B.hasOpaque = false; for (auto &q : B.oq) q = 0; B.oqNode = -1; }
@@ -1218,7 +1282,7 @@ struct Builder {
   }
 };
 
-struct Args { double W = 0, vw = 0, vh = 0, dpr = 1; double totA8 = 0, totRgba = 0; bool low = false, occl = false; };
+struct Args { double W = 0, vw = 0, vh = 0, dpr = 1; double totA8 = 0, totRgba = 0; bool low = false, occl = false, merge = false; };
 constexpr double EDGE = 40, DRAFT = 0.25, SCALES[4] = {1, 0.75, 0.5, 0.35};
 inline std::shared_ptr<Prepped> run(const std::string &json, const Args &a) {
   auto &G = Global::get();
@@ -1255,6 +1319,7 @@ inline std::shared_ptr<Prepped> run(const std::string &json, const Args &a) {
   const double txt = t_txt;
   P.base = std::make_shared<snfeed::Prog>();
   Builder B{P};
+  B.merge = a.merge;
   B.program(a.low, a.occl);
   const double c3 = snmesh::threadCpuMs();
   const Layers LF = resolveKeep(P.s.layers, 0, 0, a.vw, a.vh);
@@ -1460,6 +1525,7 @@ inline void drawSprite(SkCanvas *c, const Prepped &P, const Spr &s) {
     case Spr::PARA: { const Body &B = s.E->body; drawPara(c, B, s.w == 0 ? *B.para : s.w == 1 ? *B.paraFx : *B.paraPlain); break; }
     case Spr::EL: drawEl(c, *s.E, true); break;
     case Spr::KIDS: drawKids(c, *s.E, true); break;
+    case Spr::MERGED: c->translate(static_cast<float>(-s.ox), static_cast<float>(-s.oy)); for (auto *E : s.run) drawEl(c, *E, false); break;
     case Spr::LETTERS: c->translate(static_cast<float>(-s.E->w / 2), static_cast<float>(-s.E->h / 2)); s.E->letters->paint(c, 0, s.E->lettersY); break;
     case Spr::KCLIP: {
       SkPaint p = aa();

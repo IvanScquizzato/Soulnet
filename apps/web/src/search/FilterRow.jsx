@@ -17,21 +17,31 @@ function Active({ text, dots, onOpen, onClear }) {
   );
 }
 
+// Los activos, también el orden que se eligió y "Parecido a".
+export function ActiveFilters({ s, onOpen, onClear }) {
+  const on = filtersOf(s.tab).filter((d) => s.f[d.id]);
+  if (!on.length && !s.like && !ownOrder(s)) return null;
+  return (
+    <div className="sactives" role="toolbar" aria-label="Filtros activos">
+      {ownOrder(s) && <Active text={orderText(s)} onOpen={() => onOpen('orden')} onClear={() => onClear('orden')} />}
+      {s.like && <Active text={likeText(s)} onOpen={() => onOpen('like')} onClear={() => onClear('like')} />}
+      {on.map((d) => (
+        <Active key={d.id} text={filterText(s, d)} dots={d.id === 'colores' ? s.f.colores.map((c) => colorHex[c]) : null} onOpen={() => onOpen(d.id)} onClear={() => onClear(d.id)} />
+      ))}
+    </div>
+  );
+}
+
 // onOpen(id): la hoja de ese filtro (null: la completa). onClear(id): lo quita.
 export default function FilterRow({ s, onOpen, onClear }) {
   const n = countFilters(s);
-  const on = filtersOf(s.tab).filter((d) => s.f[d.id]);
   const rest = SUGGESTED[s.tab].filter((id) => (id === 'orden' ? !ownOrder(s) : !s.f[id]));
   return (
     <div className="sfilters" role="toolbar" aria-label="Filtros">
       <button type="button" className="spill gbar" onClick={() => onOpen(null)} aria-label={n ? `Filtros: ${n} ${n === 1 ? 'activo' : 'activos'}` : 'Filtros'}>
         {I.sliders}Filtros{n > 0 && <b>{n}</b>}
       </button>
-      {ownOrder(s) && <Active text={orderText(s)} onOpen={() => onOpen('orden')} onClear={() => onClear('orden')} />}
-      {s.like && <Active text={likeText(s)} onOpen={() => onOpen('like')} onClear={() => onClear('like')} />}
-      {on.map((d) => (
-        <Active key={d.id} text={filterText(s, d)} dots={d.id === 'colores' ? s.f.colores.map((c) => colorHex[c]) : null} onOpen={() => onOpen(d.id)} onClear={() => onClear(d.id)} />
-      ))}
+      <ActiveFilters s={s} onOpen={onOpen} onClear={onClear} />
       {rest.map((id) => (
         <button key={id} type="button" className="spill gbar" onClick={() => onOpen(id)}>{id === 'orden' ? 'Orden' : filterOf(s.tab, id).name}{I.down}</button>
       ))}

@@ -5,10 +5,13 @@
 // versión de la que partir: al guardar se crea una versión nueva de ese estilo.
 // Con un estilo de perfil (`doc.s.type`) es el editor de perfil (docs/editor-de-perfil.md): la vista previa es tu perfil con
 // tus primeros posts debajo, sin Galería y con las pestañas Tarjeta y Pestañas.
+// En una ventana de escritorio (app/desk.js) tiene otra disposición: la barra de arriba con las pestañas (editor/DeskBar.jsx),
+// las capas a la izquierda (DeskLayers.jsx), la vista previa en el marco de una pantalla (DeskStage.jsx) y el inspector a la
+// derecha (Inspector.jsx). La feed es la misma: al cambiar de una disposición a la otra no se pierde nada.
 // Sin `onClose` es el editor suelto del prototipo (guarda en el navegador).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { clean, cleanRuns, cleanAssets, cleanGallery, parasOf, usedAssets, TSDEF } from '@soulnet/model/clean';
-import { FMAP, IMGURL, INHP, MAX_ANIMS, MAX_BIO, MAX_DEPTH, ANIMDEF, AFXN, spacesOf, GAL_MAX } from '@soulnet/model/constants';
+import { clean, cleanRuns, cleanAssets, cleanGallery, parasOf, usedAssets, userFonts, TSDEF } from '@soulnet/model/clean';
+import { IMGURL, INHP, MAX_ANIMS, MAX_BIO, MAX_DEPTH, ANIMDEF, AFXN, spacesOf, GAL_MAX, fontSize } from '@soulnet/model/constants';
 import { postContrast, profileContrast } from '@soulnet/model/color';
 import { asType, postToProfile } from '@soulnet/model/profile';
 import { resolveKeep, storedH } from '@soulnet/model/keep';
@@ -19,20 +22,26 @@ import {
 import { PRESETS, SAMPLE, DEFAULT_RUNS, withPalette, surprise, presetWith } from '@soulnet/model/presets';
 import { dropStyle, paraAt } from '@soulnet/model/runs';
 import { feedF, morph, hasAnim, paintFondo, profileScroll, focusOf } from './render/feed.js';
-import { setStage, setProfileP, slotP, setFeedTick, clearFeedTick, setFeedAnimated } from './render/anim.js';
+import { setStage, setProfileP, setSlotVars, slotsP, setFeedTick, clearFeedTick, setFeedAnimated } from './render/anim.js';
 import { galPlay } from './render/gallery.js';
 import { profileOverhang, spacePosts } from './render/gap.js';
 import { nameCss } from './render/look.js';
+import { useMyFonts } from './render/fontreg.js';
 import { PostCard, AroundBehind, SampleSlot } from './components/Post.jsx';
 import { ProfileHead, bioCss } from './components/Profile.jsx';
 import Quote from './components/Quote.jsx';
 import Gallery from './components/Gallery.jsx';
 import { SoloCtx } from './components/Layers.jsx';
-import Handles from './components/Handles.jsx';
+import Handles, { posRange } from './components/Handles.jsx';
+import { useDesk } from './app/desk.js';
 import RichText from './editor/RichText.jsx';
 import NameEdit from './editor/NameEdit.jsx';
 import { Control } from './editor/Controls.jsx';
 import { ScopeRow, NewMenu, TsBar, DataSheet } from './editor/Panel.jsx';
+import DeskBar from './editor/DeskBar.jsx';
+import DeskLayers from './editor/DeskLayers.jsx';
+import { FRAMES, FrameOverlay, FloatBar, dragLayer, frameIn } from './editor/DeskStage.jsx';
+import Inspector from './editor/Inspector.jsx';
 import { cleanProfile, TOOLS, PROFILE_TOOLS, T_ESTILOS, T_TEXTO, T_GALERIA, T_TARJETA, T_PESTANAS, T_ELEMENTOS, T_ANIM, BYS, fixedAnim } from './editor/tools.js';
 import { readImage } from './editor/images.js';
 import { readMedia, idbGet } from './editor/media.js';
@@ -142,7 +151,9 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const [selId, setSelId] = useState(() => firstPost(init.s));
   const [soloReq, setSoloId] = useState(null);
   const [animState, setAnimState] = useState({ for: null, sel: null });
-  const [collapsed, setCollapsed] = useState(false);
+  const dk = useDesk().on;
+  const [folded, setCollapsed] = useState(false);
+  const collapsed = folded && !dk; // (en escritorio el inspector no se pliega)
   const [editing, setEditing] = useState(false);
   const [curRun, setCurRun] = useState(null);
   const [pop, setPop] = useState(null);
@@ -150,11 +161,25 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const [galSel, setGalSel] = useState(0);
   const [toast, setToast] = useState(null);
   const [, setHistTick] = useState(0);
+  // en escritorio: el marco de la vista previa ('cel' | 'esc') y el espacio que tiene, el elemento bajo el mouse, el "+" abierto,
+  // los atajos a la vista, la sección del inspector que hay que mostrar y si se están arrastrando archivos encima
+  const [frame, setFrame] = useState('cel');
+  const [room, setRoom] = useState(null);
+  const [hover, setHover] = useState(null);
+  const [addIn, setAddIn] = useState(null);
+  const [keysOn, setKeysOn] = useState(false);
+  const [secOpen, setSecOpen] = useState(null);
+  const [dropOn, setDropOn] = useState(false);
+  const fr = dk && room ? frameIn(frame, room.W, room.H) : null;
 
   const appRef = useRef(null);
   const stageRef = useRef(null);
   const feedRef = useRef(null);
   const fbgRef = useRef(null);
+  const wrapRef = useRef(null);
+  const cardOv = useRef(null);
+  const tabsOv = useRef(null);
+  const tagRef = useRef(null);
   const mineCardRef = useRef(null);
   const tabsRef = useRef(null);
   const nameRef = useRef(null);
@@ -339,10 +364,17 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const rd = (c, k) => (c.an ? (anim || ANIMDEF)[k] : c.ts ? ts[k] : c.bl ? layer[k] : s[k]);
   const wr = (c, k, v, now) => (c.an ? setAnimK(k, v, now) : c.ts ? setTS(k, v, now) : c.bl ? setLayer(k, v, now) : set(k, v, now));
 
+  // las tipografías que se pueden elegir además de las 13: tus fuentes guardadas y las que ya usa el estilo (o usaba al
+  // abrirlo: si se cambian, se puede volver)
+  const saved = useMyFonts();
+  const usedFonts = useRef(new Set());
+  for (const f of userFonts(s)) usedFonts.current.add(f);
+  const ownFonts = [...saved.map((id) => [id, 'Tus fuentes']), ...[...usedFonts.current].filter((id) => !saved.includes(id)).map((id) => [id, 'De este estilo'])];
+
   const selectLayer = (id) => setSelId(id);
   const setFont = (id) => {
-    const cur = FMAP[sRef.current.font][4];
-    const nx = FMAP[id][4];
+    const cur = fontSize(sRef.current.font);
+    const nx = fontSize(id);
     setMany({ font: id, size: Math.round(Math.min(40, Math.max(12, (sRef.current.size * nx) / cur))) });
   };
   // aplicar un estilo completo: reemplaza todo menos los estilos de texto (agrega los que usan sus campos de texto)
@@ -427,10 +459,11 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   // ---------- elementos ----------
   // Lo nuevo va al frente de la misma ubicación que el elegido; si el elegido está dentro de otro elemento, dentro de
   // ese contenedor; si es un grupo, dentro del grupo. En un grupo, toma su color (figuras y texturas) o su estilo de texto.
-  const addLayer = (kind, extra) => {
+  // Con `to` (el "+" de un grupo de las capas, en escritorio), al frente de esa ubicación y de primer nivel.
+  const addLayer = (kind, extra, to) => {
     const cur = sRef.current;
-    const sel = noSel ? null : byId(cur, selId);
-    const sp = sel ? sel.space : 'post';
+    const sel = noSel || to ? null : byId(cur, selId);
+    const sp = to || (sel ? sel.space : 'post');
     const par = sel ? (sel.kind === 'group' ? sel : sel.in ? byId(cur, sel.in) : null) : null;
     const G = par ? (par.kind === 'group' ? par : grpOf(cur, { in: par.id })) : null;
     const inh = G ? { fig: ['color'], tex: ['color'], text: ['ts'] }[kind] : null;
@@ -447,17 +480,19 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       el = { kind: 'image', ...geo, shape: 'rect', soft: 0, w, h: +h.toFixed(3), src: extra.src, fit: 'cover' };
     } else if (kind === 'group') el = { kind: 'group', ...geo, shape: 'rect', soft: 0, w: 1, h: 1, color: cur.accent, ts: 'base' };
     else el = { kind: 'fig', ...geo, color: cur.accent };
+    // detrás del post quedaría escondida: asoma como un halo, igual que al pasarla a Alrededor
+    if (to === 'around' && (kind === 'fig' || kind === 'tex')) { el.w = 1.12; el.h = 1.12; }
     apply({ ...cur, layers: [...cur.layers, el] }, true);
     setSelId(el.id);
     if (tool !== T_ELEMENTOS) setTool(T_ELEMENTOS);
   };
 
   // Mover el elegido: a 'feed' / 'around' / 'post' (en un perfil, también 'tabs'; de primer nivel) o dentro de otro elemento (su id).
-  const moveTo = (t) => {
+  const moveTo = (t, id = selId) => {
     const cur = sRef.current;
     const a = copyLayers(cur);
     const tmp = { ...cur, layers: a };
-    const l = byId(tmp, selId);
+    const l = byId(tmp, id);
     if (!l) return;
     if (spacesOf(cur).includes(t)) {
       if (!l.in && l.space === t) return;
@@ -503,7 +538,19 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     a.splice(a.indexOf(l), 1);
     a.push(l);
     const c = apply({ ...cur, layers: a }, true);
-    if (byId(c, selId).space === 'feed') requestAnimationFrame(center);
+    if (byId(c, id).space === 'feed') requestAnimationFrame(center);
+  };
+
+  // Arrastrar una capa (en escritorio): antes o después de uno de sus hermanos
+  const sortLayer = (id, refId, after) => {
+    const cur = sRef.current;
+    const a = copyLayers(cur);
+    const l = a.find((x) => x.id === id);
+    const o = a.find((x) => x.id === refId);
+    if (!l || !o || l === o || !siblings({ ...cur, layers: a }, l).includes(o)) return;
+    a.splice(a.indexOf(l), 1);
+    a.splice(a.indexOf(o) + (after ? 1 : 0), 0, l);
+    apply({ ...cur, layers: a }, true);
   };
 
   const layerOp = (op) => {
@@ -578,8 +625,10 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
 
   // ---------- imágenes ----------
   const imgMode = useRef('add');
-  const pickImage = (mode) => {
+  const imgTo = useRef(null);
+  const pickImage = (mode, to = null) => {
     imgMode.current = mode;
+    imgTo.current = to;
     imgRef.current.value = '';
     imgRef.current.click();
   };
@@ -595,7 +644,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       assetsRef.current = next;
       setAssets(next);
       if (imgMode.current === 'replace' && layer && layer.kind === 'image') setLayer('src', id, true);
-      else addLayer('image', { src: id, ar });
+      else addLayer('image', { src: id, ar }, imgTo.current);
     } catch { /* imagen ilegible */ }
   };
 
@@ -632,8 +681,8 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     galInRef.current.value = '';
     galInRef.current.click();
   };
-  const onGalFiles = async () => {
-    const files = [...(galInRef.current.files || [])];
+  const onGalFiles = () => addGal([...(galInRef.current.files || [])]);
+  const addGal = async (files) => {
     if (!files.length) return;
     const g0 = galRef.current;
     const ids = [...Object.keys(mediaRef.current), ...(g0 ? g0.items.map((x) => x.id) : [])].map((k) => +k.slice(1) || 0);
@@ -670,6 +719,15 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     [a[i], a[j]] = [a[j], a[i]];
     setGalSel(j);
     setGal({ ...g, items: a }, true);
+  };
+  // arrastrar una miniatura (en escritorio): al soltarla se guarda en el historial
+  const galMove = (i, j) => {
+    const g = galRef.current;
+    if (!g || !g.items[i] || !g.items[j]) return;
+    const a = g.items.slice();
+    a.splice(j, 0, a.splice(i, 1)[0]);
+    setGalSel(j);
+    setGal({ ...g, items: a }, false);
   };
   const setGalAt = (at) => {
     const g = galRef.current;
@@ -710,17 +768,66 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     }
   }, [s, runs, assets, gallery]);
 
+  // ---------- escritorio: la feed va en el marco de una pantalla, escalado ----------
+  // Todo lo de la feed se mide en px del marco (en el celular, los de la pantalla). z: la escala del marco; k: la de la columna.
+  const zOf = () => { const f = fbgRef.current; return f.getBoundingClientRect().width / f.offsetWidth || 1; };
+  // dónde está un lugar de la feed y su alto
+  const geo = (el, z) => {
+    const a = stageRef.current.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return { t: (b.top - a.top) / z + stageRef.current.scrollTop, h: b.height / z };
+  };
+  // un punto de la pantalla, en fracciones de la referencia de una ubicación (la pantalla, la tarjeta o las pestañas, que
+  // pueden estar inclinadas)
+  const frac = (space, cx, cy) => {
+    const cur = sRef.current;
+    const el = (space === 'feed' ? fbgRef : space === 'tabs' ? tabsRef : mineCardRef).current;
+    const b = el.getBoundingClientRect();
+    const k = zOf() * (space === 'feed' ? 1 : live.current.k);
+    const a = (-(space === 'feed' ? 0 : space === 'tabs' ? cur.tabTilt || 0 : cur.tilt) * Math.PI) / 180;
+    const dx = cx - (b.left + b.right) / 2;
+    const dy = cy - (b.top + b.bottom) / 2;
+    return [0.5 + (dx * Math.cos(a) - dy * Math.sin(a)) / (el.offsetWidth * k), 0.5 + (dx * Math.sin(a) + dy * Math.cos(a)) / (el.offsetHeight * k)];
+  };
+  // el contorno y las asas van encima del marco, fuera de la feed: siguen a la tarjeta y a las pestañas
+  const placeOv = useCallback(() => {
+    if (!live.current.dk || !cardOv.current) return;
+    const z = zOf();
+    const f = fbgRef.current.getBoundingClientRect();
+    const { k } = live.current;
+    for (const [ov, el, tilt] of [[cardOv.current, mineCardRef.current, sRef.current.tilt], [tabsOv.current, tabsRef.current, sRef.current.tabTilt]]) {
+      if (!el) continue;
+      const b = el.getBoundingClientRect();
+      const w = el.offsetWidth * k;
+      const h = el.offsetHeight * k;
+      ov.style.width = w + 'px';
+      ov.style.height = h + 'px';
+      ov.style.transform = `translate(${((b.left + b.right) / 2 - f.left) / z - w / 2}px,${((b.top + b.bottom) / 2 - f.top) / z - h / 2}px) rotate(${tilt || 0}deg)`;
+    }
+    // la etiqueta del elegido, arriba de su contorno y sin salirse de la vista previa
+    const tag = tagRef.current;
+    const o = tag && wrapRef.current.querySelector('.dol.sel');
+    if (o) {
+      const a = wrapRef.current.getBoundingClientRect();
+      const b = o.getBoundingClientRect();
+      tag.style.left = Math.min(a.width - tag.offsetWidth - 8, Math.max(8, b.left - a.left)) + 'px';
+      tag.style.top = Math.min(a.height - 70, Math.max(58, b.top - a.top - 32)) + 'px';
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---------- feed: centro, fondo que se transforma, enfoque y opacidad de lo de alrededor ----------
   const center = useCallback(() => {
     const st = stageRef.current;
     const el = slotEls.current[live.current.MINE];
     // el perfil se ve desde arriba de todo
     if (live.current.profile) { if (st) st.scrollTop = 0; return; }
-    if (st && el) st.scrollTop = Math.max(0, el.offsetTop - (st.clientHeight - el.offsetHeight) / 2);
+    if (!st || !el) return;
+    const g = geo(el, zOf());
+    st.scrollTop = Math.max(0, g.t - (st.clientHeight - g.h) / 2);
   }, []);
 
   const live = useRef({});
-  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets, FEED, MINE, profile };
+  live.current = { feedEdit, aroundEdit, soloId, soloDim, assets, FEED, MINE, profile, dk, k: fr ? fr.k : 1 };
   const paintFeed = useCallback(() => {
     const st = stageRef.current;
     const fb = fbgRef.current;
@@ -733,27 +840,29 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     let ls = null;
     // un perfil: su avance va de 0 (arriba de todo) a 1 (el primer post al centro)
     let pw = 0;
+    const z = zOf();
     if (L.profile) {
-      const a = slots[1];
-      const r = profileScroll(st.scrollTop, FP.length > 1 ? a.offsetTop + a.offsetHeight / 2 - st.clientHeight / 2 : null);
+      const a = FP.length > 1 && geo(slots[1], z);
+      const r = profileScroll(st.scrollTop, a ? a.t + a.h / 2 - st.clientHeight / 2 : null);
       pw = r.w;
       setProfileP(slots[0], r.p);
     }
+    // primero se mide todo y después se escribe (ver slotsP)
+    const ps = slotsP(slots.slice(0, FP.length));
+    const scr = { W: fb.clientWidth, H: fb.clientHeight };
     if (L.feedEdit || L.soloId) {
       // mientras se edita un elemento de Fondo (o con "Mostrar solo"), se muestra fijo el de tu post
       w[MI] = 1;
-      ls = feedF(sRef.current, slotP(slots[MI]), true, null, { W: fb.clientWidth, H: fb.clientHeight });
+      ls = feedF(sRef.current, ps[MI], true, null, scr);
     } else {
       // el fondo queda quieto mientras el centro de la pantalla está sobre un post; solo cambia entre uno y otro
       const vh = st.clientHeight;
       const c = st.scrollTop + vh / 2;
       const rs = slots.slice(0, FP.length).map((el) => {
-        const t = el.offsetTop;
-        const h = el.offsetHeight;
+        const { t, h } = geo(el, z);
         return { t, b: t + h, m: Math.min(0.12 * vh, h * 0.25) };
       });
-      const scr = { W: fb.clientWidth, H: fb.clientHeight };
-      const F = (i) => feedF(styleOf(i), slotP(slots[i]), i === MI, i === MI ? null : FP[i].assets || {}, scr);
+      const F = (i) => feedF(styleOf(i), ps[i], i === MI, i === MI ? null : FP[i].assets || {}, scr);
       if (pw > 0) {
         w[0] = pw;
         if (FP.length > 1) w[1] = 1 - pw;
@@ -775,20 +884,18 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     // mientras se edita un elemento alrededor de tu post, se ve siempre
     if (L.aroundEdit) w[MI] = 1;
     weights.current = w;
-    slots.slice(0, FP.length).forEach((el, k) => {
-      el.style.setProperty('--aw', w[k].toFixed(3));
-      // enfoque: el post al centro se ve entero; a medida que se aleja del centro se desvanece (hasta 25%)
-      el.style.setProperty('--focus', focusOf(Math.abs(slotP(el))).toFixed(3));
-    });
+    // los videos de la galería se reproducen solo con su post al centro
+    galPlay(feedRef.current);
+    // enfoque: el post al centro se ve entero; a medida que se aleja del centro se desvanece (hasta 25%)
+    slots.slice(0, FP.length).forEach((el, k) => setSlotVars(el, w[k], focusOf(Math.abs(ps[k]))));
     setFeedAnimated(ls.some(hasAnim));
     const dim = (f) => {
       const ml = f.mine && L.soloDim && byId(sRef.current, f.id);
       return ml ? L.soloDim(ml) : { dim: !!L.soloId, anc: false };
     };
-    paintFondo(fb, ls, fb.clientWidth, fb.clientHeight, { assets: L.assets, t: performance.now() / 1000, dim });
-    // los videos de la galería se reproducen solo con su post al centro
-    galPlay(feedRef.current);
-  }, []);
+    paintFondo(fb, ls, scr.W, scr.H, { assets: L.assets, t: performance.now() / 1000, dim });
+    placeOv();
+  }, [placeOv]);
   const queued = useRef(false);
   const sched = useCallback(() => {
     if (queued.current) return;
@@ -811,7 +918,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       const a = st.getBoundingClientRect();
       const b = el.getBoundingClientRect();
       const d = b.bottom + 16 > a.bottom ? b.bottom + 16 - a.bottom : b.top - 16 < a.top ? b.top - 16 - a.top : 0;
-      if (d) st.scrollBy({ top: d, behavior: 'smooth' });
+      if (d) st.scrollBy({ top: d / zOf(), behavior: 'smooth' });
     }, 260); // (el panel termina de cambiar de alto)
     return () => clearTimeout(t);
   }, [part, s.layout]);
@@ -819,7 +926,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   // espacio al final para que el último post pueda quedar al centro, y un 40% de pantalla más para apreciarlo; y entre
   // posts, 64 px más lo que sobresalga lo de Alrededor (se recalcula cuando cambia un estilo o el ancho de la pantalla)
   const fitRef = useRef(() => {});
-  const dragging = useRef(false); // se arrastra un elemento: los márgenes del perfil se recalculan al soltarlo
+  const dragging = useRef(false); // se arrastra un elemento: los espacios se recalculan al soltarlo (si no, el post se correría bajo el dedo)
   useEffect(() => {
     const st = stageRef.current;
     const fit = () => {
@@ -831,12 +938,13 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       if (profile) {
         // 12 px arriba de la tarjeta, más lo que sobresalga lo de Alrededor; debajo de las pestañas, también
         const o = profileOverhang(sRef.current, slotEls.current[0]);
-        // (si no, la tarjeta se correría bajo el dedo)
         if (!dragging.current) feedRef.current.style.paddingTop = 12 + Math.round(o.top) + 'px';
         spacePosts(items.slice(1), { head: true, headOver: o.bottom });
-      } else spacePosts(items, { head: true });
+      } else if (!dragging.current) spacePosts(items, { head: true });
       const last = slotEls.current[FP.length - 1];
-      if (last) feedRef.current.style.paddingBottom = Math.max(40, st.clientHeight / 2 - last.offsetHeight / 2) + st.clientHeight * 0.4 + 'px';
+      // (en px de la columna, que en el marco de escritorio va agrandada)
+      const vh = st.clientHeight / live.current.k;
+      if (last) feedRef.current.style.paddingBottom = Math.max(40, vh / 2 - last.offsetHeight / 2) + vh * 0.4 + 'px';
       paintFeed();
     };
     fitRef.current = fit;
@@ -852,6 +960,20 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   }, [sched, center, profile]);
 
   useLayoutEffect(() => { fitRef.current(); }, [s]);
+
+  // el espacio de la vista previa en escritorio; al cambiar el marco (o la disposición), tu post sigue al centro
+  useLayoutEffect(() => {
+    if (!dk) return undefined;
+    const el = wrapRef.current;
+    const read = () => setRoom((o) => (o && o.W === el.clientWidth && o.H === el.clientHeight ? o : { W: el.clientWidth, H: el.clientHeight }));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [dk]);
+  const frKey = fr ? [frame, fr.z.toFixed(4), fr.left, fr.top].join() : '';
+  useLayoutEffect(() => { fitRef.current(); center(); }, [frKey, dk, center]);
+  useLayoutEffect(() => { placeOv(); });
 
   // el teclado del celular achica la pantalla visible: el editor se ajusta para que la barra de estilos quede arriba
   useEffect(() => {
@@ -874,10 +996,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const hitLayer = (cx, cy, withFeed) => {
     // con los altos de lo que mantiene su forma ya resueltos (lo que se ve)
     const cur = keepRef.current.s;
-    const pr = mineCardRef.current.getBoundingClientRect();
-    const fr = fbgRef.current.getBoundingClientRect();
-    const px = (cx - pr.left) / pr.width;
-    const py = (cy - pr.top) / pr.height;
+    const [px, py] = frac('post', cx, cy);
     const inCard = px >= 0 && px <= 1 && py >= 0 && py <= 1;
     const aroundOn = weights.current[MINE] > 0.5;
     const inS = soloId ? inSoloOf(soloId) : () => true;
@@ -905,16 +1024,19 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     if (aroundOn && (r = hit(aroundOf(cur, true), px, py))) return r;
     if (inCard && (r = hit(roots(cur, 'post'), px, py))) return r;
     if (profile) {
-      const tr = tabsRef.current.getBoundingClientRect();
-      const tx = (cx - tr.left) / tr.width;
-      const ty = (cy - tr.top) / tr.height;
+      const [tx, ty] = frac('tabs', cx, cy);
       if (tx >= 0 && tx <= 1 && ty >= 0 && ty <= 1 && (r = hit(roots(cur, 'tabs'), tx, ty))) return r;
     }
     if (aroundOn && (r = hit(aroundOf(cur, false), px, py))) return r;
-    if (withFeed && (r = hit(roots(cur, 'feed'), (cx - fr.left) / fr.width, (cy - fr.top) / fr.height))) return r;
+    if (withFeed) {
+      const [fx, fy] = frac('feed', cx, cy);
+      if (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 && (r = hit(roots(cur, 'feed'), fx, fy))) return r;
+    }
     return null;
   };
+  const dragged = useRef(false); // el clic que sigue a un arrastre no elige
   const onStageClick = (e) => {
+    if (dragged.current) { dragged.current = false; return; }
     if (!elTab || editing) return;
     if (e.target.closest('.dot,.rh')) return;
     let id = hitLayer(e.clientX, e.clientY, false);
@@ -925,8 +1047,127 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     selectLayer(id);
   };
 
+  // ---------- escritorio: manejo directo con el mouse ----------
+  // ¿el punto está sobre la caja del elegido?
+  const onSel = (cx, cy) => {
+    const cur = keepRef.current.s;
+    const l = selId && byId(cur, selId);
+    if (!l) return false;
+    const [x, y] = frac(l.space, cx, cy);
+    const b = absBox(cur, l);
+    return Math.abs(x - b.x) <= b.w / 2 && Math.abs(y - b.y) <= b.h / 2;
+  };
+  // lo que se arrastra está en el alto resuelto: lo que mantiene su forma guarda su alto en fracciones del ancho
+  const onMoveLayer = (id, patch) => {
+    dragging.current = true;
+    const l = byId(sRef.current, id);
+    const R = keepRef.current.ref && keepRef.current.ref.get(id);
+    patchLayer(id, l && l.keep && 'h' in patch ? { ...patch, h: storedH(l, patch.h, R) } : patch, false);
+  };
+  const onMoveEnd = () => {
+    dragging.current = false;
+    commit();
+    if (profile) { fitRef.current(); return; }
+    // el espacio nuevo entre posts no mueve el tuyo
+    const el = slotEls.current[MINE];
+    const t = geo(el, zOf()).t;
+    fitRef.current();
+    stageRef.current.scrollTop += geo(el, zOf()).t - t;
+  };
+  const startDrag = (e, id, edge) => {
+    dragLayer(e, {
+      id, edge, frac, getS: () => keepRef.current.s,
+      onStart: () => { dragged.current = true; setHover(null); setSelId(id); },
+      onMove: onMoveLayer,
+      onEnd: () => { onMoveEnd(); setTimeout(() => { dragged.current = false; }, 0); },
+    });
+  };
+  // desde un asa o desde la etiqueta del elegido
+  const grab = (e, id, edge) => {
+    if (e.button) return;
+    e.preventDefault();
+    e.stopPropagation();
+    document.activeElement?.blur?.();
+    dragged.current = false;
+    startDrag(e, id, edge);
+  };
+  // se arrastra lo que elegiría un clic. Lo que un clic no elige ahí (un grupo, o lo de Fondo con algo elegido) se arrastra si
+  // ya es el elegido.
+  const onStageDown = (e) => {
+    dragged.current = false;
+    if (!dk || tool !== T_ELEMENTOS || editing || e.button || e.target.closest('.gal')) return;
+    const [x, y] = [e.clientX, e.clientY];
+    let id = hitLayer(x, y, noSel);
+    if (layer && layer.kind === 'group' ? (!id || inSub(s, layer, id)) && onSel(x, y) : !id && layer && layer.space === 'feed' && onSel(x, y)) id = layer.id;
+    if (id) startDrag(e.nativeEvent, id, null);
+  };
+  // al pasar el mouse se resalta lo que elegiría un clic
+  const onStageHover = (e) => {
+    if (!dk) return;
+    const id = !elTab || editing || e.buttons ? null : hitLayer(e.clientX, e.clientY, noSel);
+    if (id !== hover) setHover(id);
+  };
+  // doble clic en el texto: pasa a la pestaña Texto y se escribe ahí
+  const writeAt = useRef(null);
+  const onStageDbl = (e) => {
+    if (!dk || tool === T_TEXTO || (profile && !canEdit)) return;
+    const el = e.target.closest('#mine .pb, .prf .pb, .prf h1');
+    if (!el || e.target.closest('.gal')) return;
+    writeAt.current = { el, x: e.clientX, y: e.clientY };
+    setTool(T_TEXTO);
+    setHover(null);
+  };
+  useEffect(() => {
+    const w = writeAt.current;
+    writeAt.current = null;
+    if (!w || tool !== T_TEXTO) return;
+    w.el.focus();
+    const p = document.caretPositionFromPoint ? document.caretPositionFromPoint(w.x, w.y) : null;
+    const rg = p || !document.caretRangeFromPoint ? null : document.caretRangeFromPoint(w.x, w.y);
+    const node = p ? p.offsetNode : rg && rg.startContainer;
+    if (node && w.el.contains(node)) document.getSelection().collapse(node, p ? p.offset : rg.startOffset);
+  }, [tool]);
+  // elegir una capa en las demás pestañas pasa a Elementos (en Animaciones se queda)
+  const pickLayer = (id) => {
+    setSelId(id);
+    if (!elTab) setTool(T_ELEMENTOS);
+    if (byId(sRef.current, id).space === 'feed') requestAnimationFrame(center);
+  };
+  const soloLayer = (id) => {
+    if (soloId === id) { setSoloId(null); return; }
+    pickLayer(id);
+    setSoloId(id);
+  };
+  // archivos soltados: en la pestaña Galería se agregan a ella (en cualquier otro lado no hacen nada, y el navegador no los abre)
+  const hasFiles = (e) => [...e.dataTransfer.types].includes('Files');
+  const drops = dk ? {
+    onDragOver: (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      const ok = tool === T_GALERIA;
+      e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+      if (ok !== dropOn) setDropOn(ok);
+    },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropOn(false); },
+    onDrop: (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropOn(false);
+      if (tool === T_GALERIA) addGal([...e.dataTransfer.files]);
+    },
+  } : {};
+
   // ---------- panel: pestañas, plegar arrastrando ----------
   const onTab = (i) => {
+    if (dk) {
+      // lo elegido sigue elegido: las capas están siempre a la vista
+      setTool(i);
+      if (noSel && (i === T_ELEMENTOS || i === T_ANIM) && !elTab) setSelId(firstPost(sRef.current));
+      setPop(null);
+      setAddIn(null);
+      setHover(null);
+      return;
+    }
     if (tool === i && !collapsed) setCollapsed(true);
     else { setTool(i); setCollapsed(false); }
     // al entrar a Elementos queda elegido el primer elemento del post
@@ -936,7 +1177,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   };
   const openSub = (id) => setLastSub((m) => ({ ...m, [subKey]: id }));
   // en la pestaña Tarjeta, tocar el avatar o el botón abre su subherramienta
-  const openCard = (id) => { setLastSub((m) => ({ ...m, [T_TARJETA + ':main']: id })); setCollapsed(false); };
+  const openCard = (id) => { setLastSub((m) => ({ ...m, [T_TARJETA + ':main']: id })); setCollapsed(false); if (dk) setSecOpen({ id }); };
 
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
@@ -1003,6 +1244,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     if (pop) { setPop(null); return; }
     const c = ctlRef.current.getBoundingClientRect();
     const r = btn.getBoundingClientRect();
+    if (dk) { setPop({ mode, style: { right: c.right - r.right, top: r.bottom - c.top + ctlRef.current.scrollTop + 6, maxHeight: 360 }, btn }); return; }
     const top = r.bottom - c.top + 6;
     const barTop = barRef.current.getBoundingClientRect().top - c.top;
     const style = { right: Math.max(8, c.right - r.right) };
@@ -1029,13 +1271,63 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   goRef.current = go;
   const delKeyOn = useRef(false);
   delKeyOn.current = tool === T_ELEMENTOS && !!layer && !editing && !pop && !sheet;
+  // los atajos de escritorio; devuelve si la tecla era suya. Ninguno actúa mientras se escribe en el post o en un campo.
+  const nudged = useRef(false);
+  const deskKey = (e, typing) => {
+    if (e.key === 'Escape') {
+      if (keysOn) setKeysOn(false);
+      else if (addIn) setAddIn(null);
+      else if (editing === 'name') nameRef.current.blur();
+      else if (editing) textRef.current.blur();
+      else if (typing) e.target.blur();
+      else if (elTab && layer) setSelId(null);
+      else return false;
+      return true;
+    }
+    if (typing || sheet || pop || e.ctrlKey !== e.altKey || e.metaKey) return false; // (AltGr, con el que se escriben [ y ], llega como Ctrl+Alt)
+    if (/^[1-9]$/.test(e.key) && TL[e.key - 1]) { onTab(TL[e.key - 1].id); return true; }
+    if (tool === T_ELEMENTOS && layer) {
+      if (e.key === '[') { layerOp('back'); return true; }
+      if (e.key === ']') { layerOp('front'); return true; }
+      const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (mv && e.target.type !== 'range') {
+        const st = e.shiftKey ? 0.05 : 0.01;
+        const l = byId(sRef.current, selId);
+        const [lo, hi] = posRange(sRef.current, l);
+        const lim = (v) => +Math.min(hi, Math.max(lo, v)).toFixed(3);
+        patchLayer(l.id, { x: lim(l.x + mv[0] * st), y: lim(l.y + mv[1] * st) }, false);
+        nudged.current = true; // queda en el historial al soltar la tecla
+        return true;
+      }
+    }
+    // Tab recorre las capas, salvo que el foco ya se esté moviendo con el teclado por los controles
+    const at = document.activeElement;
+    if (e.key === 'Tab' && elTab && (!at || at === document.body || at.closest('.dlayers,.dprev') || !at.matches(':focus-visible'))) {
+      const L = sRef.current.layers;
+      const i = L.findIndex((l) => l.id === selId);
+      at?.blur?.();
+      pickLayer(L[i < 0 ? (e.shiftKey ? L.length - 1 : 0) : (i + (e.shiftKey ? L.length - 1 : 1)) % L.length].id);
+      return true;
+    }
+    return false;
+  };
+  const deskKeyRef = useRef(null);
+  deskKeyRef.current = dk ? deskKey : null;
+  useEffect(() => {
+    const up = (e) => { if (nudged.current && e.key.startsWith('Arrow')) { nudged.current = false; commit(); } };
+    document.addEventListener('keyup', up);
+    return () => document.removeEventListener('keyup', up);
+  }, [commit]);
   useEffect(() => {
     const key = (e) => {
+      // (con un diálogo de la aplicación encima, las teclas son de él)
+      if (deskKeyRef.current && document.querySelector('.gsheet,.gname')) return;
       if (e.key === 'Escape') {
         if (document.querySelector('.pop')) { closeNew(); return; }
         if (document.querySelector('.sheet')) { setSheet(false); return; }
       }
       const typing = e.target.isContentEditable || /^(text|textarea|search|number)$/.test(e.target.type);
+      if (deskKeyRef.current && deskKeyRef.current(e, typing)) { e.preventDefault(); return; }
       // Supr o Retroceso eliminan el elemento elegido (si no se está escribiendo)
       if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !e.ctrlKey && !e.metaKey && delKeyOn.current) {
         e.preventDefault();
@@ -1065,7 +1357,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   // editing: se escribe en el texto (true) o en el nombre del perfil ('name')
   const onFocusChange = useCallback((f, what = true) => {
     setEditing((e) => (f ? what : e === what ? false : e));
-    if (!f) return;
+    if (!f || live.current.dk) return;
     // en un perfil, que se vea dónde se escribe (puede no entrar entero con el teclado abierto)
     setTimeout(profile ? () => document.activeElement?.closest('.prf')?.contains(document.activeElement) && document.activeElement.scrollIntoView({ block: 'nearest' }) : center, 300);
   }, [center, profile]);
@@ -1094,24 +1386,23 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
     s, layer, ts, assets, names, anim, animSel, fixed, rd, wr, commit: () => commit(), setLayer, setMany, setFont, applyPreset, applyPal,
     moveTo, layerOp, pickImage, deleteTS, doSurprise, setAnim: setAnimK, delAnim,
     runs, gallery, media, galSel, setGalSel, galOp, setGalAt, pickGal, lib, base, pickVersion, setKeep,
-    profile, newStyle, photo, setPhoto: canEdit ? setPhoto : null, pickPhoto,
+    ownFonts, profile, newStyle, photo, setPhoto: canEdit ? setPhoto : null, pickPhoto,
+    // solo en el inspector de escritorio
+    ...(dk && {
+      desk: true, shown: layer && byId(rk.s, layer.id), setGeo: (patch) => { onMoveLayer(selId, patch); dragging.current = false; },
+      delSel, goTool: onTab, openSub, setAnimSel, addAnim, editTS, setEditTS, openNew, popOpen: !!pop, galMove, dropOn,
+    }),
   };
   const mineGal = gallery && (
     <Gallery items={gallery.items} s={s} srcOf={(id) => media[id] || null} index={galSel} onIndex={setGalSel} noFocusTap={tool === T_TEXTO} />
   );
-  const cls = ['app', profile && 'prof', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', elTab && noSel && 'nosel', soloId && 'solo'].filter(Boolean).join(' ');
+  const cls = ['app', dk && 'ded', profile && 'prof', editing && 'editing', collapsed && 'collapsed', bgEdit && 'bgedit', feedEdit && 'feededit', elTab && noSel && 'nosel', soloId && 'solo'].filter(Boolean).join(' ');
   const handleProps = {
     s: rk.s, selId: noSel ? null : selId, getS: () => keepRef.current.s,
     visible: (l) => rowVisible(l) && (!soloId || inSolo(l)),
     onSelect: selectLayer,
-    // lo que se arrastra está en el alto resuelto: lo que mantiene su forma guarda su alto en fracciones del ancho
-    onMove: (id, patch) => {
-      dragging.current = true;
-      const l = byId(sRef.current, id);
-      const R = keepRef.current.ref && keepRef.current.ref.get(id);
-      patchLayer(id, l && l.keep && 'h' in patch ? { ...patch, h: storedH(l, patch.h, R) } : patch, false);
-    },
-    onEnd: () => { dragging.current = false; commit(); if (profile) fitRef.current(); },
+    onMove: onMoveLayer,
+    onEnd: onMoveEnd,
     onNudge: (id, dx, dy) => { selectLayer(id); const l = byId(sRef.current, id); patchLayer(id, { x: l.x + dx, y: l.y + dy }, true); },
   };
   // "Mostrar solo" va primero en la fila de subherramientas, si el elegido tiene algo dentro (o si ya está activo)
@@ -1154,8 +1445,25 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
   const from = base && `${base.styleName} · v${base.number}`;
   const what = !base ? 'Nuevo estilo' : !profile ? from : base.type !== type ? `Nuevo · a partir de ${from}` : from + ' · Perfil';
 
+  // en escritorio, el marco y la columna (en px del marco)
+  const FR = FRAMES[frame];
+  const frameCss = fr ? { inset: 'auto', left: fr.left, top: fr.top, width: FR.W, height: FR.H, transform: `scale(${fr.z})` } : undefined;
+  const side = fr && frame === 'cel' ? -fr.left / fr.z : 0;
+  const col = { gap: 0, ...(fr && { width: 390 }), ...(fr && (frame === 'cel' ? { margin: '0 auto' } : { marginLeft: fr.cx - 195 * fr.k, transform: `scale(${fr.k})`, transformOrigin: '0 0' })) };
+  const shownSel = dk && elTab && layer && !editing ? byId(rk.s, layer.id) : null;
+  const shownHover = dk && elTab && hover && !editing ? byId(rk.s, hover) : null;
+  const dtitle = !base ? 'Nuevo estilo' : profile && base.type !== type ? what : `${base.styleName} · basado en v${base.number}`;
+
   return (
-    <div className={cls} ref={appRef}>
+    <div className={cls} ref={appRef} style={fr ? { '--z': fr.z, '--side': fr.left + 'px' } : undefined} {...drops}>
+      {dk ? (
+        <DeskBar
+          tabs={TL} tool={tool} onTab={onTab} title={lib ? dtitle : title || (profile ? 'Editar perfil' : 'Editar post')} sub={base ? 'Al guardar se crea una versión nueva' : null}
+          onClose={appMode ? () => onClose(docNow()) : null} canUndo={canUndo} canRedo={canRedo} go={go}
+          onData={() => setSheet(true)} dataLabel={profile ? 'Ver tu perfil como datos' : 'Ver tu post como datos'} keys={keysOn} setKeys={setKeysOn}
+          primary={appMode && <button className="dsave" type="button" disabled={busy} onClick={() => onPrimary(docNow())}>{busy ? '…' : primaryLabel}</button>}
+        />
+      ) : (
       <header className="hdr">
         {profile ? (
           <button className="ib prx" type="button" aria-label="Cerrar" hidden={!!editing} onClick={() => onClose(docNow())}><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
@@ -1181,12 +1489,28 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
           </div>
         )}
       </header>
-      {profile && <p className="edwhat">{what}</p>}
+      )}
+      {profile && !dk && <p className="edwhat">{what}</p>}
+      {dk && (
+        <DeskLayers
+          s={s} assets={assets} names={names} selId={noSel ? null : selId} soloId={soloId} canAdd={tool !== T_ANIM} addIn={addIn} setAddIn={setAddIn}
+          onPick={pickLayer} onSolo={soloLayer} onSort={(id, ref, after) => { sortLayer(id, ref, after); setSelId(id); }} onMove={(id, t) => { moveTo(t, id); setSelId(id); }}
+          onAdd={(k, sp) => (k === 'image' ? pickImage('add', sp) : addLayer(k, null, sp))}
+        />
+      )}
 
-      <div className="wrap">
+      <div
+        className={'wrap' + (dk ? ' dprev f-' + frame + (dropOn ? ' dropon' : '') : '')} ref={wrapRef}
+        onWheel={dk ? (e) => { if (!stageRef.current.contains(e.target)) stageRef.current.scrollTop += e.deltaY / zOf(); } : undefined}
+      >
+        <div className="dfr" style={frameCss}>
         <div className="fbg" ref={fbgRef} aria-hidden="true" />
-        <main className="stage" ref={stageRef} aria-label={profile ? 'Vista previa de tu perfil' : 'Vista previa en el feed'} onScroll={sched} onClick={onStageClick}>
-          <div className="feed" ref={feedRef} style={{ gap: 0 }}>
+        <main
+          className="stage" ref={stageRef} aria-label={profile ? 'Vista previa de tu perfil' : 'Vista previa en el feed'} onScroll={sched} onClick={onStageClick}
+          style={fr ? { left: side, right: side, cursor: shownHover && tool === T_ELEMENTOS ? 'move' : undefined } : undefined}
+          onPointerDown={onStageDown} onPointerMove={onStageHover} onPointerLeave={() => hover && setHover(null)} onDoubleClick={onStageDbl}
+        >
+          <div className="feed" ref={feedRef} style={col}>
             {!profile && <p className="note">{reply ? 'Así se ve tu respuesta, debajo del post que respondés.' : FEED === SAMPLE ? 'Así se ve tu post entre otros. Los demás son posts de ejemplo.' : 'Así se ve tu post entre otros de tu feed.'}</p>}
             {FEED.map((p, i) => (p ? (
               <SampleSlot key={i} post={p} slotRef={slotRefFns[i]} indent={p.indent} line={p.line} />
@@ -1206,8 +1530,8 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
                       editable={canEdit && tool === T_TEXTO} onRuns={onRuns} onFocusChange={onFocusChange} onCurStyle={setCurRun} onRedraw={sched}
                     />
                   ) : null}
-                  overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos de la tarjeta y de alrededor" spaces={IN_CARD} {...handleProps} />}
-                  tabsOverlay={<Handles className="hov" label="Elementos de las pestañas" spaces={IN_TABS} {...handleProps} />}
+                  overlay={!dk && <Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos de la tarjeta y de alrededor" spaces={IN_CARD} {...handleProps} />}
+                  tabsOverlay={!dk && <Handles className="hov" label="Elementos de las pestañas" spaces={IN_TABS} {...handleProps} />}
                 />
               </SoloCtx.Provider>
             ) : (
@@ -1224,7 +1548,7 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
                       />
                     )}
                     quote={quote ? <Quote q={quote} onRemove={onRemoveQuote} /> : null}
-                    overlay={<Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" spaces={IN_CARD} {...handleProps} />}
+                    overlay={!dk && <Handles className="hov" style={{ inset: `-${s.border}px` }} label="Elementos del post y de alrededor" spaces={IN_CARD} {...handleProps} />}
                   />
                 </div>
               </SoloCtx.Provider>
@@ -1232,8 +1556,30 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
             {profile && FEED.length === 1 && <p className="note prnote">Todavía no tenés posts. Cuando publiques, van a aparecer acá abajo.</p>}
           </div>
         </main>
-        <Handles className="fhov" label="Elementos del fondo" spaces={IN_FEED} {...handleProps} />
-        {contrast < 3 && !soloId && (
+        {dk ? <FrameOverlay frame={frame} s={rk.s} sel={shownSel} hover={shownHover} cardOv={cardOv} tabsOv={tabsOv} onGrab={tool === T_ELEMENTOS ? grab : null} />
+          : <Handles className="fhov" label="Elementos del fondo" spaces={IN_FEED} {...handleProps} />}
+        </div>
+        {dk && (
+          <>
+            {shownSel && tool === T_ELEMENTOS && (
+              <div className="dtag" ref={tagRef} title="Arrastrá para moverlo" onPointerDown={(e) => grab(e, shownSel.id, null)}>
+                {names.get(shownSel.id)} · {Math.round(shownSel.w * 100)} × {Math.round(shownSel.h * 100)}%
+              </div>
+            )}
+            <div className={'dct' + (contrast < 3 ? ' bad' : '')} role="status">
+              <i aria-hidden="true">{contrast < 3 ? '!' : <svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></svg>}</i>
+              <span>Contraste {contrast.toFixed(1).replace('.', ',')}:1{contrast < 3 && `: cuesta leer tu ${profile ? 'perfil' : 'post'}.`}</span>
+            </div>
+            <div className="dview" role="group" aria-label="Ver como">
+              {[['cel', 'Celular'], ['esc', 'Escritorio']].map(([id, n]) => <button key={id} type="button" aria-pressed={frame === id} onClick={() => setFrame(id)}>{n}</button>)}
+            </div>
+            <p className="dcap">{frame === 'cel' ? 'Una pantalla de 390 × 844. Lo que queda afuera se ve atenuado.' : 'Una ventana de 1440 × 900, con los menús de muestra. El fondo usa los mismos números.'}</p>
+            {editing === true && (
+              <FloatBar area={wrapRef} text={textRef} s={s} cur={curRun} onApply={(id) => textRef.current.applyStyle(id)} onGalHere={profile ? undefined : galHere} />
+            )}
+          </>
+        )}
+        {!dk && contrast < 3 && !soloId && (
           <div className="warn" role="status"><i /><span>{`Contraste ${contrast.toFixed(1)} a 1: cuesta leer tu ${profile ? 'perfil' : 'post'}.`}</span></div>
         )}
         {toast && (
@@ -1245,6 +1591,13 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
       </div>
 
       <section className="ctl" ref={ctlRef} aria-label="Herramientas de estilo">
+        {dk ? (
+          <>
+            <Inspector T={T} list={subList} ctx={ctx} open={secOpen} />
+            {pop && <NewMenu pop={pop} s={s} onChoose={chooseNew} onClose={closeNew} />}
+          </>
+        ) : (
+        <>
         <button className="grab" type="button" aria-label={collapsed ? 'Mostrar herramientas' : 'Minimizar herramientas'} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><i /></button>
         {scopeMode && (
           <ScopeRow
@@ -1273,9 +1626,11 @@ export default function App({ doc, preview, me, title, primaryLabel, busy, onPri
             </button>
           ))}
         </nav>
+        </>
+        )}
       </section>
 
-      {editing === true && <TsBar s={s} cur={curRun} chipsRef={tschipsRef} onApply={(id) => textRef.current.applyStyle(id)} onEdit={editStyles} onGalHere={profile ? undefined : galHere} />}
+      {!dk && editing === true && <TsBar s={s} cur={curRun} chipsRef={tschipsRef} onApply={(id) => textRef.current.applyStyle(id)} onEdit={editStyles} onGalHere={profile ? undefined : galHere} />}
 
       <input type="file" ref={imgRef} accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={onImage} />
       {canEdit && <input type="file" ref={photoInRef} accept="image/*" hidden onChange={onPhoto} />}

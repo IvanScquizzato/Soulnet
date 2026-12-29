@@ -44,10 +44,13 @@ void main() {
   // El lugar en la textura se vuelve a calcular desde el punto, como vcardg.
   bool pt = vk >= 6u;
   uint b = oi * OPW;
-  uint node = op[b];
+  // (decimoquinta prueba, vritmo) una renovación de un post tiene sus propios nodos y su propio lugar en Posts: cuánto hay
+  // que correr los números de la operación (0 en lo demás)
+  uint dN = uint(int(pc.extra.x)), dP = uint(int(pc.extra.y));
+  uint node = op[b] + dN;
   uint sp = op[b + 1u];
   uint fl = op[b + 2u];
-  uint post = op[b + 3u];
+  uint post = op[b + 3u] + dP;
   uint kind = fl & F_KIND;
   uint pb = post * PPW;
   float dyp = pp[pb];
@@ -56,7 +59,7 @@ void main() {
   float amul = 1.0;
   for (uint k = 0u; k < 3u; k++) {
     uint ln = op[b + 9u + k];
-    if (ln != NONE) amul *= nd[ln * NDW + 17u];
+    if (ln != NONE) amul *= nd[(ln + dN) * NDW + 17u];
   }
   vec2 pos;
   vec2 uv = vec2(0.0);
@@ -263,7 +266,7 @@ void main() {
     uint cn = op[b + 12u + 2u * k];
     uint cs = op[b + 13u + 2u * k];
     uint s = cs * SPW;
-    vec2 loc = xfInv(cn * NDW, q);
+    vec2 loc = xfInv((cn + dN) * NDW, q);
     vec2 ab = vec2((loc.x - spr[s]) / spr[s + 2u], (loc.y - spr[s + 1u]) / spr[s + 3u]);
     vec2 t0 = vec2(spr[s + 4u], spr[s + 5u]), t1 = vec2(spr[s + 6u], spr[s + 7u]), t3 = vec2(spr[s + 10u], spr[s + 11u]);
     mm[nm] = t0 + ab.x * (t1 - t0) + ab.y * (t3 - t0);
@@ -308,10 +311,10 @@ void main() {
       if (u == NONE) continue;
       nk++;
       uint ub = u * OPW;
-      uint unb = op[ub] * NDW;
+      uint unb = (op[ub] + dN) * NDW;
       uint us = op[ub + 1u] * SPW;
       uint ufl = op[ub + 2u];
-      uint upb = op[ub + 3u] * PPW;
+      uint upb = (op[ub + 3u] + dP) * PPW;
       uint umb = unb + ((ufl & F_KIND) == 1u ? 6u : 0u);
       vec2 l = xfInv(umb, q);
       vec2 ab = (l - vec2(spr[us], spr[us + 1u])) / vec2(spr[us + 2u], spr[us + 3u]);
@@ -335,7 +338,7 @@ void main() {
           if (op[b + 12u + 2u * m] == kcn && op[b + 13u + 2u * m] == kcs) same = true;
         if (same) continue;
         uint ks = kcs * SPW;
-        vec2 kloc = xfInv(kcn * NDW, q);
+        vec2 kloc = xfInv((kcn + dN) * NDW, q);
         vec2 kab = vec2((kloc.x - spr[ks]) / spr[ks + 2u], (kloc.y - spr[ks + 1u]) / spr[ks + 3u]);
         vec2 k0 = vec2(spr[ks + 4u], spr[ks + 5u]), k1 = vec2(spr[ks + 6u], spr[ks + 7u]), k3 = vec2(spr[ks + 10u], spr[ks + 11u]);
         kmu[j] = k0 + kab.x * (k1 - k0) + kab.y * (k3 - k0);

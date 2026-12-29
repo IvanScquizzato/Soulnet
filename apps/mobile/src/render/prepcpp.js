@@ -123,10 +123,10 @@ function takeLot(lot, r, chk) {
   }
   return { rs, cut: CUT[r[0]], workMs: r[1], end: r[2], begin: r[3] };
 }
-// lo que usa Builder3 (arm3.js, env.cpp). view: { W, vw, vh, dpr, low, occl }
+// lo que usa Builder3 (arm3.js, env.cpp). view: { W, vw, vh, dpr, low, occl, merge }
 export function cppEnv(list, view) {
   return {
-    run: (w, i, key, tot) => onW(w, 0, runW, list[i], key, view.W, view.vw, view.vh, view.dpr, tot.a8, tot.rgba, view.low, view.occl).then((r) => { if (r && r.length) w.workMs = (w.workMs || 0) + r[8]; return r; }),
+    run: (w, i, key, tot) => onW(w, 0, runW, list[i], key, view.W, view.vw, view.vh, view.dpr, tot.a8, tot.rgba, view.low, view.occl, !!view.merge).then((r) => { if (r && r.length) w.workMs = (w.workMs || 0) + r[8]; return r; }),
     read: readPrep,
     drop: (key, pend) => Skia.Feed.prepDrop(key, !!pend),
     // boxes: las de Builder3 ({ k, size, flat })

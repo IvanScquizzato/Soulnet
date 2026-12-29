@@ -111,6 +111,7 @@ class Prog {
     this.sprites = [];
     this.objs = [];
     this.merged = 0;
+    this.mergedMov = 0; // (de esos, los que se mueven)
     this.mclips = 0;
   }
   node(E, par) {
@@ -272,7 +273,7 @@ function body(E, n, part, G) {
     // (un desvío más de margen que A: el corte de la cola a 3 desvíos se notaba como un borde recto)
     const ex = B.blur ? Math.max(B.blur[0], B.blur[1]) : 0;
     const r0 = R(E.bounds);
-    const s = G.sprite({ lx: r0.lx - ex, ly: r0.ly - ex, lw: r0.lw + 2 * ex, lh: r0.lh + 2 * ex, kx: Math.min(dpr, kx), ky: Math.min(dpr, ky), a8: true, color: B.hex, blur: true, d: { f: 'body', E }, occ: G.occ ? occCands(E) : null });
+    const s = G.sprite({ lx: r0.lx - ex, ly: r0.ly - ex, lw: r0.lw + 2 * ex, lh: r0.lh + 2 * ex, kx: Math.min(dpr, kx), ky: Math.min(dpr, ky), a8: true, color: B.hex, blur: true, d: { f: 'body', E }, occ: G.occ ? occCands(E) : G.core || null });
     G.quad(n, s, part);
     return;
   }
@@ -282,7 +283,7 @@ function body(E, n, part, G) {
     return;
   }
   if (B.t === 'image') {
-    const s = G.sprite({ ...R(E.bounds), kx: k, ky: k, a8: false, d: { f: 'body', E }, occ: G.occ ? occCands(E) : null });
+    const s = G.sprite({ ...R(E.bounds), kx: k, ky: k, a8: false, d: { f: 'body', E }, occ: G.occ ? occCands(E) : G.core || null });
     G.quad(n, s, part);
     return;
   }
@@ -320,63 +321,75 @@ function sb(E) {
   return r;
 }
 
-// bytes por punto² que ocupa un elemento suelto en el atlas (sin lo de adentro que se mueve): las figuras sólidas no
-// ocupan (son triángulos), lo de un color va en un canal, lo de varios colores a color; null: desenfocado (no se junta:
-// va en grilla gruesa y, con la mejora 1, a baja resolución)
-function bppOf(E) {
-  if (E.kids.length) return 4;
-  const B = E.body;
-  if (!B) return 0;
-  if (B.t === 'fig') return B.soft ? null : 0;
-  if (B.t === 'tex') return 1;
-  if (B.t === 'image') return 4;
-  return !B.fx || B.fx === 'none' ? 1 : has(E.anims, 'blink') ? 4 : 2;
+// Una lista de hermanos (con el mismo contenedor). Los seguidos que están quietos ("lo quieto, junto") o que se mueven
+// exactamente igual ("lo que se mueve igual, también junto") van en una sola caja a color si su caja junta tiene menos
+// área que la suma de las sueltas, es decir, si se superponen. (La regla de memoria de la tercera prueba, con un atlas de
+// 48 MB, se sacó: no dejaba juntar nada.) par: el nodo del contenedor (-1: el post).
+// moveKey: cómo se mueve un elemento ('': quieto), sin importar el orden de sus animaciones; null: no se junta con nada:
+// - algo de adentro se mueve distinto, o una figura desenfocada sin nada adentro (va en grilla gruesa, a baja resolución);
+// - blink: aplicado a la caja junta, el de abajo dejaría de verse a través del de arriba;
+// - rainbow: donde algo semitransparente tapa a otro, girar el tono de la mezcla no da lo mismo que mezclar los tonos ya
+//   girados, porque los colores saturados se recortan (hasta 54 niveles en la verificación).
+const CENTRO = new Set(['rock', 'spin', 'pulse', 'stretch']); // (giran o escalan alrededor del centro de cada elemento)
+export function moveKey(E) {
+  if (E.kids.some((k) => k.sub)) return null;
+  if (!E.kids.length && E.body && E.body.t === 'fig' && E.body.soft) return null;
+  if (!E.anims || !E.anims.length) return '';
+  if (has(E.anims, 'blink') || has(E.anims, 'rainbow')) return null;
+  return E.anims.map((a) => [a.fx, a.by, a.amt, a.per, a.cyc].join()).sort().join(';');
 }
-// Una lista de hermanos (con el mismo contenedor). Con "lo quieto, junto", los quietos seguidos van en una sola caja a
-// color si su caja junta tiene menos área que la suma de las sueltas (lo que se mueve no se junta) y, para no llenar
-// el tope de memoria del atlas, si no ocupa más de 1,25 veces lo que ocupan sueltas (decisión de la tercera prueba).
-// par: el nodo del contenedor (-1: el post).
-const mergeable = (E) => !E.sub && bppOf(E) !== null;
+// hasta dónde llega (sin incluir) la tanda que empieza en i: los que se mueven igual que list[i]
+export function sameRun(list, i) {
+  const A = list[i];
+  const key = moveKey(A);
+  let j = i + 1;
+  if (key === null) return j;
+  const centro = !!key && A.anims.some((a) => CENTRO.has(a.fx));
+  const igual = (E) => moveKey(E) === key && (!centro || (Math.abs(E.cx - A.cx) < 0.01 && Math.abs(E.cy - A.cy) < 0.01));
+  while (j < list.length && igual(list[j])) j++;
+  return j;
+}
 function emitList(list, par, part, G) {
   let i = 0;
   while (i < list.length) {
-    if (OPTS.merge && mergeable(list[i])) {
-      let j = i;
-      while (j < list.length && mergeable(list[j])) j++;
-      if (j - i >= 2) {
-        const run = list.slice(i, j);
-        let sum = 0;
-        let bytes = 0;
-        let x0 = Infinity;
-        let y0 = Infinity;
-        let x1 = -Infinity;
-        let y1 = -Infinity;
-        for (const E of run) {
-          const b = sb(E);
-          if (!b) continue;
-          sum += b.width * b.height;
-          bytes += b.width * b.height * bppOf(E);
-          x0 = Math.min(x0, E.cx + b.x);
-          y0 = Math.min(y0, E.cy + b.y);
-          x1 = Math.max(x1, E.cx + b.x + b.width);
-          y1 = Math.max(y1, E.cy + b.y + b.height);
-        }
-        const area = (x1 - x0) * (y1 - y0);
-        if (x1 > x0 && area < sum && area * 4 <= 1.25 * bytes) {
-          const s = G.sprite({ lx: x0, ly: y0, lw: x1 - x0, lh: y1 - y0, kx: G.dpr, ky: G.dpr, a8: false, d: { f: 'merged', list: run } });
-          // (lo de adentro de un contenedor se ubica con la caja del contenedor; lo del post, con el post)
-          G.quad(par, s, part, par >= 0 ? 1 : 0, par >= 0 ? OP.QUAD_BOX : OP.QUAD);
-          G.merged += run.length;
-          i = j;
-          continue;
-        }
+    const j = OPTS.merge ? sameRun(list, i) : i + 1;
+    if (j - i >= 2) {
+      const run = list.slice(i, j);
+      let sum = 0;
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const E of run) {
+        const b = sb(E);
+        if (!b) continue;
+        sum += b.width * b.height;
+        x0 = Math.min(x0, E.cx + b.x);
+        y0 = Math.min(y0, E.cy + b.y);
+        x1 = Math.max(x1, E.cx + b.x + b.width);
+        y1 = Math.max(y1, E.cy + b.y + b.height);
+      }
+      if (x1 > x0 && (x1 - x0) * (y1 - y0) < sum) {
+        const A = run[0];
+        const mueve = !!(A.anims && A.anims.length);
+        // (la caja junta se mueve con el nodo del primero, así que se mide desde su centro; quieta, no necesita nodo)
+        const ox = mueve ? A.cx : 0;
+        const oy = mueve ? A.cy : 0;
+        const k = sharpK(G.dpr, A.anims);
+        const s = G.sprite({ lx: x0 - ox, ly: y0 - oy, lw: x1 - x0, lh: y1 - y0, kx: k, ky: k, a8: false, d: { f: 'merged', list: run, ox, oy }, occ: G.core || null });
+        if (mueve) G.quad(G.node(A, par), s, part);
+        // (lo de adentro de un contenedor se ubica con la caja del contenedor; lo del post, con el post)
+        else G.quad(par, s, part, par >= 0 ? 1 : 0, par >= 0 ? OP.QUAD_BOX : OP.QUAD);
+        G.merged += run.length;
+        if (mueve) G.mergedMov += run.length;
+        i = j;
+        continue;
       }
     }
     emitEl(list[i], par, part, G);
     i++;
   }
 }
-
 function emitEl(E, par, part, G) {
   const n = G.node(E, par);
   const sub = E.kids.some((k) => k.sub);
@@ -522,6 +535,7 @@ export function buildProgram(P, dpr) {
   const G = new Prog(dpr);
   // (novena prueba: vsplit usa los mismos centros, para el centro plano de las cajas de un canal)
   G.occ = !!(OPTS.vocc || OPTS.vsplit);
+  G.core = !!(OPTS.vnucleo || OPTS.vfondoc); // (decimosexta prueba) la malla interior, de sus píxeles (finishPcs, SpikeCore.h)
   const F = P.frame;
   const W = P.W;
   const H = P.H;
