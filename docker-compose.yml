@@ -1,0 +1,59 @@
+# Servicios de desarrollo: PostgreSQL, MinIO (almacenamiento compatible con S3), Mailpit (los emails que se mandan) y
+# otel-lgtm (trazas, métricas y logs, con Grafana).
+# Los buckets los crea el servidor al arrancar.
+# npm run db:up  →  docker compose up -d
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: soulnet
+      POSTGRES_PASSWORD: soulnet
+      POSTGRES_DB: soulnet
+    ports:
+      - "5432:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./infra/db-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soulnet"]
+      interval: 2s
+      retries: 30
+
+  s3:
+    # Las imágenes oficiales de MinIO ya no se publican en Docker Hub; esta es la de Chainguard (compilada del código oficial).
+    image: cgr.dev/chainguard/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: soulnet
+      MINIO_ROOT_PASSWORD: soulnet-dev-secret
+      # CORS para el origen de la aplicación (el service worker baja los archivos en modo "cors"). MinIO no acepta
+      # CORS por bucket: se configura acá para todo el servidor.
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:5173
+    ports:
+      - "9000:9000" # API S3
+      - "9001:9001" # consola web
+    volumes:
+      - s3:/data
+
+  mail:
+    # Recibe los emails con el código para entrar; no los manda a ningún lado.
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # bandeja web
+
+  otel:
+    # Observabilidad (docs/tecnologia.md): el colector de OpenTelemetry, Prometheus, Tempo, Loki y Grafana, todo en uno y
+    # solo para desarrollo. Los datos no se conservan al borrar el contenedor.
+    image: grafana/otel-lgtm:latest
+    ports:
+      - "4317:4317" # OTLP por gRPC
+      - "4318:4318" # OTLP por HTTP
+      - "3001:3000" # Grafana (el 3000 es de la API)
+    volumes:
+      - ./infra/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/soulnet.yaml:ro
+      - ./infra/grafana/dashboards:/otel-lgtm/soulnet:ro
+
+volumes:
+  db:
+  s3:
