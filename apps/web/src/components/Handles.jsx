@@ -45,8 +45,28 @@ export function dragPatch(l, edge, fx, fy, [lo, hi]) {
   return { h: r3(Math.min(3, b - a)), y: r3(lim((a + b) / 2)) };
 }
 
+// En escritorio (editor/DeskStage.jsx): la geometría nueva al arrastrar un asa dx, dy (fracciones de la referencia) desde la que
+// tenía al empezar, `l0`. `edge` lleva los bordes que se mueven: 'l', 't', 'br'… Lo opuesto queda fijo. `same`: en una esquina,
+// mantener la proporción.
+export function resizePatch(l0, edge, dx, dy, same, [lo, hi]) {
+  const lim = (v) => Math.min(hi, Math.max(lo, v));
+  const has = (c) => edge.includes(c);
+  const size = (v) => Math.min(3, Math.max(MIN, v));
+  let w = size(l0.w + (has('r') ? dx : has('l') ? -dx : 0));
+  let h = size(l0.h + (has('b') ? dy : has('t') ? -dy : 0));
+  if (same && edge.length === 2) {
+    const k = Math.min(3 / l0.w, 3 / l0.h, Math.max(w / l0.w, h / l0.h, MIN / Math.min(l0.w, l0.h)));
+    w = l0.w * k;
+    h = l0.h * k;
+  }
+  const out = {};
+  if (has('l') || has('r')) Object.assign(out, { w: r3(w), x: r3(lim(l0.x + ((has('r') ? 1 : -1) * (w - l0.w)) / 2)) });
+  if (has('t') || has('b')) Object.assign(out, { h: r3(h), y: r3(lim(l0.y + ((has('b') ? 1 : -1) * (h - l0.h)) / 2)) });
+  return out;
+}
+
 // contorno de la forma en una caja de 100 × 100
-const outlinePath = (l) => {
+export const outlinePath = (l) => {
   if (l.kind !== 'text' && l.kind !== 'group' && l.shape === 'circle') return 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z';
   const pts = POLY[l.kind === 'text' || l.kind === 'group' ? 'rect' : l.shape];
   return 'M' + pts.map(([x, y]) => `${x * 100} ${y * 100}`).join('L') + 'Z';

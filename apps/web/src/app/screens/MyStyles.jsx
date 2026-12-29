@@ -12,12 +12,14 @@ import { useViewState } from '../viewstate.js';
 import { api, authCode } from '../api.js';
 import { styleOf } from '../convert.js';
 import { useApp } from '../ctx.js';
+import { useShell } from '../desk.js';
 import { go } from '../router.js';
 import { uploadBlob } from '../upload.js';
 import { StyleShow } from '../StyleShow.jsx';
 import { loadVersion } from '../SaveSheet.jsx';
-import { Seg, BottomNav, StyleTile, Loading, ErrorNote, Sheet, I } from '../ui.jsx';
-import { fontFace } from '../fonts.js';
+import { Seg, TopBar, BottomNav, StyleTile, Loading, ErrorNote, Sheet, I } from '../ui.jsx';
+import { fontStack } from '@soulnet/model/constants';
+import { registerFonts } from '../../render/fontreg.js';
 import { learnStyle } from '../../search/names.js';
 
 // si la sesión venció: al volver a entrar se sigue acá (y lo que no se llegó a ver se pide de nuevo); si no, a Inicio
@@ -114,8 +116,8 @@ function Styles() {
   );
 }
 
-// Fuentes: el catálogo global y las fuentes guardadas de cada usuario. Se pueden agregar fuentes nuevas.
-// TODO(producto): falta definir en CLAUDE.md cómo un estilo usa una fuente agregada (hoy `font` es una lista cerrada).
+// Fuentes: el catálogo global y las fuentes guardadas de cada usuario, que se pueden usar en los estilos y al escribir. Se
+// pueden agregar fuentes nuevas.
 function Fonts() {
   const app = useApp();
   const { fail } = app;
@@ -126,7 +128,7 @@ function Fonts() {
   const load = useCallback(async () => {
     try {
       const [a, m] = await Promise.all([api.fonts(), api.myFonts()]);
-      a.forEach(fontFace);
+      registerFonts(a);
       setAll(a);
       setMine(new Set(m.map((f) => f.id)));
       setErr(null);
@@ -167,7 +169,7 @@ function Fonts() {
   if (!all) return <Loading />;
   return (
     <>
-      <p className="gp">Tus fuentes guardadas, aparte de las que usan tus estilos. Las fuentes no tienen versiones.</p>
+      <p className="gp">Las que guardás aparecen al elegir una tipografía en tus estilos y al escribir un post. Las fuentes no tienen versiones.</p>
       <label className="gcard gnew">
         <span className="gnew-i" aria-hidden="true">+</span>
         <span className="gstyle-t"><b>Agregar una fuente</b><span>WOFF2, WOFF, TTF u OTF</span></span>
@@ -176,7 +178,7 @@ function Fonts() {
       <div className="gfonts" role="list">
         {all.map((f) => (
           <div key={f.id} role="listitem" className="gfont">
-            <span className="gfont-t"><b style={{ fontFamily: `'${f.family}', system-ui` }}>{f.name}</b><small>{f.file ? 'Agregada por un usuario' : 'Del catálogo inicial'}</small></span>
+            <span className="gfont-t"><b style={{ fontFamily: fontStack(f.id) }}>{f.name}</b><small>{f.file ? 'Agregada por un usuario' : 'Del catálogo inicial'}</small></span>
             <button type="button" className={'gbtn sm' + (mine.has(f.id) ? ' on' : '')} aria-pressed={mine.has(f.id) ? 'true' : 'false'} onClick={() => toggle(f)}>
               {mine.has(f.id) ? 'Guardada' : 'Guardar'}
             </button>
@@ -203,23 +205,27 @@ function Fonts() {
 export default function MyStyles() {
   const { me } = useApp();
   const page = useRef(null);
+  const { on: wide } = useShell();
   // al volver a esta entrada del historial (o al cerrar la pantalla de creación): la pestaña y dónde estaba
   const saved = useViewState(() => ({ myStylesPage: { tab, top: page.current ? page.current.scrollTop : 0 } }));
   const back = saved && saved.myStylesPage;
   const [tab, setTab] = useState(back ? back.tab : 'estilos');
   // lo de adentro ya volvió con lo que tenía, así que se puede volver al mismo lugar enseguida
   useLayoutEffect(() => { if (back && page.current) page.current.scrollTop = back.top; }, []);
+  const tabs = <Seg items={[['estilos', 'Estilos'], ['fuentes', 'Fuentes']]} value={tab} onChange={setTab} label="Biblioteca" />;
   return (
     <div className="scr gpage">
       <div className="gpage-in" ref={page}>
-        <div className="gpage-h">
-          <h1>Mis estilos</h1>
-          <Seg items={[['estilos', 'Estilos'], ['fuentes', 'Fuentes']]} value={tab} onChange={setTab} label="Biblioteca" />
+        <div className="gpage-c">
+          <div className="gpage-h">
+            <h1>Mis estilos</h1>
+            {!wide && tabs}
+          </div>
+          {tab === 'estilos' ? <Styles /> : <Fonts />}
         </div>
-        {tab === 'estilos' ? <Styles /> : <Fonts />}
       </div>
+      {wide && <TopBar>{tabs}</TopBar>}
       <BottomNav me={me} at="styles" />
     </div>
   );
 }
-

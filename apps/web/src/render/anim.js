@@ -6,11 +6,21 @@
 const reduceMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
 // sets: [{ list: animaciones, p: avance del post, w: peso (para mezclar dos durante la transformación del fondo) }]
+// Girar (spin) y Arcoíris (rainbow) son ángulos que crecen sin límite con el tiempo. Al mezclar los de dos posts
+// (la transformación del Fondo) no se multiplican por el peso, porque el ángulo acumulado desde que se abrió la página
+// daría decenas de vueltas en un tramo corto de scroll: se mezclan como direcciones (la suma de los vectores de cada post,
+// con su peso), así pasa de un ángulo al otro por el camino más corto. Con un solo post, el ángulo es el de siempre.
 export function animOut(sets, t) {
   const o = { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, op: 1, hue: 0 };
   // con "reducir movimiento", las animaciones del usuario no se reproducen (las fijas sí: son el paso entre posts)
   if (reduceMotion.matches) return o;
+  let rx = 0;
+  let ry = 0;
+  let hx = 0;
+  let hy = 0;
   for (const { list, p, w } of sets) {
+    let turns = 0; // vueltas de spin de este post
+    let hueTurns = 0; // y de rainbow
     for (const a of list || []) {
       const v = (a.by === 'scroll' ? 0 : t / a.per) + (a.by === 'time' ? 0 : (p * a.cyc) / 2);
       const S = Math.sin(2 * Math.PI * v);
@@ -23,13 +33,19 @@ export function animOut(sets, t) {
         case 'pulse': { const k = 1 + S * m * 0.3; o.sx *= k; o.sy *= k; break; }
         case 'stretch': o.sx *= 1 + S * m * 0.3; o.sy *= 1 - S * m * 0.3; break;
         case 'rock': o.rot += S * m * 30; break;
-        case 'spin': o.rot += 360 * v * w; break;
+        case 'spin': turns += v; break;
         case 'blink': o.op *= 1 - (m * (1 - C)) / 2; break;
-        case 'rainbow': o.hue += 360 * v * w; break;
+        case 'rainbow': hueTurns += v; break;
         default: break;
       }
     }
+    rx += w * Math.cos(2 * Math.PI * turns);
+    ry += w * Math.sin(2 * Math.PI * turns);
+    hx += w * Math.cos(2 * Math.PI * hueTurns);
+    hy += w * Math.sin(2 * Math.PI * hueTurns);
   }
+  if (ry || rx < 0) o.rot += (Math.atan2(ry, rx) * 180) / Math.PI;
+  if (hy || hx < 0) o.hue += ((Math.atan2(hy, hx) * 180) / Math.PI + 360) % 360;
   return o;
 }
 
@@ -42,6 +58,11 @@ export function applyAnim(g, el, o, baseOp = 1) {
   const hue = o.hue ? `hue-rotate(${(o.hue % 360).toFixed(1)}deg)` : '';
   if (el && el.style.filter !== hue) el.style.filter = hue;
 }
+
+// Lo animado va en su propia capa del navegador: moverlo no vuelve a pintar lo que tiene alrededor.
+// Lo que crece o se achica se vuelve a dibujar a su tamaño, para que no se vea borroso; en una pantalla densa no hace falta.
+const grows = (a) => a.fx === 'pulse' || a.fx === 'stretch';
+export const layerHint = (sets) => ((window.devicePixelRatio || 1) < 2 && sets.some((x) => (x.list || []).some(grows)) ? 'opacity' : 'transform, opacity');
 
 // ---------- avance del scroll de un post ----------
 let stage = null;
@@ -62,12 +83,23 @@ export function stageArea(el = stage, view = el === stage ? stageView : null) {
 // centro; lo pone la feed al deslizar.
 const profP = new WeakMap();
 export const setProfileP = (slot, p) => { profP.set(slot, p); };
-export function slotP(slot) {
-  if (!stage || !slot) return 0;
-  if (profP.has(slot)) return profP.get(slot);
-  const r = stageArea();
-  const q = slot.getBoundingClientRect();
-  return Math.max(-1, Math.min(1, (r.top + r.height / 2 - (q.top + q.height / 2)) / (r.height / 2 + q.height / 2)));
+export const slotP = (slot) => slotsP([slot])[0];
+// Los de varios posts de una vez: se miden todos juntos, antes de escribir nada (medir y escribir de a uno obliga al
+// navegador a recalcular la página entera por cada post, en cada cuadro).
+export function slotsP(slots) {
+  const r = stage && slots.length ? stageArea() : null;
+  return slots.map((slot) => {
+    if (!stage || !slot) return 0;
+    if (profP.has(slot)) return profP.get(slot);
+    const q = slot.getBoundingClientRect();
+    return Math.max(-1, Math.min(1, (r.top + r.height / 2 - (q.top + q.height / 2)) / (r.height / 2 + q.height / 2)));
+  });
+}
+// Lo que la feed le pone a cada post al deslizar: cuánto se ve lo de Alrededor (--aw) y el enfoque (--focus). Solo se
+// escribe si cambió: los posts lejos del centro quedan igual de un cuadro al otro.
+export function setSlotVars(slot, aw, focus) {
+  const v = [aw.toFixed(3), focus.toFixed(3)];
+  ['--aw', '--focus'].forEach((k, i) => { if (slot.style.getPropertyValue(k) !== v[i]) slot.style.setProperty(k, v[i]); });
 }
 
 // ---------- un solo bucle para todo lo animado ----------
@@ -78,16 +110,33 @@ let feedOn = false;
 let feedUntil = 0; // se repinta el fondo en cada cuadro hasta este momento (al transformarse entre vistas)
 let feedKeep = null; // y mientras esto diga que sí (una transformación entre vistas en curso)
 
+// Los posts que están fuera de la pantalla no se animan (con media pantalla de margen, para que al llegar ya estén listos)
+const isNear = (slot) => {
+  const q = slot.getBoundingClientRect();
+  const m = window.innerHeight / 2;
+  return q.bottom > -m && q.top < window.innerHeight + m;
+};
+
 function tick() {
   raf = 0;
   const t = performance.now() / 1000;
-  const pc = new Map();
+  const on = new Set(); // los posts con algo animado, si se ven
   for (const [g, a] of reg) {
     if (!g.isConnected) { reg.delete(g); continue; }
     if (!a.slot || !a.slot.isConnected) a.slot = g.closest('.slot');
-    if (!a.slot) continue;
-    if (!pc.has(a.slot)) pc.set(a.slot, slotP(a.slot));
-    applyAnim(g, a.el, animOut([{ list: a.list, p: pc.get(a.slot), w: 1 }], t));
+    if (a.slot) on.add(a.slot);
+  }
+  const ps = slotsP([...on]);
+  const pc = new Map([...on].map((s, i) => [s, { p: ps[i], near: isNear(s) }]));
+  for (const [g, a] of reg) {
+    const q = a.slot && pc.get(a.slot);
+    if (!q) continue;
+    if (a.near !== q.near) {
+      a.near = q.near;
+      g.style.willChange = q.near ? layerHint([a]) : '';
+      if (a.el) a.el.style.willChange = q.near && a.list.some((x) => x.fx === 'rainbow') ? 'filter' : '';
+    }
+    if (q.near) applyAnim(g, a.el, animOut([{ list: a.list, p: q.p, w: 1 }], t));
   }
   const forced = performance.now() < feedUntil + 50 || !!(feedKeep && feedKeep());
   if ((feedOn || forced) && feedTick) feedTick();
@@ -111,7 +160,8 @@ export function unregister(g) {
   reg.delete(g);
   g.style.transform = '';
   g.style.opacity = '';
-  if (a.el) a.el.style.filter = '';
+  g.style.willChange = '';
+  if (a.el) a.el.style.filter = a.el.style.willChange = '';
 }
 
 // el fondo de la feed se repinta en cada cuadro mientras tenga algo animado

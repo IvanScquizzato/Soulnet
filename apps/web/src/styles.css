@@ -23,6 +23,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 /* vista previa */
 .wrap{position:relative;flex:1}
+.dfr{position:absolute;inset:0}
 .stage{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .fbg{position:absolute;inset:0;overflow:hidden;background:var(--mat)}
 .fhov{position:absolute;inset:0;display:none;pointer-events:none;z-index:4}
@@ -33,7 +34,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .note{width:fit-content;margin:0;padding:3px 10px;border-radius:12px;background:rgba(0,0,0,.55);color:#fff;font-size:13px}
 .slot{position:relative;isolation:isolate}
 /* elementos "alrededor": siguen al post y pueden salir de sus bordes; la feed les da la opacidad (--aw) */
-.aw{position:absolute;inset:0;pointer-events:none;opacity:var(--aw,1)}
+.aw{position:absolute;inset:0;pointer-events:none;opacity:var(--aw,1);will-change:opacity}
 .post{isolation:isolate}.post>.bgw{z-index:1}.post>.ph,.post>.pb{z-index:3}
 /* los botones del pie siempre adelante: encima de todo lo del post, también de la capa del borde en "Encima de todo" (5) y de
    lo de Alrededor que va delante (4). En el editor se ven igual pero no funcionan: el toque elige lo que está debajo. */
@@ -188,7 +189,7 @@ pre{margin:0;max-height:46dvh;overflow:auto;background:var(--soft);padding:12px;
 @media(prefers-reduced-motion:reduce){.post,.ctl{transition:none}}
 
 /* enfoque en la feed: los posts que se alejan del centro se desvanecen (la feed pone --focus) */
-.slot{opacity:var(--focus,1)}
+.slot{opacity:var(--focus,1);will-change:opacity}
 
 /* contorno de la forma elegida (también triángulos, estrellas, etc.) */
 .fhov .ol,.hov .ol{border:0;box-shadow:none}

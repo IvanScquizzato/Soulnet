@@ -1,8 +1,6 @@
 // Tipografías: un catálogo global de fuentes. Las 13 familias iniciales vienen del modelo (FONTS); los usuarios
 // pueden agregar fuentes nuevas (con su archivo) sin que se registre quién las agregó. Cada usuario tiene además
-// sus fuentes guardadas. Las fuentes no tienen versiones.
-// TODO(producto): hoy los estilos solo aceptan las 13 familias del modelo (`font` es una lista cerrada en clean());
-// falta definir en CLAUDE.md cómo un estilo usa una fuente agregada por un usuario.
+// sus fuentes guardadas. Las fuentes no tienen versiones. Un estilo puede usar cualquiera del catálogo, por su id (text.ts).
 import { Body, Controller, Delete, Get, HttpCode, NotFoundException, OnApplicationBootstrap, Param, Post, Put } from '@nestjs/common';
 import { FONTS } from '@soulnet/model';
 import { z } from 'zod';

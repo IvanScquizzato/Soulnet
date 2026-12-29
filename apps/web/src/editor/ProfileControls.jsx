@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { HEX, LAYOUTS, SHAPES, SWATCHES } from '@soulnet/model/constants';
 import { autoOn, contrastDot, contrastLabel, followLook, refColor, tabColors } from '@soulnet/model/color';
 import { clipOf } from '@soulnet/model/shapes';
-import { Row, TsChip, useNativeChange } from './bits.jsx';
+import { HexField, Row, TsChip, useNativeChange } from './bits.jsx';
 
 const LAYOUT_HINT = {
   side: 'Avatar a la izquierda, nombre y @usuario a su lado y el botón a la derecha.',
@@ -47,7 +47,7 @@ function KeyShapes({ c, ctx }) {
   return (
     <div className="grp">
       <div className="lbl"><span>Forma</span></div>
-      <Row>
+      <Row className="row shrow">
         {SHAPES.map(([id, name]) => (
           <button key={id} type="button" className="tile" aria-label={'Forma ' + name} aria-pressed={ctx.s[c.k] === id ? 'true' : 'false'} onClick={() => ctx.setMany({ [c.k]: id })}>
             <div className="shtile"><i style={{ clipPath: clipOf(id), background: 'var(--ink)' }} /></div>
@@ -100,6 +100,7 @@ function RefSwatch({ c, ctx }) {
           </button>
         ))}
       </Row>
+      {ctx.desk && <HexField value={v} label={(c.targets.find(([k]) => k === tgt) || c.targets[0])[1]} onChange={(x) => ctx.setMany({ [tgt]: x })} />}
       {r !== null && (
         <div className="ct">
           <i style={{ background: contrastDot(r) }} />
@@ -129,6 +130,15 @@ function NameTs({ ctx }) {
 function Parts({ c, ctx, Control }) {
   const [at, setAt] = useState(c.items[0][0]);
   const cur = c.items.find(([id]) => id === at) || c.items[0];
+  // en escritorio, todos a la vista
+  if (ctx.desk) {
+    return c.items.map(([id, name, list]) => (
+      <div key={id} className="dsub">
+        {(list.length > 1 || list[0].t !== 'range') && <p className="dsub-t">{name}</p>}
+        {list.map((x, i) => <Control key={i} c={x} ctx={ctx} />)}
+      </div>
+    ));
+  }
   return (
     <>
       <div className="grp">

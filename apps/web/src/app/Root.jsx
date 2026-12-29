@@ -1,21 +1,23 @@
 // La aplicación: sesión (useSession.js, Enter.jsx), rutas, la hoja de Estilo y la pantalla de creación abierta desde Mis estilos
 // (modificar un estilo o crear uno), conectados a la API. Publicar un post o una respuesta es otra cosa: elegir un estilo,
 // escribir y publicar (screens/NewPost.jsx); desde ahí, "Nuevo" lleva a crear un estilo y vuelve a escribir.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { clean } from '@soulnet/model/clean';
 import { asType } from '@soulnet/model/profile';
 import Editor from '../App.jsx';
 import { cleanProfile } from '../editor/tools.js';
-import { registerFonts } from '../render/fontreg.js';
+import { loadFonts } from '../render/fontreg.js';
 import { api } from './api.js';
 import { asSample, bioOf, profileUser, styleOf, toPost } from './convert.js';
 import { AppCtx } from './ctx.js';
+import { NO_SHELL, ShellCtx, useDesk } from './desk.js';
 import { ref } from './files.js';
 import { forgetUser, returned, takeDraft } from './enter.js';
 import { LoginSheet, NameScreen } from './Enter.jsx';
 import useSession from './useSession.js';
 import { useRoute, go, replace, parse, editorOnTop, pushEditor } from './router.js';
 import { cache, clearCache, feedPreview } from './store.js';
+import { Backdrop, SideNav, SidePanel } from './Shell.jsx';
 import StyleSheet, { versionLabel } from './StyleSheet.jsx';
 import SaveSheet, { ProfileSheet, saveStyleDoc, loadLib, loadVersion, nextName, forgetVersions } from './SaveSheet.jsx';
 import { ensureFile } from './upload.js';
@@ -133,7 +135,7 @@ export default function Root() {
     if (w) gate(w);
   }, [blocked, section, route, gate, enter.ui]);
   // el catálogo de fuentes: las agregadas por usuarios se cargan para poder ver el texto que las usa
-  useEffect(() => { api.fonts().then(registerFonts).catch(() => {}); }, []);
+  useEffect(() => { loadFonts().catch(() => {}); }, []);
 
   // ---------- la pantalla de creación en el historial ----------
   // Mientras está abierta tiene su propia entrada (con la misma dirección): Atrás la cierra sin guardar. Al guardar se
@@ -154,7 +156,7 @@ export default function Root() {
       leaving.current = false;
       guard.current = null;
       const close = () => { setFlow(null); setSheet(null); setAsk(false); };
-      if (flowRef.current) vt(close, 'down'); else close();
+      if (flowRef.current) vt(close, 'down', { flat: true }); else close();
       const f = after.current;
       after.current = null;
       if (f) f();
@@ -184,10 +186,15 @@ export default function Root() {
     setSheet(null);
     const k = flowKey.current;
     const preview = type === 'profile' ? [null, ...posts.filter((p) => !p.deleted).slice(0, 4).map(asSample)] : feedPreview();
-    vt(() => setFlow({ base: base || null, type, user, put, lib: null, preview, key: k }), 'up');
-    // tus estilos, para elegir en Estilos → Mis estilos qué versión se modifica
-    loadLib(base).then((lib) => setFlow((f) => (f && f.key === k ? { ...f, lib } : f))).catch(() => {});
+    vt(() => setFlow({ base: base || null, type, user, put, lib: null, preview, key: k }), 'up', { flat: true });
   }, []);
+  // tus estilos, para elegir en Estilos → Mis estilos qué versión se modifica. Se piden con la pantalla ya abierta: si
+  // llegaran antes (la transición la abre un cuadro después), no tendrían dónde ir
+  const flowId = flow ? flow.key : 0;
+  useEffect(() => {
+    if (!flowId) return;
+    loadLib(flow.base).then((lib) => setFlow((f) => (f && f.key === flowId ? { ...f, lib } : f))).catch(() => {});
+  }, [flowId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // el editor de perfil: tu perfil y tus primeros posts (los que ya se vieron, o se piden)
   const opening = useRef(false);
@@ -291,18 +298,35 @@ export default function Root() {
     search: (p) => { setStyleFor(null); startSearch(p); },
   }), [me, epoch, loadMe, gate, fail, resumed, logout, intent, draft, toast, design, editProfile, designProfile, useInProfile, profTick]);
 
+  // ---------- escritorio: los menús a los costados (Shell.jsx) ----------
+  // Nuevo post y la pantalla de creación se abren sin ellos.
+  const { on: desk } = useDesk();
+  const [topEl, setTop] = useState(null);
+  const [bodyEl, setBody] = useState(null);
+  const shellOn = desk && !flow && section !== 'nuevo';
+  const shell = useMemo(() => (shellOn ? { on: true, top: topEl, body: bodyEl } : NO_SHELL), [shellOn, topEl, bodyEl]);
+  // la hoja de Estilo del panel no tapa lo demás: al cambiar de vista, se cierra
+  useLayoutEffect(() => { if (desk) setStyleFor(null); }, [route.vk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const at = section === '' ? 'home' : section === 'buscar' ? 'search' : section === 'estilos' ? 'styles' : section === 'u' && me && route.parts[1] === me.username ? 'me' : null;
+
   let screen;
   const [a, b] = route.parts;
   // Mis estilos y Nuevo post necesitan saber quién sos; lo demás se abre sin esperar
   const waitMe = bootError
-    ? <div className="scr gpage"><div className="gpage-in"><ErrorNote error={bootError} onRetry={() => loadMe().catch(() => {})} /></div></div>
+    ? <div className="scr gpage"><div className="gpage-in"><div className="gpage-c"><ErrorNote error={bootError} onRetry={() => loadMe().catch(() => {})} /></div></div></div>
     : <div className="scr gpage"><Loading /></div>;
   if (a === 'post' && b) screen = <Thread key={b + '|' + (route.query.first || '')} id={b} first={route.query.first || null} />;
   else if (a === 'u' && b) screen = <Profile key={b} username={b} />;
   else if (a === 'buscar') screen = <Search key={route.vk} query={route.query} />;
   else if (a === 'estilos') screen = who ? <MyStyles /> : waitMe;
-  else if (a === 'nuevo') screen = !who && !draft ? waitMe : <NewPost key={route.path + JSON.stringify(route.query)} query={route.query} />;
-  else screen = <Home />;
+  else if (a === 'nuevo') {
+    screen = !who && !draft ? waitMe : (
+      <>
+        {desk ? <Backdrop /> : null}
+        <NewPost key={route.path + JSON.stringify(route.query)} query={route.query} />
+      </>
+    );
+  } else screen = <Home />;
 
   let editor = null;
   if (flow) {
@@ -333,7 +357,15 @@ export default function Root() {
 
   return (
     <AppCtx.Provider value={ctx}>
-      {editor || screen}
+      <ShellCtx.Provider value={shell}>
+        {shellOn && <SideNav me={me} at={at} />}
+        {editor || screen}
+        {shellOn && (
+          <SidePanel setTop={setTop} setBody={setBody}>
+            {styleFor && <StyleSheet key={(styleFor.id || '') + (styleFor.version && styleFor.version.id)} p={styleFor} onClose={() => setStyleFor(null)} inPanel />}
+          </SidePanel>
+        )}
+      </ShellCtx.Provider>
       {editor && sheet && (flow.put
         ? <ProfileSheet doc={sheet.doc} initial={nextName(flow.lib)} busy={busy} onSave={(n, vn) => saveProfile(sheet.doc, n, vn)} onClose={() => setSheet(null)} />
         : <SaveSheet base={sheet.doc.base} type={flow.type} initial={flow.type === 'profile' ? nextName(flow.lib) : ''} busy={busy} onSave={(n, vn) => saveStyle(sheet.doc, n, vn)} onClose={() => setSheet(null)} />
@@ -348,7 +380,7 @@ export default function Root() {
           </div>
         </Sheet>
       )}
-      {!editor && styleFor && <StyleSheet p={styleFor} onClose={() => setStyleFor(null)} />}
+      {!editor && !shellOn && styleFor && <StyleSheet p={styleFor} onClose={() => setStyleFor(null)} />}
       {putAsk && (
         <Sheet label="Usar en mi perfil" onClose={() => setPutAsk(null)}>
           <h2 className="gh2">¿Usar {putAsk.styleName} · v{putAsk.number} en tu perfil?</h2>

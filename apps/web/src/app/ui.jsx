@@ -2,6 +2,7 @@
 // flotan arriba y abajo, el post con su pie (siempre las mismas acciones, en el mismo orden), hojas y muestras de estilo.
 // Todo lo que no pertenece al post va en la fuente de la aplicación (Inter).
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { fontStack } from '@soulnet/model/constants';
 import { bgHex } from '@soulnet/model/color';
 import { PostCard, AroundBehind } from '../components/Post.jsx';
@@ -12,6 +13,7 @@ import { markSectionNav } from './viewstate.js';
 import { fmtCount, handleOf } from './convert.js';
 import { setHero } from './vt.js';
 import { useApp } from './ctx.js';
+import { useDesk, useShell } from './desk.js';
 import { peek } from './store.js';
 import { ref, src, useFiles } from './files.js';
 import { clearSearch } from '../search/state.js';
@@ -51,14 +53,18 @@ export function Avatar({ user, color = '#6b47ff', size = 28 }) {
 }
 
 // Barra superior: pastilla de vidrio. `left`/`right`: botones; `children`: el centro.
+// En escritorio va arriba del panel de la vista (Shell.jsx).
 export function TopBar({ left, right, children }) {
-  return (
-    <header className="gbar gtop">
+  const shell = useShell();
+  const bar = (
+    <header className={'gbar ' + (shell.on ? 'dbar' : 'gtop')}>
       <div className="gside">{left}</div>
       <div className="gmid">{children}</div>
       <div className="gside r">{right}</div>
     </header>
   );
+  if (!shell.on) return bar;
+  return shell.top && createPortal(bar, shell.top);
 }
 
 export const BackBtn = ({ label = 'Volver', onClick }) => (
@@ -86,15 +92,21 @@ export function Seg({ items, value, onChange, label, wide }) {
 // Barra inferior: Inicio, Buscar, Mis estilos y Perfil y, aparte, a la derecha, el "+" para publicar. No hay sección para
 // explorar. Tocar Buscar estando en Buscar vuelve a Buscar vacío.
 // Sin cuenta es la misma: Mis estilos, Perfil y "+" piden entrar, sin cambiar de sección.
-export function BottomNav({ me, at }) {
+export function useNav(me) {
   const { gate } = useApp();
   // cada sección arranca como se la dejó la última vez (viewstate.js)
-  const nav = (path, action) => (e) => {
+  return (path, action) => (e) => {
     if (action && !me) { e.preventDefault(); gate(action); return; }
     if (path && parse().path !== path) markSectionNav();
     else if (path === '/buscar') clearSearch();
   };
+}
+// (en escritorio es la barra de la izquierda: Shell.jsx)
+export function BottomNav({ me, at }) {
+  const shell = useShell();
+  const nav = useNav(me);
   const mine = me ? '/u/' + me.username : '/';
+  if (shell.on) return null;
   return (
     <>
       <nav className="gbar gnav" aria-label="Principal">
@@ -202,7 +214,9 @@ export function StyleTile({ s, size = 56, label = 'Aa', ring }) {
 // Hoja inferior oscura con fondo que se toca para cerrar. Escape también la cierra.
 // El foco va a la hoja una sola vez, al abrirse (si se volviera a enfocar en cada cambio, un campo de texto de la hoja
 // perdería el foco con cada letra), salvo que ya lo tenga algo de adentro (un campo con autoFocus).
+// En escritorio es un diálogo centrado, con un "×" (app/desk.css).
 export function Sheet({ onClose, label, children, tall }) {
+  const { on: desk } = useDesk();
   const ref = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -216,15 +230,29 @@ export function Sheet({ onClose, label, children, tall }) {
   return (
     <div className="gsheet" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className={'gsheet-in' + (tall ? ' tall' : '')} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} ref={ref}>
-        <button type="button" className="ghandle" aria-label="Cerrar" onClick={onClose}><i /></button>
+        <button type="button" className="ghandle" aria-label="Cerrar" onClick={onClose}>{desk ? I.close : <i />}</button>
         {children}
       </section>
     </div>
   );
 }
 
-// Menú chico de "Más opciones"
+// Menú chico de "Más opciones". En escritorio, un diálogo centrado.
 export function MoreMenu({ items, onClose }) {
+  const { on } = useDesk();
+  if (!on) return <Menu items={items} onClose={onClose} />;
+  return (
+    <Sheet label="Más opciones" onClose={onClose}>
+      <h2 className="gh2">Más opciones</h2>
+      <div className="gmenu-d">
+        {items.map(([label, fn, danger]) => (
+          <button key={label} type="button" className={'gbtn' + (danger ? ' no' : '')} onClick={() => { onClose(); fn(); }}>{label}</button>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+function Menu({ items, onClose }) {
   const ref = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;

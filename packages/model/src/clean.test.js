@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { clean, cleanRuns, cleanAssets, cleanLayer, DEF } from './clean.js';
-import { STYLE_VERSION, MAX_LEN } from './constants.js';
+import { clean, cleanRuns, cleanAssets, cleanLayer, userFonts, keepFonts, DEF } from './clean.js';
+import { STYLE_VERSION, MAX_LEN, fontStack, fontSize } from './constants.js';
 import { PRESETS, PALS, withPalette, palOn, surprise } from './presets.js';
 import { insertAt, applyRange, applyFont, dropStyle, styleAt } from './runs.js';
 
@@ -351,5 +351,40 @@ describe('clean(): tipografía del nombre (nameFont)', () => {
     expect(clean({ nameFont: 'Comic Sans' }).nameFont).toBe('base');
     expect(clean({ nameFont: 3 }).nameFont).toBe('base');
     expect(clean({ nameFont: '#ffffff' }).nameFont).toBe('base');
+  });
+});
+
+describe('fuentes agregadas por usuarios', () => {
+  const U = 'cmx2ae33t000hacvedgp939p0';
+  const V = 'cmx2ae33t000hacvedgp939p1';
+  const all = { font: U, nameFont: U, textStyles: [{ id: 't1', name: 'a', font: V }, { id: 't2', name: 'b', font: 'caveat' }] };
+  it('valen en Base, en el nombre, en los estilos de texto y en las pestañas', () => {
+    const s = clean(all);
+    expect(s).toMatchObject({ font: U, nameFont: U });
+    expect(s.textStyles.map((t) => t.font)).toEqual([V, 'caveat']);
+    expect(clean({ type: 'profile', tabFont: U }).tabFont).toBe(U);
+    expect(clean(s)).toEqual(s);
+  });
+  it('un id mal formado se descarta', () => {
+    for (const f of ['papyrus', 'C' + U.slice(1), U + "';}", U + '\n', 'c123', 'c' + 'a'.repeat(40), '__proto__', 'constructor', {}, [U]]) {
+      const s = clean({ font: f, nameFont: f, textStyles: [{ id: 't1', font: f }] });
+      expect([s.font, s.nameFont, s.textStyles[0].font]).toEqual(['inter', 'base', 'base']);
+      expect(clean({ type: 'profile', tabFont: f }).tabFont).toBe('app');
+    }
+  });
+  it('su pila CSS sale del id; lo desconocido se ve en Inter', () => {
+    expect(fontStack(U)).toBe(`'f-${U}',system-ui,sans-serif`);
+    expect(fontStack('constructor')).toBe(fontStack('inter'));
+    expect(fontSize(U)).toBe(fontSize('inter'));
+  });
+  it('userFonts las junta sin repetir; keepFonts saca las que no existen', () => {
+    const s = clean(all);
+    expect(userFonts(s)).toEqual([U, V]);
+    expect(userFonts(clean(null))).toEqual([]);
+    expect(keepFonts(s, new Set([U, V]))).toBe(s);
+    const x = keepFonts(s, new Set([V]));
+    expect([x.font, x.nameFont, ...x.textStyles.map((t) => t.font)]).toEqual(['inter', 'base', V, 'caveat']);
+    const p = keepFonts(clean({ type: 'profile', tabFont: U, textStyles: [{ id: 't1', font: V }] }), new Set());
+    expect([p.type, p.tabFont, p.textStyles[0].font]).toEqual(['profile', 'app', 'base']);
   });
 });

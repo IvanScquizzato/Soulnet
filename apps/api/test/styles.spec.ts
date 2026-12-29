@@ -29,6 +29,21 @@ describe('crear un estilo', () => {
     expect(v.data.version).toBeDefined();
   });
 
+  it('acepta una fuente agregada por un usuario, guardada o no; una que no existe queda en su valor por defecto', async () => {
+    const a = await user(c, 'ana');
+    const b = await user(c, 'beto');
+    const file = await upload(c, a, 'font', 'font/woff2', png(32));
+    const f = (await as(c, a).post('/fonts', { name: 'Mía', family: 'Mia', fileId: file })).body.id;
+    const gone = 'c' + 'z'.repeat(24);
+    const data = styleData({ font: f, nameFont: gone, textStyles: [{ id: 't1', name: 'Uno', font: f }, { id: 't2', name: 'Dos', font: gone }] });
+    const s = await newStyle(c, b, { data });
+    const v = (await as(c, b).get(`/styles/${s.id}/versions/1`)).body;
+    expect(v.data).toMatchObject({ font: f, nameFont: 'base' });
+    expect(v.data.textStyles.map((t: any) => t.font)).toEqual([f, 'base']);
+    const p = await as(c, b).post(`/styles/${s.id}/versions`, { basedOn: 1, data: { type: 'profile', font: gone, tabFont: f } });
+    expect(p.body.data).toMatchObject({ type: 'profile', font: 'inter', tabFont: f });
+  });
+
   it('guarda solo las imágenes que usan sus elementos, y tienen que ser imágenes listas', async () => {
     const a = await user(c, 'ana');
     const img = await upload(c, a, 'image', 'image/png', png(), { width: 4, height: 4 });

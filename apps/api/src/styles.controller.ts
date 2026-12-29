@@ -21,12 +21,13 @@ import {
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { ASSET_ID, clean } from '@soulnet/model';
+import { ASSET_ID } from '@soulnet/model';
 import { Me, Public } from './auth.js';
 import { readyFiles } from './files.controller.js';
 import { Prisma } from './generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
 import { lookOf } from './style-vectors.js';
+import { cleanStyle } from './text.js';
 import { Known, listResponse } from './versions.js';
 import { postSelect, postView, userSelect, userView, versionFullSelect, versionFullView, versionSelect, versionView, visibleTo } from './views.js';
 import { Page, PageQuery, Zod, page } from './zod.js';
@@ -170,9 +171,9 @@ export class StylesController {
 
   // ---------- auxiliares ----------
 
-  // Valida los datos del estilo con clean() (principio 2) y las imágenes que usan sus elementos.
+  // Valida los datos del estilo con clean() (principio 2), las fuentes agregadas y las imágenes que usan sus elementos.
   private async versionData(raw: unknown, imgs: Record<string, string> | undefined) {
-    const data = clean(raw);
+    const data = await cleanStyle(this.db, raw);
     const used = new Set(data.layers.filter((l: { kind: string }) => l.kind === 'image').map((l: { src: string }) => l.src));
     // solo se guardan las imágenes que algún elemento usa (si falta una, el cliente dibuja un recuadro gris)
     const pairs = Object.entries(imgs ?? {}).filter(([k]) => ASSET_ID.test(k) && used.has(k));

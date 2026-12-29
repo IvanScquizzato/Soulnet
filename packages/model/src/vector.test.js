@@ -12,6 +12,7 @@ const GRAY = { accent: '#808080', layers: [{ kind: 'fig', color: '#222222' }] };
 const styles = {
   'por defecto': {},
   'de cualquier cosa': null,
+  'con una fuente agregada': { font: 'cmx2ae33t000hacvedgp939p0' },
   'solo grises': GRAY,
   negro: { accent: '#000000', layers: [{ kind: 'fig', color: '#000000' }] },
   'sin figuras ni texturas': { layers: [{ kind: 'text', text: 'hola' }, { kind: 'image', src: 'a1' }] },

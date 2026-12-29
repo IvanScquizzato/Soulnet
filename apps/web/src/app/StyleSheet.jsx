@@ -4,40 +4,23 @@
 // con este estilo y los parecidos.
 // TODO(producto): pedido del usuario, todavía no está en CLAUDE.md (que describe la hoja con lo que trae el estilo, la
 // cantidad de posts de la versión y los botones Guardar estilo, Usar en un post y Ver versiones).
-import { useEffect, useState } from 'react';
-import { api } from './api.js';
+import { useState } from 'react';
 import { useApp } from './ctx.js';
 import { StyleShow } from './StyleShow.jsx';
+import { PanelSheet } from './Shell.jsx';
+import { useStyleInfo } from './styleinfo.js';
 import { learnStyle } from '../search/names.js';
 import { Sheet, I } from './ui.jsx';
 
 export { versionLabel } from './StyleShow.jsx';
 
-export default function StyleSheet({ p, onClose }) {
+// En escritorio se abre en el panel (Shell.jsx), debajo de las pastillas de arriba, en lugar de subir desde abajo.
+export default function StyleSheet({ p, onClose, inPanel }) {
   const app = useApp();
-  // la versión del post trae solo lo que no cambia (número, nombre, estilo); lo que sí cambia (el nombre del estilo,
-  // los autores, cuántos posts la usan, cuántos lo tienen guardado) se pide al abrir la hoja
+  // la versión del post trae solo lo que no cambia (número, nombre, estilo); lo que sí cambia se pide al abrir la hoja
   const v = p.version || {};
-  const [st, setSt] = useState(null);
+  const [st, toggle] = useStyleInfo(p);
   const [sel, setSel] = useState(v.number);
-  useEffect(() => {
-    if (!v.styleId) return undefined;
-    let off = false;
-    api.style(v.styleId).then((x) => { if (!off) setSt(x); }).catch((e) => app.toast(e.message));
-    return () => { off = true; };
-  }, [v.styleId, app.toast, app.epoch]);
-
-  const toggle = async () => {
-    if (!st) return;
-    const on = !st.savedByMe;
-    const pending = { do: 'saveStyle', id: st.id, post: p.id };
-    if (!app.gate(pending)) return;
-    setSt({ ...st, savedByMe: on, savedCount: st.savedCount + (on ? 1 : -1) });
-    try {
-      await (on ? api.saveStyle(st.id, p.id) : api.unsaveStyle(st.id)); // (desde un perfil no hay post)
-      app.toast(on ? 'Se guardó en Mis estilos.' : 'Ya no tenés este estilo.');
-    } catch (e) { setSt(st); app.fail(e, on ? pending : { do: 'enter' }); }
-  };
 
   // de una versión de perfil, también se puede usar en el perfil propio
   const ver = st && st.versions.find((x) => x.number === sel);
@@ -49,8 +32,9 @@ export default function StyleSheet({ p, onClose }) {
     if (st) learnStyle(st.id, st.name);
     app.search({ tab: prof ? 'perfiles' : 'posts', estilo: v.styleId });
   };
+  const Box = inPanel ? PanelSheet : Sheet;
   return (
-    <Sheet label={p.user ? 'Estilo del perfil' : 'Estilo del post'} onClose={onClose} tall>
+    <Box label={p.user ? 'Estilo del perfil' : 'Estilo del post'} onClose={onClose} tall>
       <StyleShow
         st={st} styleId={v.styleId} name={v.styleName} original={v.originalAuthor} tile={p.s}
         sel={sel} onSel={setSel} seed={v.number != null ? { n: v.number, s: p.s, assets: p.assets } : null} user={p.user}
@@ -67,6 +51,6 @@ export default function StyleSheet({ p, onClose }) {
           {st && st.savedByMe ? <>{I.check}Guardado</> : 'Guardar'}
         </button>
       </div>
-    </Sheet>
+    </Box>
   );
 }

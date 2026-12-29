@@ -83,7 +83,7 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap, s
 
   const onDown = (e) => {
     if (still || n < 2 || e.button > 0) return;
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), on: false, dx: 0 };
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), on: false, dx: 0, z: gv.current.getBoundingClientRect().width / gv.current.clientWidth || 1 };
   };
   const onMove = (e) => {
     const d = drag.current;
@@ -99,7 +99,7 @@ export default function Gallery({ items, s, srcOf, index, onIndex, noFocusTap, s
     }
     // resistencia en el primero y el último
     const edge = (i === 0 && dx > 0) || (i === n - 1 && dx < 0);
-    d.dx = edge ? dx * 0.35 : dx;
+    d.dx = (edge ? dx * 0.35 : dx) / d.z; // (en escritorio la columna va escalada)
     gt.current.style.transform = `translateX(calc(${-i * 100}% + ${d.dx.toFixed(1)}px))`;
   };
   const onEnd = (e) => {

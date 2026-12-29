@@ -36,7 +36,7 @@ const Page = forwardRef(function Page({ restore = null, onNearEnd, children }, r
       if (b && (!b.until || performance.now() < b.until)) {
         if (!b.until) b.until = performance.now() + 1000;
         const it = b.top === undefined && b.key ? el.querySelector(`[data-pid="${CSS.escape(b.key)}"]`) : null;
-        if (it) el.scrollTop += it.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - it.offsetHeight) / 2;
+        if (it) { const r = it.getBoundingClientRect(); el.scrollTop += r.top - el.getBoundingClientRect().top - (el.clientHeight - r.height) / 2; }
         else if (b.top) el.scrollTop = b.top;
       }
       check();

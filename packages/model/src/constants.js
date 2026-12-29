@@ -17,7 +17,14 @@ export const FONTS = [
   ['unbounded', 'Unbounded', 'Redonda', "'Unbounded',sans-serif", 18],
 ];
 export const FMAP = Object.fromEntries(FONTS.map((f) => [f[0], f]));
-export const fontStack = (id) => (FMAP[id] || FMAP.inter)[3];
+// Las que agregan los usuarios van por su id (el que les da el servidor). Se aceptan por su forma: si existen lo valida el
+// servidor al guardar. Su familia CSS sale del id, así el renderer no depende de que ya se haya cargado el catálogo.
+export const USER_FONT = /^c[a-z0-9]{20,39}$/;
+export const isFont = (id) => typeof id === 'string' && (Object.hasOwn(FMAP, id) || USER_FONT.test(id));
+export const fontFamily = (id) => 'f-' + id;
+export const fontStack = (id) => (Object.hasOwn(FMAP, id) ? FMAP[id][3] : USER_FONT.test(id) ? `'${fontFamily(id)}',system-ui,sans-serif` : FMAP.inter[3]);
+// el tamaño cómodo, en px (de las agregadas no se sabe: el de Inter)
+export const fontSize = (id) => (Object.hasOwn(FMAP, id) ? FMAP[id] : FMAP.inter)[4];
 
 export const TEX = [
   ['dots', 'Puntos'], ['grid', 'Cuadrícula'], ['stripes', 'Rayas'], ['checker', 'Cuadros'],
@@ -99,6 +106,7 @@ export const TAB_MARKS = [['fill', 'Relleno'], ['underline', 'Subrayado'], ['out
 // la barra de pestañas tiene un alto fijo: 4 px de margen y botones de 44
 export const TABS_H = 52;
 
+// (las tipografías, además, pueden ser una agregada por un usuario: ver FONT_KEYS)
 export const ENUM = {
   font: FONTS.map((f) => f[0]),
   align: ['left', 'center', 'right'],
@@ -114,11 +122,12 @@ export const ENUM = {
   avShape: SHAPEK,
   followShape: FOLLOW_SHAPES.map((f) => f[0]),
   tabMark: TAB_MARKS.map((m) => m[0]),
-  tabFont: ['app', 'base', ...FONTS.map((f) => f[0])],
   tabBorderStyle: ['solid', 'dashed', 'dotted', 'double'],
   tabBorderLayer: ['under', 'over', 'top'],
   tabShadow: ['none', 'soft', 'hard', 'glow'],
 };
+// Las tipografías de un estilo y lo que pueden valer además de una fuente (los estilos de texto tienen la suya, o 'base').
+export const FONT_KEYS = { font: [], nameFont: ['base'], tabFont: ['app', 'base'] };
 export const RANGE = {
   size: [12, 40], tracking: [-0.05, 0.3], leading: [1, 2.2], border: [0, 8], radius: [0, 40], pad: [12, 48], tilt: [-4, 4], galRadius: [0, 40],
   avSize: [40, 120], avRing: [0, 6], tabGap: [0, 32], tabMarkRadius: [0, 22], tabBorder: [0, 8], tabRadius: [0, 26], tabTilt: [-4, 4],

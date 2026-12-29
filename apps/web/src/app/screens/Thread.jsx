@@ -9,6 +9,7 @@ import FeedView from '../FeedView.jsx';
 import { api } from '../api.js';
 import { toPost, handleOf } from '../convert.js';
 import { useApp, usePostList } from '../ctx.js';
+import { StyleCard, useSeen } from '../Shell.jsx';
 import { go } from '../router.js';
 import NewPost from './NewPost.jsx';
 import { vt, setHero } from '../vt.js';
@@ -45,6 +46,7 @@ export default function Thread({ id, first = null }) {
   const app = useApp();
   const { me } = app;
   const fv = useRef(null);
+  const center = useSeen(); // el post que está al centro
   // al volver a esta entrada del historial: lo que ya se había cargado y dónde estaba (viewstate.js); se actualiza por
   // detrás, sin que la transición tenga que esperar
   const saved = useViewState(() => ({ thread: { id, first, posts, depths, at: fv.current && fv.current.snap() } }));
@@ -166,6 +168,7 @@ export default function Thread({ id, first = null }) {
         items={items}
         restore={at.current}
         waiting={state.loading && !posts.length}
+        onSeen={center.set}
         focusKey={fresh && !state.loading ? fresh.id : first}
         centerFirst
         head={(
@@ -184,6 +187,7 @@ export default function Thread({ id, first = null }) {
       >
         <span className="gtitle">Respuestas</span>
       </TopBar>
+      <StyleCard seen={center} find={(k) => posts.find((p) => p.id === k)} />
       {menu && <MoreMenu items={[['Borrar post', () => setConfirm(true), true]]} onClose={() => setMenu(false)} />}
       {confirm && (
         <Sheet label="Borrar post" onClose={() => setConfirm(false)}>

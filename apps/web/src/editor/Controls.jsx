@@ -1,7 +1,8 @@
 // Los controles del panel: deslizador, fila de opciones, fila de colores, etc. Uno solo a la vez por subherramienta.
-import { useLayoutEffect, useRef, useState } from 'react';
+// En escritorio (ctx.desk) los arma el inspector (editor/Inspector.jsx), todos los de la pestaña a la vez y con las filas en grilla.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FONTS, FX, TEX, SWATCHES, HEX, SPACES, SHAPES, MAX_DEPTH, INHK, AFX, APROP, GAL_MAX, GAL_RATIOS, fontStack } from '@soulnet/model/constants';
-import { Row, TsChip, useNativeChange } from './bits.jsx';
+import { HexField, Row, TsChip, useNativeChange } from './bits.jsx';
 import { PROFILE_CONTROLS } from './ProfileControls.jsx';
 import { parasOf, clean } from '@soulnet/model/clean';
 import { ratioOn, bgHex, tsColor, contrastLabel, contrastDot } from '@soulnet/model/color';
@@ -10,6 +11,7 @@ import { postToProfile } from '@soulnet/model/profile';
 import { clipOf } from '@soulnet/model/shapes';
 import { byId, kidsOf, depthOf, heightOf, grpOf, inSub, siblings, roots } from '@soulnet/model/tree';
 import { textShadow, texBackground, resolveTS } from '../render/look.js';
+import { fontName } from '../render/fontreg.js';
 import { LayerList } from '../components/Layers.jsx';
 import { SPACE_LABEL, groupLabel, spaceHint, ANIM_RANGES } from './tools.js';
 import { useFiles, src as fileSrc, refsOf } from '../app/files.js';
@@ -22,7 +24,7 @@ function Range({ c, ctx }) {
   const v = ctx.rd(c, c.k);
   return (
     <div className={c.half ? 'grp half' : 'grp'}>
-      <div className="lbl"><span>{c.label}</span><output>{c.f(v)}</output></div>
+      <div className="lbl"><span>{(ctx.desk && c.dl) || c.label}</span><output>{c.f(v)}</output></div>
       <input
         ref={ref} type="range" min={c.min} max={c.max} step={c.step} value={v} aria-label={c.label}
         style={{ '--p': ((v - c.min) / (c.max - c.min)) * 100 + '%' }}
@@ -60,8 +62,10 @@ function Swatch({ c, ctx }) {
   const r = c.ts ? ratioOn(v, s) : ratioOn(s.text, s);
   const hideCt = !!(c.bl && ctx.layer && (ctx.layer.space !== 'post' || ctx.layer.kind === 'group'));
   const key = c.ts ? 'color' : tgt;
+  const name = c.targets.find(([k]) => k === tgt)[1];
   return (
     <div className="grp">
+      {c.named && <div className="lbl"><span>{name}</span></div>}
       {(c.targets.length > 1 || c.ts) && (
         <div className="seg">
           {c.ts
@@ -84,13 +88,14 @@ function Swatch({ c, ctx }) {
           </button>
         ))}
       </Row>
-      {!hideCt && (
+      {ctx.desk && <HexField value={v} label={name} onChange={(x) => ctx.wr(c, key, x, true)} />}
+      {!hideCt && !c.noct && (
         <div className="ct">
           <i style={{ background: contrastDot(r) }} />
           <span>{`Contraste ${r.toFixed(1)} a 1. ${contrastLabel(r)}`}</span>
         </div>
       )}
-      {c.hint && <p className="hint">{c.hint}</p>}
+      {c.hint && !(ctx.desk && c.bl) && <p className="hint">{c.hint}</p>}
     </div>
   );
 }
@@ -123,7 +128,7 @@ function Palettes({ ctx }) {
   return (
     <Row>
       {PALS.map(([n, p]) => (
-        <button key={n} type="button" className="tile" aria-label={'Paleta ' + n} aria-pressed={palOn(ctx.s, p) ? 'true' : 'false'} onClick={() => ctx.applyPal(p)}>
+        <button key={n} type="button" className="tile" aria-label={'Paleta ' + n} title={ctx.desk ? n : undefined} aria-pressed={palOn(ctx.s, p) ? 'true' : 'false'} onClick={() => ctx.applyPal(p)}>
           <div className="pal"><i>{[p.bg1, p.text, p.accent, p.bg2].map((x, k) => <u key={k} style={{ background: x }} />)}</i>{n}</div>
         </button>
       ))}
@@ -134,10 +139,32 @@ function Palettes({ ctx }) {
 // `ts`: la de un estilo de texto extra; `nm`: la del nombre visible (nameFont). Las dos empiezan con "Como Base".
 // `tab`: la de los rótulos de las pestañas de un perfil, con la de la aplicación primero.
 function Fonts({ c, ctx }) {
-  const list = c.tab ? [['app', 'Aplicación', 'La de siempre', 'var(--ui)'], ['base', 'Como Base', 'Hereda', fontStack(ctx.s.font)], ...FONTS]
-    : c.ts || c.nm ? [['base', 'Como Base', 'Hereda', null], ...FONTS] : FONTS;
+  // las 13 y, después, las agregadas: tus fuentes guardadas y las que usa el estilo
+  const fonts = [...FONTS, ...ctx.ownFonts.map(([id, role]) => [id, fontName(id), role, fontStack(id)])];
+  const list = c.tab ? [['app', 'Aplicación', 'La de siempre', 'var(--ui)'], ['base', 'Como Base', 'Hereda', fontStack(ctx.s.font)], ...fonts]
+    : c.ts || c.nm ? [['base', 'Como Base', 'Hereda', null], ...fonts] : fonts;
   const cur = c.tab ? ctx.s.tabFont : c.nm ? ctx.s.nameFont : ctx.rd(c, 'font');
+  // en escritorio, una grilla con las primeras (y la elegida); el resto, con "Ver las 13 y tus fuentes"
+  const [all, setAll] = useState(false);
+  const FEW = c.few || 8;
+  const few = list.slice(0, FEW);
+  const on = list.find(([id]) => id === cur);
+  const shown = all || list.length <= FEW ? list : !on || few.includes(on) ? few : [...few.slice(0, -1), on];
   const pick = (id) => (c.tab ? ctx.setMany({ tabFont: id }) : c.nm ? ctx.setMany({ nameFont: id }) : c.ts ? ctx.wr(c, 'font', id, true) : ctx.setFont(id));
+  if (ctx.desk) {
+    return (
+      <>
+        <div className="fgrid">
+          {shown.map(([id, name, , stack]) => (
+            <button key={id} type="button" aria-label={name} title={name} aria-pressed={cur === id ? 'true' : 'false'} onClick={() => pick(id)}>
+              <b style={{ fontFamily: stack || fontStack(ctx.s.font) }}>Aa</b><span>{name}</span>
+            </button>
+          ))}
+        </div>
+        {list.length > FEW && <button type="button" className="dmorebtn" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver las ${FONTS.length}${ctx.ownFonts.length ? ' y tus fuentes' : ''}`}</button>}
+      </>
+    );
+  }
   return (
     <Row>
       {list.map(([id, name, role, stack]) => (
@@ -202,7 +229,7 @@ function ElTs({ ctx }) {
   const cur = ctx.layer.ts;
   return (
     <div className="grp">
-      <div className="lbl"><span>Estilo de texto</span></div>
+      {!ctx.desk && <div className="lbl"><span>Estilo de texto</span></div>}
       <Row>
         {[null, ...ctx.s.textStyles].map((t) => (
           <TsChip key={t ? t.id : 'base'} t={t} s={ctx.s} pressed={(t ? t.id : 'base') === cur} onClick={() => ctx.setLayer('ts', t ? t.id : 'base', true)} />
@@ -265,10 +292,10 @@ function Shapes({ ctx }) {
   const fill = l.kind === 'fig' || l.kind === 'tex' || l.kind === 'group' ? l.color : 'var(--ink)';
   return (
     <div className="grp">
-      <div className="lbl"><span>Forma</span></div>
-      <Row>
+      {!ctx.desk && <div className="lbl"><span>Forma</span></div>}
+      <Row className="row shrow">
         {SHAPES.map(([id, name]) => (
-          <button key={id} type="button" className="tile" aria-label={'Forma ' + name} aria-pressed={l.shape === id ? 'true' : 'false'} onClick={() => ctx.setLayer('shape', id, true)}>
+          <button key={id} type="button" className="tile" title={ctx.desk ? name : undefined} aria-label={'Forma ' + name} aria-pressed={l.shape === id ? 'true' : 'false'} onClick={() => ctx.setLayer('shape', id, true)}>
             <div className="shtile"><i style={{ clipPath: clipOf(id), background: fill }} /></div>
             <span className="cap">{name}</span>
           </button>
@@ -291,7 +318,7 @@ function Space({ ctx }) {
     : sp === 'around' && l.front ? tips.front : tips[l.space];
   return (
     <div className="grp">
-      <div className="lbl"><span>Dónde va</span></div>
+      {!ctx.desk && <div className="lbl"><span>Dónde va</span></div>}
       <div className="seg">
         {SPACES.map((v) => (
           <button key={v} type="button" aria-pressed={sp === v ? 'true' : 'false'} onClick={() => ctx.moveTo(v === 'post' && l.in ? l.in : v === 'post' && l.space === 'tabs' ? 'tabs' : v)}>{SPACE_LABEL[v]}</button>
@@ -372,6 +399,14 @@ function AnimFx({ ctx }) {
   return (
     <div className="grp">
       <div className="lbl"><span>Qué cambia</span></div>
+      {ctx.desk ? APROP.map(([pk, pn]) => (
+        <div key={pk} className="fxl">
+          <span className="grpl">{pn}</span>
+          <div>{AFX.filter((x) => x[2] === pk).map(([id, n]) => (
+            <button key={id} type="button" className="tsc" aria-pressed={a.fx === id ? 'true' : 'false'} onClick={() => ctx.setAnim('fx', id, true)}>{n}</button>
+          ))}</div>
+        </div>
+      )) : (
       <Row className="row fxrow">
         {APROP.map(([pk, pn]) => [
           <span key={'g' + pk} className="grpl">{pn}</span>,
@@ -380,6 +415,7 @@ function AnimFx({ ctx }) {
           )),
         ])}
       </Row>
+      )}
     </div>
   );
 }
@@ -417,7 +453,9 @@ export const ICON_GAL = <svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" he
 function GalEmpty({ ctx }) {
   return (
     <div className="grp">
-      <button type="button" className="big" onClick={() => ctx.pickGal(null)}>{ICON_GAL}<span>Agregar fotos o videos</span></button>
+      {ctx.desk
+        ? <button type="button" className={'gdrop' + (ctx.dropOn ? ' on' : '')} onClick={() => ctx.pickGal(null)}>{ICON_GAL}<b>Agregar fotos o videos</b><span>O arrastralos acá o sobre tu post.</span></button>
+        : <button type="button" className="big" onClick={() => ctx.pickGal(null)}>{ICON_GAL}<span>Agregar fotos o videos</span></button>}
       <p className="hint">{`Hasta ${GAL_MAX}. Se ven en un bloque del post que se desliza de costado.`}</p>
     </div>
   );
@@ -427,6 +465,49 @@ const fmtDur = (d) => {
   const t = Math.round(d || 0);
   return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
 };
+
+// En escritorio, las miniaturas se reordenan arrastrando: la que se arrastra va tomando el lugar de aquella sobre la que está.
+function useGalSort(ref, ctx) {
+  const d = useRef(null);
+  const live = useRef(ctx);
+  live.current = ctx;
+  useEffect(() => {
+    if (!ctx.desk) return undefined;
+    const move = (e) => {
+      if (!d.current) return;
+      if (!d.current.on) {
+        if (Math.hypot(e.clientX - d.current.x, e.clientY - d.current.y) < 5) return;
+        d.current.on = true;
+        ref.current?.classList.add('sorting');
+      }
+      const o = document.elementFromPoint(e.clientX, e.clientY)?.closest('.gth:not(.add)');
+      if (!o || !ref.current?.contains(o)) return;
+      const j = [...ref.current.querySelectorAll('.gth:not(.add)')].indexOf(o);
+      if (j >= 0 && j !== d.current.i) { live.current.galMove(d.current.i, j); d.current.i = j; d.current.moved = true; }
+    };
+    const up = () => {
+      if (!d.current) return;
+      if (d.current.moved) live.current.commit();
+      d.current = null;
+      ref.current?.classList.remove('sorting');
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+  }, [ctx.desk, ref]);
+  if (!ctx.desk) return {};
+  return {
+    onPointerDown: (e) => {
+      const b = e.target.closest('.gth:not(.add)');
+      if (!b || e.button) return;
+      const i = [...ref.current.querySelectorAll('.gth:not(.add)')].indexOf(b);
+      d.current = { i, x: e.clientX, y: e.clientY };
+      ctx.setGalSel(i);
+    },
+    onClickCapture: (e) => { if (e.detail && !e.target.closest('.add')) e.stopPropagation(); }, // (ya quedó elegida al apretar)
+  };
+}
 
 // Contenido: miniaturas en orden (los videos con su duración) y "+"; para la elegida, Antes, Después y Quitar.
 function GalItems({ ctx }) {
@@ -440,10 +521,11 @@ function GalItems({ ctx }) {
       w.scrollLeft = on.offsetLeft - (w.clientWidth - on.offsetWidth) / 2;
     }
   }, [sel, g.items.length]);
+  const sort = useGalSort(ref, ctx);
   return (
     <div className="grp">
       <div className="lbl"><span>Fotos y videos</span><output>{`${g.items.length} de ${GAL_MAX}`}</output></div>
-      <div className="row" ref={ref}>
+      <div className="row gths" ref={ref} {...sort}>
         {g.items.map((it, j) => {
           const src = fileSrc(ctx.media[it.id], it.type === 'image');
           return (
@@ -475,7 +557,7 @@ function GalPlace({ ctx }) {
   const opts = [['top', 'Arriba del texto'], ...(P > 1 ? [['mid', 'Entre párrafos']] : []), ['bot', 'Abajo del texto']];
   return (
     <div className="grp">
-      <div className="lbl"><span>Dónde va</span></div>
+      {!ctx.desk && <div className="lbl"><span>Dónde va</span></div>}
       <div className="seg">
         {opts.map(([v, l]) => <button key={v} type="button" aria-pressed={m === v ? 'true' : 'false'} onClick={() => pos(v)}>{l}</button>)}
       </div>
@@ -505,10 +587,10 @@ function GalPlace({ ctx }) {
 function GalShapes({ ctx }) {
   return (
     <div className="grp">
-      <div className="lbl"><span>Forma</span></div>
-      <Row>
+      {!ctx.desk && <div className="lbl"><span>Forma</span></div>}
+      <Row className="row shrow">
         {SHAPES.map(([id, name]) => (
-          <button key={id} type="button" className="tile" aria-label={'Forma ' + name} aria-pressed={ctx.s.galShape === id ? 'true' : 'false'} onClick={() => ctx.setMany({ galShape: id })}>
+          <button key={id} type="button" className="tile" title={ctx.desk ? name : undefined} aria-label={'Forma ' + name} aria-pressed={ctx.s.galShape === id ? 'true' : 'false'} onClick={() => ctx.setMany({ galShape: id })}>
             <div className="shtile"><i style={{ clipPath: clipOf(id), background: 'var(--ink)' }} /></div>
             <span className="cap">{name}</span>
           </button>
@@ -617,7 +699,7 @@ export function Control({ c, ctx }) {
   switch (c.t) {
     case 'hint': return <div className="grp"><p className="hint">{c.text}</p></div>;
     case 'empty': return <div className="grp"><p className="empty">{c.text}</p></div>;
-    case 'label': return <div className="grp"><div className="lbl"><span>{c.text}</span></div></div>;
+    case 'label': return ctx.desk && c.ph ? null : <div className="grp"><div className="lbl"><span>{c.text}</span></div></div>;
     case 'range': return withInh(c, ctx, <Range c={c} ctx={ctx} />);
     case 'seg': case 'toggles': return <Seg c={c} ctx={ctx} />;
     case 'swatch': return withInh(c, ctx, <Swatch c={c} ctx={ctx} />);
