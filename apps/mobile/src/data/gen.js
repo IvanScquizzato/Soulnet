@@ -4,6 +4,7 @@
 import { clean, cleanRuns, DEF, SHAPEK, AFXK, TEXK } from '@soulnet/model';
 import { TEST_PNG, FINE_PNG } from './img.js';
 import SAMPLES from './samples.json';
+import exhibicion from './exhibicion.js';
 
 // generador con semilla (mulberry32)
 export function rng(seed) {
@@ -286,12 +287,52 @@ export function juntosPost(i) {
   return { s, runs: cleanRuns([{ t: words(r, 40) + '\n'.repeat(16), s: 'base' }]), assets: { a1: TEST_PNG, a2: FINE_PNG }, gallery: null, media: null };
 }
 
+// (decimoctava prueba) lo que está dentro de un elemento del Fondo, que se recorta con la forma de su contenedor: las 8
+// formas, un texto, una textura y una imagen como contenedores, hasta 3 niveles, girados y agrandados, y con otra forma en el
+// post siguiente (a mitad de la transformación el recorte no es convexo, y hasta se cruza a sí mismo). El post no tiene
+// tarjeta, así el Fondo se ve entero.
+export function recortesPost(i) {
+  const r = rng(900 + i);
+  let id = 0;
+  const layers = [];
+  const add = (o) => { const l = { id: 'e' + ++id, anims: [], ...o }; layers.push(l); return l; };
+  const an = (fx, amt, per, by = 'time') => ({ fx, by, amt: +amt.toFixed(2), per: +per.toFixed(2), cyc: 1 });
+  const FX = ['spin', 'rock', 'pulse', 'stretch', 'orbit', 'sway'];
+  const mov = () => (r() < 0.7 ? [an(r.pick(FX), r.range(0.2, 0.8), r.range(3, 9), r.pick(BYS))] : []);
+  const caja = (a, b) => ({ x: +r.range(0.1, 0.9).toFixed(3), y: +r.range(0.1, 0.9).toFixed(3), w: +r.range(a, b).toFixed(3), h: +r.range(a, b).toFixed(3) });
+  // (lo de adentro: nítido, desenfocado, con patrón, con letras y con una foto; más grande que el contenedor o más chico)
+  const dentro = (c, n) => {
+    const que = r.int(0, 4), o = { in: c.id, ...caja(0.4, 1.6), anims: mov() };
+    if (que === 0) return add({ ...o, kind: 'fig', shape: r.pick(SHAPEK), color: r.pick(PAL), soft: 0 });
+    if (que === 1) return add({ ...o, kind: 'fig', shape: r.pick(SHAPEK), color: r.pick(PAL), soft: +r.range(0.05, 0.3).toFixed(2) });
+    if (que === 2) return add({ ...o, kind: 'tex', tex: r.pick(TEXK), shape: r.pick(SHAPEK), color: r.pick(PAL), alpha: 0.8, scale: r.int(10, 24), soft: 0.05 });
+    if (que === 3) return add({ ...o, kind: 'text', text: r.pick(['FONDO', 'HOLA', 'RECORTE']), ts: 'base', align: 'center' });
+    return add({ ...o, kind: 'image', src: n % 2 ? 'a1' : 'a2', fit: 'cover', shape: r.pick(SHAPEK), soft: 0 });
+  };
+  add({ space: 'feed', kind: 'fig', shape: 'rect', color: r.pick(['#1d1a52', '#0f1c15', '#5a1a0f', '#c6ebfc']), soft: 0.05, x: 0.5, y: 0.5, w: 1.3, h: 1.3 });
+  for (let k = 0; k < 5; k++) {
+    const o = { space: 'feed', x: [0.28, 0.72, 0.5, 0.25, 0.75][k], y: [0.18, 0.3, 0.52, 0.76, 0.82][k], w: +r.range(0.4, 0.7).toFixed(3), h: +r.range(0.2, 0.36).toFixed(3), anims: mov() };
+    const sh = SHAPEK[(i * 3 + k) % SHAPEK.length], que = (i + k) % 7;
+    const c = que === 4 ? add({ ...o, kind: 'tex', tex: r.pick(TEXK), shape: sh, color: r.pick(PAL), alpha: 0.9, scale: 14, soft: 0 })
+      : que === 5 ? add({ ...o, kind: 'image', src: 'a2', fit: 'cover', shape: sh, soft: 0.04 })
+        : que === 6 ? add({ ...o, kind: 'text', text: 'SOUL', ts: 'base', align: 'center' })
+          : add({ ...o, kind: 'fig', shape: sh, color: r.pick(PAL), soft: k % 2 ? 0 : 0.06 });
+    for (let n = 0; n < 3; n++) {
+      const d = dentro(c, n);
+      if (n < 2) { const e = dentro(d, n + 1); if (n === 0) dentro(e, n); }
+    }
+  }
+  const s = clean({ ...DEF, font: 'inter', size: 18, text: '#ffffff', layers, radius: 18, pad: 24, border: 0 });
+  return { s, runs: cleanRuns([{ t: words(r, 40) + '\n'.repeat(12), s: 'base' }]), assets: { a1: TEST_PNG, a2: FINE_PNG }, gallery: null, media: null };
+}
+
 // Feeds de la prueba. Cada post: { key, name, handle, time, likes, comments, s, runs, assets, gallery, media }
 export const SWEEP = [20, 40, 80, 160, 320];
 export const FEEDS = {
   mezclada: 'Mezclada',
   extrema: 'Toda extrema',
   varios: 'Varios a la vez',
+  exhibicion: 'Exhibición',
   ventanas: 'Vidriera',
   ...Object.fromEntries(SWEEP.map((n) => ['b' + n, `Barrido ${n}`])),
 };
@@ -310,9 +351,12 @@ export function feed(id) {
   if (id === 'extrema') return Array.from({ length: N }, (_, i) => ({ key: 'x' + i, ...meta(i), ...extremo(200 + i) }));
   if (id === 'varios') return Array.from({ length: N }, (_, i) => ({ key: 'v' + i, ...meta(i), ...extremo(300 + i, 100, 30) }));
   if (id === 'ventanas') return Array.from({ length: 30 }, (_, i) => ({ key: 'w' + i, ...meta(i), ...ventanasPost(600 + i) }));
+  // los nueve estilos de exhibición, de 281 a 822 elementos por post (tools/export-exhibicion.mjs)
+  if (id === 'exhibicion') return exhibicion().map((p, i) => ({ key: 'e' + i, ...p, s: clean(p.s), runs: cleanRuns(p.runs) }));
   if (id === 'samples') return samples().map((p, i) => ({ key: 's' + i, ...p }));
   if (id === 'capas') return Array.from({ length: 12 }, (_, i) => ({ key: 'c' + i, ...meta(i), ...capasPost(500 + i) }));
   if (id === 'juntos') return Array.from({ length: 18 }, (_, i) => ({ key: 'j' + i, ...meta(i), ...juntosPost(i) }));
+  if (id === 'recortes') return Array.from({ length: 12 }, (_, i) => ({ key: 'r' + i, ...meta(i), ...recortesPost(i) }));
   if (id === 'uniones') return Array.from({ length: 12 }, (_, i) => ({ key: 'n' + i, ...meta(i), ...unionesPost(700 + i) }));
   if (id === 'imgs') return [0, 1].map((i) => ({ key: 'i' + i, ...meta(i), ...imgsPost(i) }));
   if (id === 'uno') return [{ key: 'u0', ...meta(0), ...extremo(200) }];

@@ -21,8 +21,16 @@ layout(std430, set = 0, binding = 4) readonly buffer Posts { float pp[]; };
 // textura (px), textura (0-1 capas, 2 baja resolución, 3-4 auxiliares del mosaico), válida, ancho y alto de la textura
 layout(std430, set = 0, binding = 5) readonly buffer Dyns { float dy[]; };
 
+// (decimoctava prueba) RG: las páginas de un canal van de a dos en una textura de dos canales, que el driver guarda
+// comprimida (la de uno, no). T2D: las páginas de cada clase, en una sola textura 2D: así la
+// lectura se hace antes de que empiece el shader de píxeles
+#ifdef T2D
+layout(set = 0, binding = 6) uniform sampler2D a8Arr;
+layout(set = 0, binding = 7) uniform sampler2D rgbaArr;
+#else
 layout(set = 0, binding = 6) uniform sampler2DArray a8Arr;
 layout(set = 0, binding = 7) uniform sampler2DArray rgbaArr;
+#endif
 layout(set = 0, binding = 8) uniform sampler2DArray astcArr;
 layout(set = 0, binding = 9) uniform sampler2DArray layerArr;
 layout(set = 0, binding = 10) uniform sampler2D lowTex;
@@ -122,3 +130,18 @@ vec4 sprRect(uint s) {
   }
   return r;
 }
+#ifdef T2D
+// 1 / el tamaño de cada textura (8192 × 8192 y 6144 × 4096)
+const vec2 IA8 = vec2(1.0 / 8192.0), IRGBA = vec2(1.0 / 6144.0, 1.0 / 4096.0);
+// el lugar de una página en la textura 2D (px): las de un canal en 4 columnas (con RG, de a dos); las de color, en 3
+#ifdef RG
+vec2 pagA8(uint L) { uint q = L >> 1; return vec2(float(q & 3u), float(q >> 2)) * 2048.0; }
+#else
+vec2 pagA8(uint L) { return vec2(float(L & 3u), float(L >> 2)) * 2048.0; }
+#endif
+vec2 pagRgba(uint L) { return vec2(float(L % 3u), float(L / 3u)) * 2048.0; }
+#endif
+#ifdef RG
+// qué canal: el de la página (la NONE, ninguno)
+vec2 canal(uint L) { return L == NONE ? vec2(0.0) : (L & 1u) != 0u ? vec2(0.0, 1.0) : vec2(1.0, 0.0); }
+#endif

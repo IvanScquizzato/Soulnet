@@ -29,14 +29,20 @@ class MainActivity : ReactActivity() {
     applyRate(hzOf(intent))
   }
 
+  override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+    SpikeFeedSurface.touch(ev.actionMasked)
+    return super.dispatchTouchEvent(ev)
+  }
+
   override fun onDestroy() {
     if (current === this) current = null
     super.onDestroy()
   }
 
   private fun hzOf(i: android.content.Intent?): Float {
-    val q = i?.data?.getQueryParameter("hz")?.toFloatOrNull()
-    return q ?: 60f
+    // (desde el ícono y con ver, 120 si no se pide otra, como HZ en App.js; las pruebas y verificaciones siguen en 60)
+    val d = i?.data
+    return d?.getQueryParameter("hz")?.toFloatOrNull() ?: if (d == null || d.host == "ver") 120f else 60f
   }
 
   // el modo de la pantalla con esa frecuencia (y la misma resolución)

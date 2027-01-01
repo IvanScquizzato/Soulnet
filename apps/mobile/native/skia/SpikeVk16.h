@@ -58,7 +58,7 @@ static FV lerpF(const FV &A, const FV &B, int ax, double at) {
   (ax ? r.y : r.x) = at;
   auto L = [&](float a, float b) { return static_cast<float>(a + (static_cast<double>(b) - a) * t); };
   for (int k = 0; k < 2; k++) { r.v.pos[k] = L(P.v.pos[k], Q.v.pos[k]); r.v.uv[k] = L(P.v.uv[k], Q.v.uv[k]); }
-  for (int k = 0; k < 4; k++) r.v.col[k] = L(P.v.col[k], Q.v.col[k]);
+  for (int k = 0; k < 4; k++) { r.v.col[k] = L(P.v.col[k], Q.v.col[k]); r.v.x[k] = L(P.v.x[k], Q.v.x[k]); }
   r.v.hue = L(P.v.hue, Q.v.hue);
   return r;
 }

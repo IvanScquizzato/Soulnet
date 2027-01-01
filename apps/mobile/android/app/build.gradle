@@ -95,6 +95,10 @@ android {
         versionCode 1
         versionName "0.0.1"
 
+        // (decimoctava prueba) profileable, solo para simpleperf y las trazas (-PsnPerfil: tools/t3/rebuild.sh perfil): con esa
+        // marca, Android carga en la app la capa de Vulkan que Snapdragon Profiler deja configurada en el celular
+        manifestPlaceholders = [snPerfil: project.hasProperty('snPerfil') ? 'true' : 'false']
+
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
     signingConfigs {

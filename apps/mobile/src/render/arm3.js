@@ -996,7 +996,7 @@ export class Builder3 {
   }
   send(w, { part, boxes }) {
     const { env } = this;
-    if (env.cpp) return env.cpp.batch(w, part.R.key, part.id, boxes, STRIP, !!env.mesh, !!env.chk);
+    if (env.cpp) return env.cpp.batch(w, part.R.key, part.id, boxes, STRIP, !!env.mesh, !!env.chk, part.type === 'draft');
     return batchOn(w, part.R.key, part.id, boxes.map((b) => ({ k: b.k, w: b.size.w, h: b.size.h, a8: b.size.kind === 'a8', pcs: b.flat })), STRIP, !!env.mesh, !!env.chk);
   }
   // un solo aviso por lote, con el resultado de todas sus cajas

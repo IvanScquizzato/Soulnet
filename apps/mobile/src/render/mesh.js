@@ -498,3 +498,198 @@ export function coreOf(px, w, h, bpp, sx, sy, minA) {
   }
   return out;
 }
+
+// ---------- (decimoctava prueba) ----------
+// Las mallas finas: varios polígonos convexos por caja en lugar de uno por renglón, para no pintar lo vacío que hay entre las
+// letras, en los huecos de un marco o entre las puntas de una estrella. Es la misma cuenta que native/skia/SpikeMalla18.h (ahí
+// está explicada), con las operaciones en el mismo orden para que den exactamente lo mismo. Acá las celdas van en bytes: en C++,
+// en números de 64 bits, que solo cambian la velocidad.
+const NS_PX = 0.19;
+const NS_V = 60;
+const PROF = 6;
+function halfHull(s) {
+  const T = [];
+  const V = [];
+  const A = [];
+  return {
+    T, V, A,
+    pon(t, v) {
+      while (T.length && T[T.length - 1] === t) { if (s * (v - V[V.length - 1]) <= 0) return; T.pop(); V.pop(); A.pop(); }
+      for (;;) {
+        const n = T.length;
+        if (n < 2 || !(s * ((V[n - 1] - V[n - 2]) * (t - T[n - 2]) - (v - V[n - 2]) * (T[n - 1] - T[n - 2])) <= 0)) break;
+        T.pop(); V.pop(); A.pop();
+      }
+      const n = T.length;
+      A.push(n ? A[n - 1] + ((t - T[n - 1]) * (v + V[n - 1])) / 2 : 0);
+      T.push(t);
+      V.push(v);
+    },
+  };
+}
+function polyArea(p) {
+  let a = 0;
+  for (let k = 0; k < p.length; k++) { const u = p[k], v = p[(k + 1) % p.length]; a += u[0] * v[1] - v[0] * u[1]; }
+  return Math.abs(a) / 2;
+}
+// cuánto cuesta dibujar una malla (ns), con S px de la pantalla en toda la caja
+export function meshCost(m, S) {
+  let c = 0;
+  let o = 1;
+  for (let q = 0; q < m[0]; q++) {
+    const n = m[o++];
+    let a = 0;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; a += m[o + 2 * i] * m[o + 2 * j + 1] - m[o + 2 * j] * m[o + 2 * i + 1]; }
+    c += (Math.abs(a) / 2) * S * NS_PX + n * NS_V;
+    o += 2 * n;
+  }
+  return c;
+}
+// la malla fina, como la de meshOf ([nPolígonos, n, u, v, …]); null si la caja está vacía. sx, sy: los px de la pantalla que
+// mide la caja, sin animar
+export function fineMesh(px, w, h, bpp, sx, sy) {
+  const W = w + 1, H = h + 1, esc = (sx / w) * (sy / h);
+  // la celda (a, b) pinta algo si alguno de sus 4 texels tiene alfa de más de 1
+  const F = new Uint8Array(W * H);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * bpp + (bpp === 4 ? 3 : 0)] > 1) { const k = y * W + x; F[k] = F[k + 1] = F[k + W] = F[k + W + 1] = 1; }
+  // (los cortes se buscan en una grilla 4 veces más gruesa)
+  const GW = (W + 3) >> 2, GH = (H + 3) >> 2, G = new Uint8Array(GW * GH);
+  for (let b = 0; b < H; b++) for (let a = 0; a < W; a++) if (F[b * W + a]) G[(b >> 2) * GW + (a >> 2)] = 1;
+  // el primero y el último prendido de una línea (e: 0 una fila, 1 una columna), entre a y b; -1: ninguno
+  const primero = (M, mw, e, u, a, b) => { for (let k = a; k < b; k++) if (M[e ? k * mw + u : u * mw + k]) return k; return -1; };
+  const ultimo = (M, mw, e, u, a, b) => { for (let k = b - 1; k >= a; k--) if (M[e ? k * mw + u : u * mw + k]) return k; return -1; };
+  const tx = (a) => (a <= 0 ? 0 : a >= W ? W - 1 : a - 0.5);
+  const ty = (b) => (b <= 0 ? 0 : b >= H ? H - 1 : b - 0.5);
+  // el área de la envolvente de las líneas [u0, k) para cada k; con inv, la de las líneas [k, u1)
+  const acumula = (e, u0, u1, v0, v1, inv) => {
+    const O = new Float64Array(u1 - u0 + 1), ca = halfHull(1), cb = halfHull(-1);
+    let ar = 0;
+    for (let z = 0; z < u1 - u0; z++) {
+      const u = inv ? u1 - 1 - z : u0 + z, l = primero(G, GW, e, u, v0, v1);
+      if (l >= 0) {
+        const m = ultimo(G, GW, e, u, v0, v1) + 1, t0 = inv ? -(u + 1) : u, t1 = t0 + 1;
+        ca.pon(t0, m); ca.pon(t1, m);
+        cb.pon(t0, l); cb.pon(t1, l);
+        ar = ca.A[ca.A.length - 1] - cb.A[cb.A.length - 1];
+      }
+      O[inv ? u - u0 : u - u0 + 1] = ar;
+    }
+    return O;
+  };
+  // la envolvente de lo que hay en el nodo, en texels, y cuántas celdas tienen algo
+  const envolvente = (n) => {
+    const ca = halfHull(1), cb = halfHull(-1);
+    let hay = 0;
+    for (let b = n.b0; b < n.b1; b++) {
+      const l = primero(F, W, 0, b, n.a0, n.a1);
+      if (l < 0) continue;
+      const m = ultimo(F, W, 0, b, n.a0, n.a1) + 1;
+      ca.pon(ty(b), tx(m)); ca.pon(ty(b + 1), tx(m));
+      cb.pon(ty(b), tx(l)); cb.pon(ty(b + 1), tx(l));
+      for (let a = n.a0; a < n.a1; a++) hay += F[b * W + a];
+    }
+    const p = ca.T.map((t, k) => [ca.V[k], t]);
+    for (let k = cb.T.length - 1; k >= 0; k--) p.push([cb.V[k], cb.T[k]]);
+    return { p, hay };
+  };
+  // menos lados, siempre hacia afuera y sin salir del rectángulo del nodo
+  const simplifica = (n, p) => {
+    const X0 = tx(n.a0), X1 = tx(n.a1), Y0 = ty(n.b0), Y1 = ty(n.b1), th = NS_V / NS_PX / esc;
+    for (let k = 0; k < p.length && p.length > 3;) {
+      const m = p.length, a = p[(k + m - 1) % m], b = p[k], c = p[(k + 1) % m];
+      if (Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) < 1e-9) p.splice(k, 1); else k++;
+    }
+    let q = null;
+    const saca = (i) => {
+      const m = p.length, a = p[(i + m - 1) % m], b = p[i], c = p[(i + 1) % m], d = p[(i + 2) % m];
+      const rx = b[0] - a[0], ry = b[1] - a[1], qx = c[0] - d[0], qy = c[1] - d[1], ex = c[0] - b[0], ey = c[1] - b[1], det = rx * qy - ry * qx;
+      if (Math.abs(det) < 1e-12) return Infinity;
+      const t = (ex * qy - ey * qx) / det, s = (ex * ry - ey * rx) / det;
+      if (!(t >= 0) || !(s >= 0)) return Infinity;
+      const x = b[0] + rx * t, y = b[1] + ry * t;
+      if (x < X0 - 1e-9 || x > X1 + 1e-9 || y < Y0 - 1e-9 || y > Y1 + 1e-9) return Infinity;
+      q = [Math.min(Math.max(x, X0), X1), Math.min(Math.max(y, Y0), Y1)];
+      return Math.abs(rx * t * ey - ry * t * ex) / 2;
+    };
+    for (const lim of [th / 60, th / 20, th / 6]) {
+      for (let i = 0; i < p.length && p.length > 8;) {
+        if (saca(i) <= lim) { const c = (i + 1) % p.length; p[i] = q; p.splice(c, 1); if (c < i) i--; }
+        i++;
+      }
+    }
+    while (p.length > 3) {
+      let best = th, bi = p.length, bq = null;
+      for (let i = 0; i < p.length; i++) { const a = saca(i); if (a <= best) { best = a; bi = i; bq = q; } }
+      if (bi === p.length) break;
+      const c = (bi + 1) % p.length;
+      p[bi] = bq;
+      p.splice(c, 1);
+    }
+  };
+  const costo = (p) => (p.length < 3 ? 0 : polyArea(p) * esc * NS_PX + p.length * NS_V);
+  const ajusta = (n) => {
+    while (n.b0 < n.b1 && primero(F, W, 0, n.b0, n.a0, n.a1) < 0) n.b0++;
+    while (n.b1 > n.b0 && primero(F, W, 0, n.b1 - 1, n.a0, n.a1) < 0) n.b1--;
+    if (n.b0 >= n.b1) return false;
+    while (primero(F, W, 1, n.a0, n.b0, n.b1) < 0) n.a0++;
+    while (primero(F, W, 1, n.a1 - 1, n.b0, n.b1) < 0) n.a1--;
+    return true;
+  };
+  const parte = (a0, a1, b0, b1, prof) => {
+    const n = { a0, a1, b0, b1, h: null };
+    if (!ajusta(n)) return null;
+    const { p, hay } = envolvente(n);
+    simplifica(n, p);
+    n.p = p;
+    n.costo = costo(p);
+    if (prof >= PROF) return n;
+    if ((polyArea(p) - hay) * esc * NS_PX < 4 * NS_V) return n;
+    let best = Infinity, corte = -1, vert = false;
+    for (let e = 0; e < 2; e++) {
+      const u0 = e ? n.a0 : n.b0, u1 = e ? n.a1 : n.b1, v0 = e ? n.b0 : n.a0, v1 = e ? n.b1 : n.a1, g0 = u0 >> 2, g1 = (u1 + 3) >> 2;
+      const P = acumula(e, g0, g1, v0 >> 2, (v1 + 3) >> 2, false), Q = acumula(e, g0, g1, v0 >> 2, (v1 + 3) >> 2, true);
+      for (let k = 1; k < g1 - g0; k++) { const s = P[k] + Q[k]; if (s < best) { best = s; corte = (g0 + k) << 2; vert = e === 1; } }
+    }
+    if (corte < 0) return n;
+    const h0 = vert ? parte(n.a0, corte, n.b0, n.b1, prof + 1) : parte(n.a0, n.a1, n.b0, corte, prof + 1);
+    const h1 = vert ? parte(corte, n.a1, n.b0, n.b1, prof + 1) : parte(n.a0, n.a1, corte, n.b1, prof + 1);
+    const c = (h0 ? h0.costo : 0) + (h1 ? h1.costo : 0);
+    if (c < n.costo) { n.h = [h0, h1]; n.costo = c; }
+    return n;
+  };
+  const r = parte(0, W, 0, H, 0);
+  if (!r) return null;
+  const L = [];
+  const hojas = (n) => { if (!n) return; if (!n.h || (!n.h[0] && !n.h[1])) { if (n.p.length >= 3) L.push(n.p); return; } hojas(n.h[0]); hojas(n.h[1]); };
+  hojas(r);
+  // en un corte, los dos lados llevan los mismos vértices
+  const S = L.map((p, q) => {
+    const o = [];
+    p.forEach((a, i) => {
+      const b = p[(i + 1) % p.length], vx = a[0] === b[0], hy = a[1] === b[1];
+      o.push(a);
+      if (vx === hy) return;
+      const k = vx ? 1 : 0, t0 = Math.min(a[k], b[k]), t1 = Math.max(a[k], b[k]), m = [];
+      L.forEach((z, j) => { if (j !== q) for (const c of z) if (c[1 - k] === a[1 - k] && c[k] > t0 + 1e-6 && c[k] < t1 - 1e-6) m.push(c[k]); });
+      const u = [...new Set(m)].sort((x, y) => x - y);
+      if (!(b[k] > a[k])) u.reverse();
+      for (const t of u) o.push(vx ? [a[0], t] : [t, a[1]]);
+    });
+    return o;
+  });
+  // cada abanico arranca en un vértice con lugar a los dos lados, para que no haya triángulos sin área
+  const out = [S.length];
+  for (const p of S) {
+    const n = p.length, cr = (i, j, k) => Math.abs((p[j][0] - p[i][0]) * (p[k][1] - p[i][1]) - (p[k][0] - p[i][0]) * (p[j][1] - p[i][1]));
+    let mejor = -1, s = 0;
+    if (n >= 4) for (let i = 0; i < n; i++) { const v = Math.min(cr(i, (i + 1) % n, (i + 2) % n), cr(i, (i + n - 1) % n, (i + n - 2) % n)); if (v > mejor * 1.0001 + 1e-9) { mejor = v; s = i; } }
+    out.push(n);
+    for (let i = 0; i < n; i++) { const c = p[(s + i) % n]; out.push(c[0] / w, c[1] / h); }
+  }
+  return out;
+}
+// la que se usa: la fina si ahorra más de medio microsegundo contra m (la de siempre); si no, null
+export function fineMeshOf(px, w, h, bpp, sx, sy, m) {
+  const f = fineMesh(px, w, h, bpp, sx, sy);
+  return f && meshCost(f, sx * sy) + 500 < meshCost(m, sx * sy) ? f : null;
+}

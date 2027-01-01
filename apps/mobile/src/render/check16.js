@@ -1,7 +1,7 @@
 // Decimosexta prueba: las mallas de una caja. Lo que calculó C++ (Skia.Feed.meshCmp) contra mesh.js (tiene que dar exactamente
 // lo mismo) y lo que tienen que cumplir: la reducida contiene a la de siempre, tiene 3 lados o más y no se sale de la caja, y la
 // interior cae entera sobre píxeles opacos. La usan check14.js (en el celular, todas las cajas) y tools/t16/core.test.mjs.
-import { meshOf, meshReduce, coreOf } from './mesh.js';
+import { meshOf, meshReduce, coreOf, fineMesh } from './mesh.js';
 
 export const THS = [250, 1000, 4000];
 const same = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
@@ -44,5 +44,7 @@ export function checkMesh(C, w, h, bpp, sx, sy, minA = 1000) {
   const k = coreOf(C.px, w, h, bpp, sx, sy, minA);
   if (!same(k, C.c)) bad.push('interior: distinta');
   if (C.opaco) bad.push(`interior: ${C.opaco} puntos sobre un píxel no opaco`);
+  // (decimoctava prueba) la malla fina
+  if (C.f !== undefined) { const f = fineMesh(C.px, w, h, bpp, sx, sy); if (!same(f || [], C.f || [])) bad.push('fina: distinta'); }
   return { bad, lados, red, core: C.c.length && C.c[0] === -2 ? 1 : 0, rect: C.c.includes(-3) ? 1 : 0 };
 }

@@ -15,7 +15,8 @@
 // Al adoptar el renderer propio (después de la decimocuarta) la app dejó de tener el cuadro de Skia, las variantes A y B y
 // los armados viejos: las fases p1 a p13 piden cosas que ya no existen y no se pueden volver a correr con la app de ahora
 // (sí con la de antes, que quedó en C:/sn-antes-adopcion). Sus informes (…report) siguen saliendo de lo guardado.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, copyFileSync, renameSync } from 'node:fs';
 import net from 'node:net';
 
@@ -24,8 +25,8 @@ const ROOT = new URL('../../', import.meta.url);
 const PHASE = process.argv[2] || 'p1';
 const T4 = PHASE.startsWith('p4');
 // (sexta prueba: las mismas condiciones que la quinta)
-const T5 = PHASE.startsWith('p5') || PHASE.startsWith('p6') || PHASE.startsWith('p7') || PHASE.startsWith('p8') || PHASE.startsWith('p9') || PHASE.startsWith('p10') || PHASE.startsWith('p11') || PHASE.startsWith('p12') || PHASE.startsWith('p13') || PHASE.startsWith('p14') || PHASE.startsWith('p15') || PHASE.startsWith('p16') || PHASE.startsWith('p17');
-const DIR = new URL((process.env.SN_DIR || (PHASE.startsWith('p17') ? 'results/t17' : PHASE.startsWith('p16') ? 'results/t16' : PHASE.startsWith('p15') ? 'results/t15' : PHASE.startsWith('p14') ? 'results/t14' : PHASE.startsWith('p13') ? 'results/t13' : PHASE.startsWith('p12') ? 'results/t12' : PHASE.startsWith('p11') ? 'results/t11' : PHASE.startsWith('p10') ? 'results/t10' : PHASE.startsWith('p9') ? 'results/t9' : PHASE.startsWith('p8') ? 'results/t8' : PHASE.startsWith('p7q') ? 'results/t7q' : PHASE.startsWith('p7') ? 'results/t7' : PHASE.startsWith('p6') ? 'results/t6' : PHASE.startsWith('p5') ? 'results/t5' : PHASE.startsWith('p4q') ? 'results/t4q' : PHASE.startsWith('p4b') ? 'results/t4b' : T4 ? 'results/t4' : 'results/t3')) + '/', ROOT);
+const T5 = PHASE.startsWith('p5') || PHASE.startsWith('p6') || PHASE.startsWith('p7') || PHASE.startsWith('p8') || PHASE.startsWith('p9') || PHASE.startsWith('p10') || PHASE.startsWith('p11') || PHASE.startsWith('p12') || PHASE.startsWith('p13') || PHASE.startsWith('p14') || PHASE.startsWith('p15') || PHASE.startsWith('p16') || PHASE.startsWith('p17') || PHASE.startsWith('p18') || PHASE.startsWith('p19');
+const DIR = new URL((process.env.SN_DIR || (PHASE.startsWith('p19') ? 'results/t19' : PHASE.startsWith('p18') ? 'results/t18/corridas' : PHASE.startsWith('p17') ? 'results/t17' : PHASE.startsWith('p16') ? 'results/t16' : PHASE.startsWith('p15') ? 'results/t15' : PHASE.startsWith('p14') ? 'results/t14' : PHASE.startsWith('p13') ? 'results/t13' : PHASE.startsWith('p12') ? 'results/t12' : PHASE.startsWith('p11') ? 'results/t11' : PHASE.startsWith('p10') ? 'results/t10' : PHASE.startsWith('p9') ? 'results/t9' : PHASE.startsWith('p8') ? 'results/t8' : PHASE.startsWith('p7q') ? 'results/t7q' : PHASE.startsWith('p7') ? 'results/t7' : PHASE.startsWith('p6') ? 'results/t6' : PHASE.startsWith('p5') ? 'results/t5' : PHASE.startsWith('p4q') ? 'results/t4q' : PHASE.startsWith('p4b') ? 'results/t4b' : T4 ? 'results/t4' : 'results/t3')) + '/', ROOT);
 mkdirSync(DIR, { recursive: true });
 const STATE = new URL('state.json', DIR);
 const LOG = new URL('run.log', DIR);
@@ -137,6 +138,7 @@ function battery() {
   return { level: lv ? +lv[1] : null, powered: /(AC|USB|Wireless) powered: true/.test(b) };
 }
 let gateOn = false;
+let sinCable = 0;
 async function batteryGate() {
   let warned = false;
   for (;;) {
@@ -151,9 +153,15 @@ async function batteryGate() {
       continue;
     }
     // (decimocuarta prueba, repetición: al revés, desenchufado y con más del 50 %; si se enchufa, espera)
-    if (['p14c', 'p14d', 'p14e', 'p14g', 'p15', 'p15m', 'p15v', 'p16', 'p16fin', 'p17'].includes(PHASE)) {
+    if (['p14c', 'p14d', 'p14e', 'p14g', 'p15', 'p15m', 'p15v', 'p16', 'p16fin', 'p17', 'p18', 'p18b', 'p18c', 'p18d', 'p19'].includes(PHASE)) {
       // (decimosexta prueba: para empezar, 90 % o más; después, más del 50 %)
       const min = PHASE === 'p16' && !gateOn && !S.order.some((x) => /^t16-.*-1a-/.test(x)) ? 89 : 50;
+      // (p19: desenchufado por un momento no cuenta; para empezar, y cada vez que se volvió a enchufar, 2 minutos seguidos)
+      if (PHASE === 'p19' && !b.powered && b.level > min && (!gateOn || warned)) {
+        if (!sinCable) { sinCable = Date.now(); log('desenchufado: si sigue así 2 minutos, empiezo'); }
+        if (Date.now() - sinCable < 120000) { warned = true; await wait(5000); await ensureDevice(); continue; }
+      }
+      if (b.powered) { if (sinCable && Date.now() - sinCable < 120000) log('se volvió a enchufar: sigo esperando'); sinCable = 0; }
       if (!b.powered && b.level > min) { gateOn = true; if (warned) log(`batería ${b.level}%, desenchufado: sigo`); return b; }
       if (!warned) { log(b.powered ? 'enchufado: espero a que se desenchufe' : `batería ${b.level}%: espero más de ${min} %`); warned = true; }
       await wait(15000);
@@ -4290,7 +4298,188 @@ const P17 = {
     log(`decisiones: ${JSON.stringify(dec17())}`);
   },
 };
+
+// ---------- decimoctava prueba ("Decimoctava prueba de rendimiento" en docs/tecnologia.md) ----------
+//   node tools/t18/banco.mjs …                    los cambios de a uno, en el banco (ver tools/t18)
+//   node tools/t3/run3.mjs p18banco [feeds]       el banco: sus dos controles y todo junto contra la base (con el cargador vale)
+//   node tools/t3/run3.mjs p18check [feeds]       la imagen de todo junto contra la base, en los 8 lugares de las 5 feeds
+//   node tools/t3/run3.mjs p18one <feed> <variante> [hz] [ges|traza|corta]   una corrida suelta, que no cuenta (con el cargador vale)
+//   node tools/t3/run3.mjs p18                    todo junto: 3 pares contra la base en cada feed y 3 con vrecorre (desenchufado)
+//   node tools/t3/run3.mjs p18b                   sin empeorar: Mezclada, Ejemplos y los lanzamientos de cada feed
+//   node tools/t3/run3.mjs p18c                   plan B: 90 Hz con vlhalf, al bajar y en los lanzamientos
+//   node tools/t3/run3.mjs p18num                 (agregado) la preparación en C++ contra la de JavaScript, en el celular
+//   node tools/t3/run3.mjs p18d                   (agregado) sin vlhalf: las capas pintadas en todos los cuadros, a 120 y a 90 Hz
+//   node tools/t3/run3.mjs p18report              el resumen
+// Una variante: base, o todo (lo que queda de la prueba); con .rec, la lista quieta (vrecorre); con .entera, sin vlhalf (las
+// capas, pintadas en todos los cuadros)
+const B18 = `${B17},vpasos,vquieto`;
+const T18 = process.env.T18 || 'x18-4029904595143168,j18-fp';
+// (a 90 Hz, con vlhalf también: X_HALF90)
+const T18_90 = T18.replace(/x18-(\d+)/, (_, x) => `x18-${BigInt(x) | 2097152n}`);
+// (la base, como quedó en la decimoséptima prueba: también con su error, publicar en el acto)
+const opt18 = (n, hz = 120) => [n.split('.').includes('entera') ? B18.split(',').filter((x) => x !== 'vlhalf').join(',') : B18, n.split('.').includes('todo') ? (hz === 90 ? T18_90 : T18) : 'directo', n.split('.').includes('mov') ? 'vlmov' : '', n.split('.').includes('dem') ? 'demlanz' : ''].filter(Boolean).join(',');
+const nm18 = (n) => n.split('.').map((x) => ({ base: 'base', todo: 'todo junto', rec: 'vrecorre', entera: 'sin vlhalf' })[x] || x).join(' + ');
+const id18 = (f, n, k) => `${PHASE.startsWith('p19') ? 't19' : 't18'}-${f}-${n}-${k}`;
+const FD18 = ['extrema', 'varios'];
+async function recorrido18(f) {
+  const own = new URL(`recorrido-${f}.csv`, DIR), viejo = new URL(`../../t17/recorrido-${f}.csv`, DIR), remote = `/sdcard/Android/data/com.soulnet.spike3/files/recorrido-${f}.csv`;
+  // (el mismo recorrido que en la decimoséptima: los números se comparan)
+  if (!existsSync(own) && existsSync(viejo)) copyFileSync(viejo, own);
+  if (!existsSync(own)) return false;
+  await ensureDevice();
+  adb(['push', pth17(`recorrido-${f}.csv`), remote], 60000);
+  return /^\d/.test(sh('head', '-c', '20', remote).trim());
+}
+async function m18(f, n, k, { hz = 120, ges = false, traza = false, corta = false, smp = null } = {}) {
+  const id = id18(f, n, k), rec = n.split('.').includes('rec');
+  if (rec && !(S.jobs[id] && S.jobs[id].status === 'done') && !(await recorrido18(f))) { log(`  ${id}: falta el recorrido de ${f}`); return null; }
+  const r = await measure(id, f, 'C', traza ? 10 : corta ? 8 : 15, {
+    ...NEW, hz, opt: opt18(n, hz), cap: 160, ...(ges ? { ges: 12, ud: 0, fling: FLING12 } : { fling: 0 }), ...(rec ? { recorre: 1 } : {}), ...(traza ? { traza: 1 } : {}), ...(smp != null ? { smp } : {}),
+  });
+  const j = S.jobs[id];
+  if (j && !j.r18 && r && !r.crash) {
+    try {
+      const raw = JSON.parse(readFileSync(new URL(`${id}.json`, DIR), 'utf8'));
+      const ev = (w) => (raw.events || []).find((e) => e.what === w);
+      if (rec && !(ev('recorre') && ev('recorre').n > 100)) throw new Error('no se reprodujo el recorrido');
+      const C = await import('../t17/cuadros.mjs');
+      const uno = (t) => {
+        const a = new URL(`${id}.${t}.csv`, DIR), c = C.cuadros(a, hz), d = frames10(a, hz);
+        return c ? { ...c, drop: d ? +d.lostPct.toFixed(2) : null } : null;
+      };
+      const x = { bajar: uno('scroll'), lanz: ges ? uno('fling') : null };
+      if (!x.bajar || (ges && !x.lanz)) throw new Error('sin el registro por cuadro');
+      // (con X_VERT, ningún cuadro puede haber ido por el camino de antes)
+      // (con el atlas en una sola textura, un cuadro dibujado por el camino viejo se ve roto)
+      if (n.split('.').includes('todo'))
+        for (const w of ['scroll', 'fling']) {
+          const vk = raw[w] && raw[w].cpp && raw[w].cpp.vk;
+          if (!vk) continue;
+          const x9 = vk.x9 || {};
+          if (vk.indirectPerFrame > 0 || x9.viejos > 0) throw new Error(`${w}: cuadros por el camino viejo: ${x9.viejos} (opciones ${x9.viejosOpciones}, Fondo ${x9.viejosFondo}, tramos ${x9.viejosTramos}, fuentes ${x9.viejosFuentes}, no entró ${x9.viejosLleno})`);
+        }
+      // (SpikeVk18D.h) cada pedazo que se dibuja, con sus píxeles ya en el atlas: [pedazos sin los suyos, en cuántos cuadros, copias encima
+      // de otra del mismo cuadro]. Con X_COLA, ninguno
+      x.dueno = {};
+      for (const w of ['scroll', 'fling']) {
+        const x9 = raw[w] && raw[w].cpp && raw[w].cpp.vk && raw[w].cpp.vk.x9;
+        if (x9 && x9.duenoMal != null) x.dueno[w] = [x9.duenoMal, x9.duenoCuadros, x9.duenoPisa];
+      }
+      if (n.split('.').includes('todo') && (BigInt((/x18-(\d+)/.exec(T18) || [0, 0])[1]) & (1n << 49n)) && Object.values(x.dueno).some((q) => q[0] > 0))
+        throw new Error(`cajas dibujadas sin sus píxeles: ${JSON.stringify(x.dueno)}`);
+      const arm = arm14(raw.scroll && raw.scroll.atlas && raw.scroll.atlas.arm), armF = ges ? arm14(raw.fling && raw.fling.atlas && raw.fling.atlas.arm) : null;
+      x.gone = (arm ? arm.gones || 0 : 0) + (armF ? armF.gones || 0 : 0);
+      x.y = rango17(id);
+      x.ventanas = raw.ventanas || null;
+      j.r18 = x; j.hz = hz; j.opt = opt18(n, hz);
+      j.temp = [raw.before.batteryTemp, raw.after.batteryTemp, raw.before.battery, raw.after.battery];
+    } catch (e) { j.armErr = String(e && e.message); }
+    save();
+  }
+  const x = j && j.r18, c = (q) => q && { gpu: r3(q.gpu), cpu: r3(q.cpu), perdidos: q.drop, sobra: r3(q.sobra.ms) };
+  log(`  >> ${id}: ${x ? JSON.stringify({ bajar: c(x.bajar), lanz: c(x.lanz), sinArmar: x.gone, dueno: x.dueno, y: x.y }) : (j && j.armErr) || 'sin resultado'}`);
+  return x;
+}
+const J18 = (f, n, k) => { const j = S.jobs[id18(f, n, k)]; return (j && j.r18) || null; };
+const med18 = (L) => { const s = L.filter((x) => x != null).sort((a, b) => a - b); return s.length ? s[(s.length - 1) >> 1] : null; };
+function dec18() {
+  const o = {};
+  for (const f of FD18) {
+    const P = [1, 2, 3].map((k) => [J18(f, 'base', k), J18(f, 'todo', k)]).filter((x) => x[0] && x[1]), R = [1, 2, 3].map((k) => J18(f, 'todo.rec', k)).filter(Boolean), N = [1, 2, 3].map((k) => J18(f, 'todo', `90-${k}`)).filter(Boolean);
+    o[f] = {
+      pares: P.length, gpu: P.map((x) => [r3(x[0].bajar.gpu), r3(x[1].bajar.gpu)]), cpu: P.map((x) => [r3(x[0].bajar.cpu), r3(x[1].bajar.cpu)]), perdidos: P.map((x) => [x[0].bajar.drop, x[1].bajar.drop]),
+      recorre: R.map((x) => x.bajar.drop), recorreGpu: R.map((x) => r3(x.bajar.gpu)), recorreMed: med18(R.map((x) => x.bajar.drop)),
+      a90: N.map((x) => [x.bajar.drop, x.lanz && x.lanz.drop]), a90Med: N.length ? [med18(N.map((x) => x.bajar.drop)), med18(N.map((x) => x.lanz && x.lanz.drop))] : null,
+    };
+  }
+  const M = FD18.map((f) => o[f].recorreMed);
+  if (M.every((x) => x != null)) o.lee = M.every((x) => x < 5) ? 'aprueba' : M.every((x) => x < 8) ? 'no aprueba, cerca: menos del 8 %' : 'no aprueba';
+  return o;
+}
+function report18() {
+  const f = (x, d = 2) => (x == null || Number.isNaN(x) ? '—' : x.toFixed(d));
+  const out = ['# Decimoctava prueba de rendimiento: las corridas de scroll', '', `Base: \`${B18}\`. Todo junto: \`${T18}\`. 160 MB.`, '', '| Corrida | Hz | GPU al bajar | CPU | perdidos | sobra | GPU en los lanzamientos | perdidos | posts sin armar | batería | temperatura |', '|---|---|---|---|---|---|---|---|---|---|---|'];
+  for (const id of S.order.filter((x) => x.startsWith('t18-') && S.jobs[x] && S.jobs[x].r18)) { const j = S.jobs[id], x = j.r18, b = x.bajar, l = x.lanz; out.push(`| ${id} | ${j.hz} | ${f(b.gpu)} | ${f(b.cpu)} | ${f(b.drop, 1)} % | ${f(b.sobra.ms)} | ${l ? f(l.gpu) : '—'} | ${l ? `${f(l.drop, 1)} %` : '—'} | ${x.gone} | ${j.temp[2]} → ${j.temp[3]} | ${j.temp[0]} → ${j.temp[1]} |`); }
+  out.push('', '```', JSON.stringify(dec18(), null, 1), '```');
+  writeFileSync(new URL('resumen-18.md', DIR), out.join('\n'));
+}
+// (las variantes de las corridas, como las escribe el banco)
+// (con el atlas armado como siempre, X_PLANO no se puede: en su lugar, la copia en una sola textura, X_R8)
+const v18 = (t) => t.split(',').map((x) => x.replace(/^x18-(\d+)$/, (_, n) => { const b = BigInt(n); return `x:${b & 2048n ? (b & ~2048n) | 64n : b}`; }).replace(/^j18-/, 'j:')).join('+');
+const node18 = (...a) => { const r = spawnSync(process.execPath, a, { encoding: 'utf8', cwd: fileURLToPath(new URL('../../', import.meta.url)), windowsHide: true, maxBuffer: 1 << 28 }); for (const l of `${r.stdout || ''}${r.stderr || ''}`.split('\n')) if (l.trim()) log(`  ${l.slice(0, 400)}`); return r.status; };
+const ARMAF = 'base=+x18-1048576';
+const P18 = {
+  async p18report() { report18(); log(JSON.stringify(dec18())); },
+  async p18banco() {
+    const f = process.argv[3] || FD18.join(',');
+    // (los controles: la base contra ella misma, que tiene que dar casi 0, y una lectura de textura de más por píxel, que se tiene que ver siempre)
+    node18('tools/t18/banco.mjs', f, 'v=base,x:0,j:mas1', 'n=24', 'rondas=2', 'guarda=final-controles');
+    // (ARMAF: la feed se arma también con las mallas finas, X_ARMAF; la base no las usa)
+    node18('tools/t18/banco.mjs', f, `v=base,${v18(T18)}`, 'n=40', 'rondas=2', ARMAF, 'guarda=final-todo');
+  },
+  async p18check() {
+    // (en la misma apertura, contra una copia del atlas; y el camino real, contra la base de otra apertura)
+    const r = node18('tools/t18/imagen.mjs', process.argv[3] || 'todas', `v=${v18(T18)}`, ARMAF, 'guarda=final-imagen');
+    const q = node18('tools/t18/real.mjs', process.argv[3] || 'todas', T18), o = process.argv[3] ? 0 : node18('tools/t18/real.mjs', 'otras', T18);
+    log(r === 0 && q === 0 && o === 0 ? 'imagen: aprueba' : `imagen: NO aprueba (copia ${r}, real ${q}, otras ${o})`);
+  },
+  // (agregado) la preparación en C++ contra la de JavaScript, con las mallas finas (src/render/check14.js), en el celular
+  async p18num() {
+    const r = await checkRun(new URL('num18.json', DIR), ['only=num14', `opts=${VM14},${OPT14.tres}`, 'cap=160', 'watch=900'], 2400);
+    const k = (r.checks || []).find((x) => x.what === 'num14' || x.what === 'error');
+    log(`  números: ${JSON.stringify(k ? { ok: !!k.ok, msg: k.msg, results: k.results } : { ok: false, msg: String(r.crash || 'no llegó') }).slice(0, 3000)}`);
+  },
+  async p18one() {
+    const [f = 'extrema', n = 'todo', hz = '120', que = ''] = process.argv.slice(3);
+    await m18(f, n, `prueba${Date.now() % 100000}`, { hz: +hz, ges: que === 'ges', traza: que === 'traza', corta: que === 'corta' });
+    sh('am', 'force-stop', 'com.soulnet.spike3'); // (el atlas queda en una textura 2D: el banco lo espera como siempre)
+  },
+  async p18() {
+    await batteryGate();
+    // (los programas de la GPU, creados antes de medir: una corrida corta de cada una, que no cuenta)
+    for (const f of FD18) for (const v of ['base', 'todo']) await m18(f, v, 'prueba-calentar', { corta: true });
+    for (let k = 1; k <= 3; k++) for (const f of FD18) { for (const v of k % 2 ? ['base', 'todo'] : ['todo', 'base']) await m18(f, v, k); await m18(f, 'todo.rec', k); report18(); }
+    log(`decisiones: ${JSON.stringify(dec18())}`);
+  },
+  async p18b() {
+    await batteryGate();
+    for (const f of ['mezclada', 'samples', ...FD18]) for (const v of ['base', 'todo']) await m18(f, v, 'ges', { ges: true });
+    report18();
+  },
+  async p18c() {
+    await batteryGate();
+    for (let k = 1; k <= 3; k++) for (const f of FD18) await m18(f, 'todo', `90-${k}`, { hz: 90, ges: true });
+    report18();
+    log(`decisiones: ${JSON.stringify(dec18())}`);
+  },
+  // (agregado: con lo que bajó la GPU, ¿hace falta vlhalf? todo junto, con las capas pintadas en todos los cuadros)
+  async p18d() {
+    await batteryGate();
+    for (let k = 1; k <= 3; k++) for (const f of FD18) await m18(f, 'todo.entera', `120-${k}`, { ges: true });
+    for (const f of FD18) await m18(f, 'todo.entera', '90-1', { hz: 90, ges: true });
+    report18();
+  },
+};
+// ---------- "Los cuadros que quedan al deslizar rápido" (docs/tecnologia.md) ----------
+//   node tools/t3/run3.mjs p19                    todo, desenchufado (se puede cortar y retomar); las cuentas: python tools/t19/tablas.py
+//   node tools/t3/run3.mjs p19one <feed> <variante> [ges]   una suelta, que no cuenta
+// todo.entera: como abre hoy la app; con .mov, vlmov; con .dem, demlanz. Bajar y 20 lanzamientos, a 120 Hz, con smp=0
+const V19 = ['todo.entera', 'todo.entera.mov', 'todo.entera.mov.dem'];
+const P19 = {
+  async p19() {
+    await batteryGate();
+    for (const f of FD18) for (const v of V19) await m18(f, v, 'prueba-calentar', { corta: true, smp: 0 });
+    // (cada vuelta empieza por otra variante)
+    for (let k = 1; k <= 3; k++) for (const f of FD18) for (let q = 0; q < 3; q++) await m18(f, V19[(q + k - 1) % 3], k, { ges: true, smp: 0 });
+    for (const f of ['mezclada', 'samples']) for (const v of [V19[0], V19[2]]) await m18(f, v, 1, { ges: true, smp: 0 });
+  },
+  async p19one() {
+    const [f = 'extrema', n = V19[2], que = '', smp = '0'] = process.argv.slice(3);
+    await m18(f, n, `prueba${Date.now() % 100000}`, { ges: que === 'ges', smp: +smp });
+  },
+};
 const PHASES = {
+  ...P19,
   ...P10,
   ...P11,
   ...P12,
@@ -4298,6 +4487,7 @@ const PHASES = {
   ...P14,
   ...P15,
   ...P16,
+  ...P18,
   ...P17,
   // ---------- novena prueba (unas 70 corridas más la verificación; 5 a 6 horas sin los barridos) ----------
   async p9() {

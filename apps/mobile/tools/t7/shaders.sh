@@ -84,6 +84,32 @@ build up_frag up.frag frag
 # (decimoquinta prueba, vritmo) la copia de la textura de un post
 build copy_vert copy.vert vert
 build copy_frag copy.frag frag
+# (decimoctava prueba) la subida a la textura de un canal de a dos páginas
+build up8_vert up8.vert vert
+build up8_frag up8.frag frag
+# (decimoctava prueba) los programas mínimos, con los vértices terminados en la CPU: el nombre es la clave (1 << fuente |
+# 0x800 tono | 0x1000 tarjeta | 0x2000, 0x4000 y 0x8000, cada máscara). Es el juego "fp"
+for src in 0 1 2 3 4 5 8; do
+  for h in 0 1; do
+    [ "$h" = 1 ] && [ "$src" != 2 ] && continue
+    for c in 0 1; do
+      for m in 0 1 2 3; do
+        [ "$src" = 5 ] || [ "$src" = 8 ] && [ "$c$m" != 00 ] && continue
+        K=$(( (1 << src) | h * 2048 | c * 4096 | (m > 0 ? 8192 : 0) | (m > 1 ? 16384 : 0) | (m > 2 ? 32768 : 0) ))
+        D="-DSRC=$src -DMASK=$m"
+        [ "$h" = 1 ] && D="$D -DTONO"
+        [ "$c" = 1 ] && D="$D -DCARD"
+        build "$(printf 'fpv_%x' "$K")" fp.vert vert $D
+        build "$(printf 'fpf_%x' "$K")" fp.frag frag $D
+        # (X_SOLAPE: la parte de una capa que va directo, 0x200)
+        if [ "$src" -le 2 ]; then
+          build "$(printf 'fpv_%x' "$(( K | 512 ))")" fp.vert vert $D -DGEM
+          build "$(printf 'fpf_%x' "$(( K | 512 ))")" fp.frag frag $D -DGEM
+        fi
+      done
+    done
+  done
+done
 wait
 if [ -f "$TMP/fallos" ]; then
   while read -r n; do echo "ERROR en $n:"; cat "$TMP/$n.log"; done < "$TMP/fallos"

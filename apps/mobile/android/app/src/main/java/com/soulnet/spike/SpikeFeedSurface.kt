@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -28,6 +29,13 @@ object SpikeFeedSurface {
   @JvmStatic external fun nFrame(ns: Long): Int
   @JvmStatic external fun nPace(ns: Double)
   @JvmStatic external fun nScroll(ns: Long, y: Double)
+  @JvmStatic external fun nTouch(on: Boolean)
+
+  // (demlanz) el dedo toca o se levanta; se avisa antes de que lo reciba la lista
+  fun touch(action: Int) {
+    if (action == MotionEvent.ACTION_DOWN) nTouch(true)
+    else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) nTouch(false)
+  }
 
   // (scroll parejo) con pace, los cuadros van a la frecuencia pedida aunque la pantalla cambie sola a otra más alta, y la
   // posición del scroll se anota con la hora del cuadro, cuando el hilo de UI ya lo terminó (con el lanzamiento calculado)

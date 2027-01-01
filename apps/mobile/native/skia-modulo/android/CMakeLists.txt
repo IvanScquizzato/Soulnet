@@ -96,6 +96,10 @@ add_library(
         ${BACKEND_SOURCES}
 )
 
+# (Spike Soulnet, decimoctava prueba, paso de CPU: el renderer propio con -O3 y sin exportar sus funciones; dentro de la
+# biblioteca, cada llamada a una función exportada pasa por la tabla de enlaces. Las de JNI siguen exportadas: JNIEXPORT)
+set_source_files_properties("${PROJECT_SOURCE_DIR}/../../../../native/skia/SpikeFeedThread.cpp" PROPERTIES COMPILE_OPTIONS "-O3;-fvisibility=hidden;-fvisibility-inlines-hidden;-fno-stack-protector")
+
 
 
 target_include_directories(

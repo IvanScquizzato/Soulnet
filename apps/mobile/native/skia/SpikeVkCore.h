@@ -8,7 +8,10 @@
 #include <android/native_window.h>
 
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -85,6 +88,9 @@ struct Alloc {
 constexpr uint32_t FT_CARD_ = 4096, FT_M1_ = 8192, FT_M2_ = 16384, FT_M3_ = 32768;
 // (octava prueba, vsmall) la clave dice exactamente lo que necesita cada caja (la constante EXACT de main.frag)
 constexpr uint32_t FT_EXACT_ = 0x10000;
+constexpr uint32_t FT_HUE_ = 2048;
+constexpr uint32_t FT_GEM_ = 512;  // (decimoctava prueba, X_SOLAPE) la parte de una capa que va directo: solo en los programas mínimos
+constexpr uint32_t FT_NB_ = 0x20000;  // (decimoctava prueba) sin mezclar con lo de abajo
 // (novena prueba) bits de la clave que no van a FEAT: SOFT, lo que se dibuja es desenfocado (vrs: fragmentos grandes);
 // KNOCK, las piezas de una capa reemplazada por la cobertura de lo de arriba (vknock; constante KNOCK de main.frag);
 // CTR, el centro plano de una caja, que escribe su profundidad; STRICT, la caja que va después de su centro, con la
@@ -93,7 +99,7 @@ constexpr uint32_t FT_SOFT_ = 0x20000, FT_KNOCK_ = 0x40000, FT_CTR_ = 0x80000, F
 enum RC { RC_MAIN = 0, RC_TILE, RC_OFF, RC_R8, RC_MAIN0, RC_N };  // (RC_MAIN0: la principal sin profundidad ni stencil)
 // los pipelines: cajas de los posts, lo armado en la CPU (sin y con la prueba del stencil), el stencil de los recortes
 // del Fondo, la oclusión (solo profundidad), el desenfoque y la mezcla de una capa del mosaico
-enum PK { PK_STATIC = 0, PK_DYN, PK_DYN_ST, PK_STENCIL, PK_OCC, PK_BLUR, PK_COMP, PK_N };
+enum PK { PK_STATIC = 0, PK_DYN, PK_DYN_ST, PK_STENCIL, PK_OCC, PK_BLUR, PK_COMP, PK_FV, PK_N };  // (PK_FV: decimoctava prueba, los vértices terminados)
 
 struct Dev {
   VkInstance inst = VK_NULL_HANDLE;
@@ -373,6 +379,7 @@ inline void barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, 
 
 // la cadena de imágenes de la SurfaceView
 struct Swap {
+  uint32_t quiere = 4;  // (cuántas imágenes; con la demora un período más larga, X_DEMORA, una más)
   VkSurfaceKHR surf = VK_NULL_HANDLE;
   VkSwapchainKHR sc = VK_NULL_HANDLE;
   VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
@@ -402,7 +409,7 @@ struct Swap {
     if (ext.width == UINT32_MAX) ext = {static_cast<uint32_t>(ANativeWindow_getWidth(w)), static_cast<uint32_t>(ANativeWindow_getHeight(w))};
     VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     sci.surface = surf;
-    sci.minImageCount = std::max(4u, caps.minImageCount);  // (scroll parejo: con 3, la demora constante hacía esperar un búfer)
+    sci.minImageCount = std::max(quiere, caps.minImageCount);  // (scroll parejo: con 3, la demora constante hacía esperar un búfer)
     if (caps.maxImageCount) sci.minImageCount = std::min(sci.minImageCount, caps.maxImageCount);
     sci.imageFormat = fmt;
     sci.imageColorSpace = cs;
@@ -591,6 +598,10 @@ inline const snvk::SpvE *spvOf(const char *n) {
 struct Pipes {
   VkDescriptorSetLayout set0 = VK_NULL_HANDLE, set1 = VK_NULL_HANDLE;
   VkPipelineLayout lay = VK_NULL_HANDLE, layTile = VK_NULL_HANDLE;
+  // (decimoctava prueba, X_VERT) con los vértices terminados solo hacen falta las texturas: 6, sin buffers ni constantes
+  VkDescriptorSetLayout setFV = VK_NULL_HANDLE;
+  VkPipelineLayout layFV = VK_NULL_HANDLE;
+  bool minimos(int j) const { return j > 0 && juegos[static_cast<size_t>(j)].m.count("fpv_2") != 0; }
   // (las variantes de los posts, por [tarjeta][sin, una o tres máscaras]: ver shaders/varyings.glsl)
   VkShaderModule sStat[2][3] = {}, sStatDbg[2][3] = {}, fStat[2][3] = {}, fStat3[2][3] = {};
   VkShaderModule sDyn = VK_NULL_HANDLE, fDyn = VK_NULL_HANDLE, fDyn3 = VK_NULL_HANDLE, fFlat = VK_NULL_HANDLE, fComp3 = VK_NULL_HANDLE, fBlur = VK_NULL_HANDLE;
@@ -644,8 +655,61 @@ struct Pipes {
     bool cnt = false, occ = false, vrs = false;
     int fast = 0;
     uint64_t flatKey = ~0ull;
+    int juego = 0;
   };
   std::map<uint64_t, Req> made;
+  // (decimoctava prueba) los juegos de shaders del banco: SPIR-V leído de files/spv/<id>, en lugar de los de siempre, para
+  // todos los programas o solo para algunos (<id>@<programa>_<programa>, con el número de programOf); nada: sin píxeles
+  struct Juego {
+    std::string id;
+    bool nada = false;
+    std::vector<uint64_t> solo;
+    // (<id>!<programa>_<programa>: ese juego, con esos programas sin píxeles; <id>!0, todos)
+    std::vector<uint64_t> sin;
+    std::string dir;
+    std::map<std::string, VkShaderModule> m;
+    bool apagado(uint64_t p) const { return nada || (!sin.empty() && (sin[0] == 0 || std::find(sin.begin(), sin.end(), p) != sin.end())); }
+  };
+  std::vector<Juego> juegos = std::vector<Juego>(1);
+  int juego = 0;
+  uint64_t last = 0;  // (el último programa pedido)
+  static uint64_t programOf(int c, int k, uint32_t feat) { return static_cast<uint64_t>(c) | (static_cast<uint64_t>(k) << 4) | (static_cast<uint64_t>(feat) << 8); }
+  int cargar(Dev &D, const std::string &id) {
+    for (size_t k = 1; k < juegos.size(); k++)
+      if (juegos[k].id == id) return static_cast<int>(k);
+    if (juegos.size() > 200) return -1;
+    Juego J;
+    J.id = id;
+    const size_t at = id.find_first_of("@!");
+    const std::string dir = id.substr(0, at);
+    J.dir = dir;
+    for (size_t a = at; a != std::string::npos && a < id.size();) {
+      const size_t b = std::min(id.find('_', a + 1), id.size());
+      (id[at] == '!' ? J.sin : J.solo).push_back(std::strtoull(id.substr(a + 1, b - a - 1).c_str(), nullptr, 0));
+      a = b < id.size() ? b : std::string::npos;
+    }
+    for (size_t k = 1; k < juegos.size() && J.m.empty(); k++) if (juegos[k].dir == dir) J.m = juegos[k].m;
+    if (dir == "nada") {
+      J.nada = true;
+    } else if (dir == "fp" && J.m.empty()) {
+      // (los programas mínimos van en la app: recién abierta, a veces no podía leer la carpeta)
+      for (const auto &e : snvk::SPV_TABLE)
+        if (std::strncmp(e.n, "fpv_", 4) == 0 || std::strncmp(e.n, "fpf_", 4) == 0) J.m[e.n] = D.shader(e.p, e.sz);
+    } else if (J.m.empty()) {
+      std::error_code ec;
+      for (const auto &e : std::filesystem::directory_iterator("/sdcard/Android/data/com.soulnet.spike3/files/spv/" + dir, ec)) {
+        if (e.path().extension() != ".spv") continue;
+        FILE *f = std::fopen(e.path().c_str(), "rb");
+        if (!f) continue;
+        std::vector<uint32_t> b(static_cast<size_t>(std::filesystem::file_size(e.path(), ec)) / 4);
+        if (!b.empty() && std::fread(b.data(), 4, b.size(), f) == b.size()) J.m[e.path().stem().string()] = D.shader(b.data(), b.size() * 4);
+        std::fclose(f);
+      }
+      if (J.m.empty()) return -1;
+    }
+    juegos.push_back(J);
+    return static_cast<int>(juegos.size()) - 1;
+  }
   // (vrs) 0: 1 × 1; 1: 2 × 2; 2: 4 × 4. Los colores sólidos y lo desenfocado, sin tarjeta ni máscaras (la cobertura de
   // la tarjeta y de las máscaras se calcula en el shader de píxeles, y con fragmentos grandes los bordes saldrían en bloques)
   static int rateOf(PK k, uint32_t feat) {
@@ -697,6 +761,17 @@ struct Pipes {
     pc.pushConstantRangeCount = 1;
     pc.pPushConstantRanges = &pr;
     VKC(vkCreatePipelineLayout(D.d, &pc, nullptr, &lay));
+    {
+      VkDescriptorSetLayoutBinding tb[6]{};
+      for (uint32_t i = 0; i < 6; i++) tb[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+      lc.bindingCount = 6;
+      lc.pBindings = tb;
+      VKC(vkCreateDescriptorSetLayout(D.d, &lc, nullptr, &setFV));
+      VkPipelineLayoutCreateInfo pf{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+      pf.setLayoutCount = 1;
+      pf.pSetLayouts = &setFV;
+      VKC(vkCreatePipelineLayout(D.d, &pf, nullptr, &layFV));
+    }
     VkDescriptorSetLayout both[2] = {set0, set1};
     pc.setLayoutCount = 2;
     pc.pSetLayouts = both;
@@ -766,7 +841,7 @@ struct Pipes {
     if (k == PK_BLUR || k == PK_STENCIL || k == PK_OCC) feat = 0xFFFFu;
     // (vhue y el conteo, solo en lo que dibuja con main.frag en la pasada principal, las capas armadas antes y la baja
     // resolución: no en el mosaico, ni en el stencil, ni con el shader plano. El vértice y el píxel usan la misma forma)
-    const bool drawK = k == PK_STATIC || k == PK_DYN || k == PK_DYN_ST;
+    const bool drawK = k == PK_STATIC || k == PK_DYN || k == PK_DYN_ST || k == PK_FV;
     const int hv = drawK && c != RC_TILE && !(flat && c != RC_TILE) ? hue : 0;
     const bool cv = drawK && c != RC_TILE && !(flat && c != RC_TILE) && cnt && hv == 0;
     // (octava prueba) la profundidad de vocc, vfast y el plano de una variante
@@ -775,14 +850,17 @@ struct Pipes {
                     flatKey == (static_cast<uint64_t>(c) | (static_cast<uint64_t>(k) << 4) | (static_cast<uint64_t>(feat & 0xFFFFu) << 8));
     const int fs = drawK && hv == 1 && !cv && !fv && c != RC_TILE ? fast : 0;
     const int rate = vrs && c != RC_TILE && !flat ? rateOf(k, feat) : 0;
+    last = programOf(c, k, feat);
+    int jg = juego;
+    if (jg && !juegos[jg].solo.empty() && std::find(juegos[jg].solo.begin(), juegos[jg].solo.end(), last) == juegos[jg].solo.end()) jg = 0;
     const uint64_t key = (static_cast<uint64_t>(feat) << 32) | static_cast<uint32_t>(c) | (static_cast<uint32_t>(k) << 4) | (static_cast<uint32_t>(target) << 8) | (depth ? 1u << 12 : 0) | (dbg ? 1u << 13 : 0) | (flat ? 1u << 14 : 0) |
-                         (static_cast<uint32_t>(hv) << 15) | (cv ? 1u << 17 : 0) | (oc ? 1u << 18 : 0) | (static_cast<uint32_t>(fs) << 19) | (fv ? 1u << 21 : 0) | (static_cast<uint32_t>(rate) << 22);
+                         (static_cast<uint32_t>(hv) << 15) | (cv ? 1u << 17 : 0) | (oc ? 1u << 18 : 0) | (static_cast<uint32_t>(fs) << 19) | (fv ? 1u << 21 : 0) | (static_cast<uint32_t>(rate) << 22) | (static_cast<uint32_t>(jg) << 24);
     auto it = cache.find(key);
     if (it != cache.end()) return it->second;
     {
       Req r;
       r.c = c; r.k = k; r.target = target; r.depth = depth; r.dbg = dbg; r.flat = flat; r.feat = feat;
-      r.hue = hue; r.cnt = cnt; r.occ = occ; r.vrs = vrs; r.fast = fast; r.flatKey = flatKey;
+      r.hue = hue; r.cnt = cnt; r.occ = occ; r.vrs = vrs; r.fast = fast; r.flatKey = flatKey; r.juego = jg;
       made[key] = r;
     }
     const auto tc0 = std::chrono::steady_clock::now();
@@ -812,9 +890,31 @@ struct Pipes {
                  : stat ? (c == RC_TILE ? fStat3[vc][vm] : cv ? fStatC[vc][vm] : fs == 2 ? fStatHFE[vc][vm] : fs == 1 ? fStatHF[vc][vm] : hv ? fStatH[hv - 1][vc][vm] : fStat[vc][vm])
                         : (c == RC_TILE ? fDyn3 : cv ? fDynC : fs ? fDynHF : hv ? fDynH : fDyn);
     st[1].pName = "main";
+    if (jg && !juegos[jg].nada) {
+      const auto &m = juegos[jg].m;
+      char fx[16];
+      std::snprintf(fx, sizeof fx, "%x", feat);
+      const std::string cm = "c" + std::to_string(vc) + "m" + std::to_string(vm == 2 ? 3 : vm);
+      auto pick = [&](std::initializer_list<std::string> n, VkShaderModule &o) { for (auto &x : n) { auto q = m.find(x); if (q != m.end()) { o = q->second; return; } } };
+      if (k == PK_BLUR) { pick({"dyn"}, st[0].module); pick({"blur"}, st[1].module); }
+      else if (k == PK_FV && minimos(jg)) {
+        std::snprintf(fx, sizeof fx, "%x", feat & 0xFFFFu);
+        pick({std::string("fpv_") + fx}, st[0].module);
+        // (un juego puede traer otro programa de píxeles solo para la pasada principal, con una m: para contar)
+        if (c == RC_OFF) pick({std::string("fpf_") + fx}, st[1].module);
+        else pick({std::string("fpf_") + fx + "m", std::string("fpf_") + fx}, st[1].module);
+      }
+      else if (k == PK_FV) {
+        const bool mix = (feat & (1u << 8)) != 0;
+        pick({std::string("fv_") + fx, mix ? std::string("fv_mix") : std::string("fv_h") + (feat & FT_HUE_ ? "1" : "0") + cm + (feat & (1u << 3) ? "l" : "")}, st[0].module);
+        pick({std::string("main_") + fx, mix ? std::string("maind") : "main_" + cm}, st[1].module);
+      }
+      else if (k == PK_STATIC) { pick({std::string("static_") + fx, "static_" + cm}, st[0].module); pick({std::string("main_") + fx, "main_" + cm}, st[1].module); }
+      else if (k == PK_DYN || k == PK_DYN_ST) { pick({std::string("dyn_") + fx, "dyn"}, st[0].module); pick({std::string("maind_") + fx, "maind"}, st[1].module); }
+    }
     // (FEAT sin el bit de EXACT, que va aparte: constante 2, un bool de 4 bytes)
     // (novena prueba) KNOCK: constante 3, en los dos shaders
-    const uint32_t spec[4] = {feat & 0xFFFFu, cv ? static_cast<uint32_t>(slotOf(c, k, feat)) : 0u, (feat & FT_EXACT_) && feat != 0xFFFFu ? 1u : 0u, kn ? 1u : 0u};
+    const uint32_t spec[4] = {feat & 0xFFFFu, cv ? static_cast<uint32_t>(slotOf(c, k, feat)) : 0u, k == PK_BLUR ? (target ? 1u : 0u) : (feat & FT_EXACT_) && feat != 0xFFFFu ? 1u : 0u, kn ? 1u : 0u};
     VkSpecializationMapEntry sme[4] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}, {3, 12, 4}};
     VkSpecializationInfo si{4, sme, 16, spec};
     const uint32_t spec0[2] = {feat & 0xFFFFu, kn ? 1u : 0u};
@@ -822,10 +922,23 @@ struct Pipes {
     VkSpecializationInfo si0{2, sme0, 8, spec0};
     st[1].pSpecializationInfo = &si;
     if (stat) st[0].pSpecializationInfo = &si0;
+    if (k == PK_FV && minimos(jg)) st[1].pSpecializationInfo = nullptr;
     VkVertexInputBindingDescription vb{0, stat ? static_cast<uint32_t>(sizeof(SV)) : static_cast<uint32_t>(sizeof(DV)), VK_VERTEX_INPUT_RATE_VERTEX};
-    VkVertexInputAttributeDescription va[7];
+    VkVertexInputAttributeDescription va[16];
     uint32_t na = 0;
-    if (stat) {
+    if (k == PK_FV) {
+      // (los de item18, en SpikeVk18V.h)
+      uint32_t at = 0;
+      auto pon = [&](uint32_t l, VkFormat f, uint32_t n) { va[na++] = {l, 0, f, at}; at += n; };
+      const VkFormat F2 = VK_FORMAT_R32G32_SFLOAT, F3 = VK_FORMAT_R32G32B32_SFLOAT, F4 = VK_FORMAT_R32G32B32A32_SFLOAT;
+      pon(0, F4, 16); pon(1, VK_FORMAT_R16G16B16A16_UNORM, 8); pon(2, feat & FT_GEM_ ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_R32_UINT, 4);
+      if (feat & FT_HUE_) { pon(3, F3, 12); pon(4, F3, 12); pon(5, F3, 12); }
+      if (feat & FT_CARD_) { pon(6, F2, 8); pon(7, F4, 16); pon(8, F2, 8); }
+      if (feat & (FT_M1_ | FT_M2_ | FT_M3_)) { pon(9, F2, 8); pon(10, F4, 16); }
+      if (feat & (FT_M2_ | FT_M3_)) { pon(11, F4, 16); pon(12, F4, 16); pon(13, F4, 16); }
+      if (feat & (1u << 8)) { pon(14, F2, 8); pon(15, VK_FORMAT_R32_SFLOAT, 4); }
+      vb.stride = at;
+    } else if (stat) {
       va[na++] = {0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
       va[na++] = {1, 0, VK_FORMAT_R32_UINT, 8};
       va[na++] = {2, 0, VK_FORMAT_R32_SFLOAT, 12};
@@ -852,6 +965,7 @@ struct Pipes {
     rs.polygonMode = VK_POLYGON_MODE_FILL;
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.lineWidth = 1;
+    if (jg && juegos[jg].apagado(last)) rs.rasterizerDiscardEnable = VK_TRUE;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     const bool hasDS = c == RC_MAIN || c == RC_TILE;
@@ -891,7 +1005,7 @@ struct Pipes {
       cb[a].alphaBlendOp = VK_BLEND_OP_ADD;
       bool on = k != PK_STENCIL && k != PK_OCC;
       if (c == RC_TILE) on = on && a == target;
-      if (k == PK_BLUR) cb[a].blendEnable = VK_FALSE;
+      if (k == PK_BLUR || (k == PK_FV && (feat & FT_NB_))) cb[a].blendEnable = VK_FALSE;
       cb[a].colorWriteMask = on ? 0xF : 0;
     }
     VkPipelineColorBlendStateCreateInfo bl{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -912,7 +1026,7 @@ struct Pipes {
     gp.pDepthStencilState = hasDS ? &ds : nullptr;
     gp.pColorBlendState = &bl;
     gp.pDynamicState = &dy;
-    gp.layout = k == PK_COMP ? layTile : lay;
+    gp.layout = k == PK_COMP ? layTile : k == PK_FV && minimos(jg) ? layFV : lay;
     gp.renderPass = rc[c];
     // (vrs) la tasa de este pipeline (la cobertura sigue por píxel)
     VkPipelineFragmentShadingRateStateCreateInfoKHR fr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR};

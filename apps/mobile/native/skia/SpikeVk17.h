@@ -128,17 +128,24 @@ void stepsOf(Band &B, int bi, StepF &F, const FEl &a, const FEl &b, double RW, d
       return;
     }
     st.x = x; st.y = y + bi * BAND_H;
+    {
+      // (X_FMARGEN) hasta dónde llega la máscara, para la malla de softEl
+      std::vector<PF18> p;
+      for (size_t z = 0; z < a.pts.size(); z++) p.push_back({(lerp(a.pts[z].fX, pb[z].fX, tt) * st.bw + st.r) / st.q, (lerp(a.pts[z].fY, pb[z].fY, tt) * st.bh + st.r) / st.q});
+      apoyo18(p, (st.bw + 2 * st.r) / st.q, (st.bh + 2 * st.r) / st.q, st.ap);
+    }
     F.s.push_back(st);
   }
   F.no = false;
 }
 // los pasos que le faltan a F, hasta el tope de celdas del cuadro
-void stepsPut(int bi, uint64_t key, StepF &F, const FEl &a, const FEl &b) {
+void stepsPut(int bi, uint64_t key, StepF &F, const FEl &a, const FEl &b, int &celdas) {
   const std::vector<SkPoint> &pb = a.shape == b.shape ? a.pts : b.pts;
-  int cells = 0;
+  const int tope = x18(X_FJUNTA) ? 60000 : STEP_CELLS;
+  int cells = x18(X_FJUNTA) ? celdas : 0;
   while (F.made < F.N) {
     const StepE::S &st = F.s[F.made];
-    if (cells && cells + st.GW * st.GH > STEP_CELLS) break;
+    if (cells && cells + st.GW * st.GH > tope) break;
     int tx, ty;
     if (!place(tmpX, tmpY, tmpRowH, st.GW, st.GH, LIVE_W, LIVE_H, tx, ty)) break;
     cells += st.GW * st.GH;
@@ -150,6 +157,7 @@ void stepsPut(int bi, uint64_t key, StepF &F, const FEl &a, const FEl &b) {
     lives.push_back(std::move(li));
     F.made++;
   }
+  celdas = cells;
   stepsNow_.push_back({bi, key});
 }
 bool planLeft_ = false;  // (al par que se ve le faltan pasos)
@@ -175,6 +183,7 @@ void stepsPlan(const FondoAt &f, double y) {
   }
   planLeft_ = false;
   bool worked = false;
+  int celdas = 0;
   for (int q = 0; q < nc && !worked; q++) {
     Prog *A = E.find(c[q]), *B = E.find(c[q] + 1);
     int bi = -1;
@@ -198,6 +207,7 @@ void stepsPlan(const FondoAt &f, double y) {
     if (S.done) continue;
     S.gi = gi; S.gj = gj;
     const size_t m = std::min(A->fondo.size(), B->fondo.size());
+    bool hizo = false;
     for (size_t k = 0; k < m && !worked; k++) {
       const FEl &a = A->fondo[k], &b = B->fondo[k];
       if (a.k != K_FIG || !Engine::compatible(a, b)) continue;
@@ -211,10 +221,11 @@ void stepsPlan(const FondoAt &f, double y) {
       }
       StepF &F = it->second;
       if (F.no || F.made == F.N) continue;
-      stepsPut(bi, key, F, a, b);
-      worked = true;
+      stepsPut(bi, key, F, a, b, celdas);
+      hizo = true;
+      worked = !x18(X_FJUNTA) || F.made < F.N || celdas >= 60000;
     }
-    if (!worked) S.done = true;
+    if (!hizo) S.done = true;
     else if (q == 0) planLeft_ = true;
   }
   fc_.msStep = msSince(t0);

@@ -97,16 +97,21 @@ const REV = Array.from({ length: 10 }, (_, j) => { const dir = j % 2 ? 1 : -1; r
 const UDMS = UD.map((L) => Math.ceil(msOf(L)) + 700);
 const flings = async () => { await runInject('fling', 10, W, H); if (G12) await listInj(REV); };
 
-// ---------- memoria y CPU por hilo (cada 5 s, como en la segunda prueba) ----------
+// ---------- memoria y CPU por hilo, antes y después de cada gesto ----------
+// (hasta la decimoctava prueba se tomaban cada 5 s mientras medía, y cada vez se perdían 2 o más cuadros: las corridas de antes
+// no se comparan con estas sin aclararlo. La app avisa cuándo, con la fase `muestra`; con smp=0, no se toman)
 function meminfo(pid) {
   const t = sh('dumpsys', 'meminfo', pid);
   const tot = /TOTAL PSS:\s+(\d+)/.exec(t) || /TOTAL\s+(\d+)/.exec(t);
   const gfx = /Graphics:\s+(\d+)/.exec(t);
   return { pssMB: tot ? +(tot[1] / 1024).toFixed(1) : null, gfxMB: gfx ? +(gfx[1] / 1024).toFixed(1) : null };
 }
+// lo que lleva usado cada hilo (en centésimas de segundo) y la hora del celular (s)
 function threads(pid) {
-  const t = sh('top', '-H', '-b', '-n', '1', '-d', '1', '-p', pid, '-o', 'TID,%CPU,CMD');
-  return t.split('\n').map((l) => l.trim().split(/\s+/)).filter((x) => /^\d+$/.test(x[0]) && x[1] && !isNaN(+x[1])).map((x) => ({ n: x.slice(2).join(' '), cpu: +x[1] })).filter((x) => x.cpu >= 3);
+  const t = sh(`cat /proc/uptime; cat /proc/${pid}/task/*/stat`);
+  const out = { up: +t.split(/\s/)[0], th: {} };
+  for (const m of t.matchAll(/^(\d+) \((.*)\) \S (.*)$/gm)) { const c = m[3].split(' '); out.th[m[1]] = { n: m[2], j: +c[10] + +c[11] }; }
+  return out;
 }
 // (decimotercera prueba) la frecuencia de la GPU, si el celular deja leerla (en MHz)
 const GPUF = ['/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq', '/sys/class/kgsl/kgsl-3d0/gpuclk', '/sys/kernel/gpu/gpu_clock'];
@@ -119,31 +124,28 @@ function gpuMHz() {
 }
 function sampler() {
   const samples = {};
-  let phase = null;
-  let on = true;
   const times = [];
-  (async () => {
-    while (on) {
-      if (phase) {
-        // (decimocuarta prueba, diagnóstico: smp=0, sin preguntarle nada al celular mientras mide; y la hora de cada muestra)
-        if (opt.smp === '0') { await wait(500); continue; }
-        const t = [phase, Date.now()];
-        const pid = sh('pidof', PKG).trim().split(/\s+/)[0];
-        if (pid) (samples[phase] = samples[phase] || []).push({ mem: meminfo(pid), th: threads(pid), gpu: gpuMHz() });
-        times.push([...t, Date.now()]);
-      }
-      await wait(5000);
-    }
-  })();
-  return { times, set: (p) => { if (p !== phase) times.push([`fase ${p}`, Date.now()]); phase = p; }, stop: () => { on = false; }, samples };
+  return {
+    times, samples,
+    set: (p) => { times.push([`fase ${p}`, Date.now()]); },
+    // (la del comienzo toma los hilos al final y la del final, al principio: lo del medio es sobre todo el gesto)
+    toma: (k) => {
+      const t0 = Date.now(), L = (samples[k] = samples[k] || []), pid = sh('pidof', PKG).trim().split(/\s+/)[0];
+      if (!pid) return;
+      const a = L.length ? threads(pid) : null, mem = meminfo(pid), gpu = gpuMHz();
+      L.push({ mem, gpu, th: a || threads(pid) });
+      times.push([`muestra ${k}`, t0, Date.now()]);
+    },
+  };
 }
+// los hilos: % de un núcleo, de media entre la muestra de antes y la de después
 function summarize(list = []) {
   if (!list.length) return null;
-  const th = {};
-  for (const s of list) for (const x of s.th) (th[x.n] = th[x.n] || []).push(x.cpu);
-  const top = Object.entries(th).map(([n, v]) => ({ n, avg: +(v.reduce((a, b) => a + b, 0) / list.length).toFixed(0), max: Math.max(...v) })).sort((a, b) => b.avg - a.avg).slice(0, 6);
-  const gf = list.map((s) => s.gpu).filter((x) => x > 0);
-  return { gpuMHz: gf.length ? { med: gf.sort((a, b) => a - b)[Math.floor(gf.length / 2)], min: gf[0], max: gf[gf.length - 1], n: gf.length } : null, pssMaxMB: Math.max(...list.map((s) => s.mem.pssMB || 0)), gfxMaxMB: Math.max(...list.map((s) => s.mem.gfxMB || 0)), threads: top };
+  const a = list[0].th, b = list[list.length - 1].th, s = b.up - a.up, C = {};
+  if (list.length > 1 && s > 0) for (const [id, x] of Object.entries(b.th)) C[x.n] = (C[x.n] || 0) + (x.j - (a.th[id] ? a.th[id].j : 0)) / s;
+  const top = Object.entries(C).map(([n, v]) => ({ n, avg: Math.round(v) })).filter((x) => x.avg >= 3).sort((x, y) => y.avg - x.avg).slice(0, 6);
+  const gf = list.map((x) => x.gpu).filter((x) => x > 0);
+  return { gpuMHz: gf.length ? { med: gf.sort((x, y) => x - y)[Math.floor(gf.length / 2)], min: gf[0], max: gf[gf.length - 1], n: gf.length } : null, pssMaxMB: Math.max(...list.map((x) => x.mem.pssMB || 0)), gfxMaxMB: Math.max(...list.map((x) => x.mem.gfxMB || 0)), threads: top };
 }
 
 // ---------- lo que muestra la pantalla: SurfaceFlinger ----------
@@ -320,7 +322,7 @@ const RECORRIDO = `${FRAMES}/recorrido-${feed}.csv`;
 // (con cmd=check, `feed` es solo el nombre: las feeds de la verificación son las de la app, salvo que se pidan otras.
 // Antes iba feeds=check, una feed que no existe, y la app se cerraba al empezar el reordenamiento.)
 // img=1: también la verificación de la imagen de la sexta prueba (App.js, imageCheck)
-const q = Object.entries({ feeds: CMD === 'check' ? opt.feeds : feed, variants: variant, secs, fling: FL, dbg: opt.dbg, cap: opt.cap, hz: opt.hz, opt: opt.opt, img: opt.img, iopts: opt.iopts, opts: opt.opts, imodes: opt.imodes, only: opt.only, base: opt.base, dir: opt.dir, ks: opt.ks, mismo: opt.mismo, corrida: CORRIDA, range: opt.range, still: opt.still, upfake: opt.upfake, ud: G12 ? UDMS.join(',') : null, churn: opt.churn, nv: NV ? 1 : null, azar: opt.azar, px: opt.px, bajar: opt.bajar, graba: opt.graba ? RECORRIDO : null, recorre: opt.recorre ? RECORRIDO : null, stillsecs: opt.stillsecs, reloj: opt.reloj })
+const q = Object.entries({ feeds: CMD === 'check' ? opt.feeds : feed, variants: variant, secs, fling: FL, dbg: opt.dbg, cap: opt.cap, hz: opt.hz, opt: opt.opt, img: opt.img, iopts: opt.iopts, opts: opt.opts, imodes: opt.imodes, only: opt.only, base: opt.base, dir: opt.dir, ks: opt.ks, mismo: opt.mismo, corrida: CORRIDA, range: opt.range, still: opt.still, upfake: opt.upfake, ud: G12 ? UDMS.join(',') : null, churn: opt.churn, nv: NV ? 1 : null, azar: opt.azar, px: opt.px, bajar: opt.bajar, graba: opt.graba ? RECORRIDO : null, recorre: opt.recorre ? RECORRIDO : null, stillsecs: opt.stillsecs, reloj: opt.reloj, smp: opt.smp })
   .filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${v}`).join('&');
 const url = `${SCHEME}://${CMD}?${q}`;
 const lc = spawn(ADB, ['logcat', '-v', 'raw', 'ReactNativeJS:I', 'AndroidRuntime:E', 'libc:F', 'DEBUG:F', 'lowmemorykiller:I', '*:S'], { windowsHide: true });
@@ -411,7 +413,8 @@ await new Promise((resolve) => {
       try { ev = JSON.parse(m[1]); } catch { continue; }
       if (ev.ev === 'phase') {
         say(feed, variant, ev.phase);
-        smp.set(ev.phase === 'scroll' || ev.phase === 'fling' ? ev.phase : null);
+        smp.set(ev.phase);
+        if (ev.phase === 'muestra') smp.toma(ev.k);
         if (ev.phase === 'warm' && (!opt.still || (opt.bajar === '1' && ev.bajar))) (opt.range ? rangeDrags : drags)(secs + 3);
         if (opt.video && ev.phase === opt.video) videoP = video(ev.phase === 'scroll' ? secs - 1 : FL - 1);
         if (ev.phase === 'scroll') {
@@ -422,13 +425,11 @@ await new Promise((resolve) => {
           if (opt.ft) ftP = wait(3000).then(() => ftTrace(outFile.replace(/\.json$/, ''))).catch((e) => ({ error: String(e && e.message) }));
         }
         if (ev.phase === 'nv') {
-          smp.set(ev.k === 'nuevos' ? 'scroll' : 'fling');
           if (opt.video && ev.k === 'nuevos') videoP = video(110);
         }
         if (ev.phase === 'ud') { if (sf) { sfRes.fling = sf.stop(+(opt.hz || 60)); sf = null; } listInj(UD[ev.k]); }
         if (ev.phase === 'fling') { if (sf) sfRes.scroll = sf.stop(+(opt.hz || 60)); sf = sfPoller(); setTimeout(flings, 300); }
       } else if (ev.ev === 'result') {
-        smp.set(null);
         if (sf) { sfRes.fling = sf.stop(+(opt.hz || 60)); sf = null; }
         Object.assign(result, { scroll: ev.scroll, fling: ev.fling, ud: ev.ud || null, dbg: ev.dbg, app: ev.app || null });
       } else if (ev.ev === 'check') {
@@ -439,7 +440,6 @@ await new Promise((resolve) => {
     }
   });
 });
-smp.stop();
 if (sf) sf.stop();
 if (traceP) result.trace = await traceP;
 if (ftP) result.ft = await ftP;

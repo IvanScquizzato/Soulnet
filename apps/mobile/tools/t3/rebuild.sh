@@ -9,6 +9,7 @@ export JAVA_HOME="C:/Program Files/Java/jdk-21" NODE_ENV=production MSYS_NO_PATH
 mkdir -p /c/sn/tmp
 export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=C:/sn/tmp" TMP="C:\\sn\\tmp" TEMP="C:\\sn\\tmp"
 EXTRA=""
-[ "$1" = "sdp" ] && EXTRA="-PsnDebuggable"
+[ "$1" = "sdp" ] && EXTRA="-PsnDebuggable -PsnPerfil"
+[ "$1" = "perfil" ] && EXTRA="-PsnPerfil"
 ./gradlew assembleRelease -q $EXTRA > ../results/t3/build.log 2>&1 || { tail -30 ../results/t3/build.log; exit 1; }
 timeout 300 adb ${ADB_S:+-s $ADB_S} install -r app/build/outputs/apk/release/app-release.apk && timeout 300 adb ${ADB_S:+-s $ADB_S} shell cmd package compile -m speed -f com.soulnet.spike3

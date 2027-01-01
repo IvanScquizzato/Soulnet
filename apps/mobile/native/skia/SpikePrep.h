@@ -169,7 +169,7 @@ struct Asset { sk_sp<SkImage> img; std::string svg; };
 struct Tex { sk_sp<SkShader> shader; sk_sp<SkColorFilter> cf; };
 struct Prepped;
 // un lote de cajas (prepLot / prepBatch / prepTake)
-struct Lot { std::shared_ptr<Prepped> P; int part = 0, strip = 0, n = 0; bool mesh = false, chk = false; std::vector<double> boxes, out; };
+struct Lot { std::shared_ptr<Prepped> P; int part = 0, strip = 0, n = 0; bool mesh = false, chk = false, draft = false; std::vector<double> boxes, out; };
 struct Global {
   std::mutex mu;
   std::map<std::string, Pts> poly, pts; // POLY y samplePts() de @soulnet/model

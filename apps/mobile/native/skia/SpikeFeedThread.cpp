@@ -1,6 +1,9 @@
 // Spike Soulnet: el hilo de render de la feed (SpikeFeedSurface.kt). Una SurfaceView con un hilo que sigue a Choreographer:
 // en cada cuadro, el renderer propio (SpikeVk.h) procesa la cola (subida al atlas y programas), lee la posición del scroll
 // que dejó el hilo de UI y dibuja en la superficie.
+#ifdef SN_PGO_GEN
+extern "C" { int __llvm_profile_write_file(void); void __llvm_profile_set_filename(const char *); }
+#endif
 #include <jni.h>
 
 #include <android/native_window.h>
@@ -51,6 +54,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_soulnet_spike_SpikeFeedSurface_nPace(
 extern "C" JNIEXPORT void JNICALL Java_com_soulnet_spike_SpikeFeedSurface_nScroll(JNIEnv *, jclass, jlong ns, jdouble y) {
   snfeed::Engine::get().putY(static_cast<double>(ns), y);
 }
+
+// (demlanz) hay un dedo en la pantalla, desde el hilo de UI (MainActivity.kt)
+extern "C" JNIEXPORT void JNICALL Java_com_soulnet_spike_SpikeFeedSurface_nTouch(JNIEnv *, jclass, jboolean on) { snfeed::Engine::get().dedo.store(on == JNI_TRUE); }
 
 // (novena prueba, vdyn 2) devuelve el tamaño que pide el renderer propio para la superficie: 0 nada; 900, 0,9 de la
 // pantalla (setFixedSize); 1000, la pantalla entera (setSizeFromLayout)

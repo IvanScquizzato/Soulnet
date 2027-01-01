@@ -41,6 +41,11 @@ layout(early_fragment_tests) in;
 
 #define IO in
 #include "varyings.glsl"
+#ifdef T2D
+#define TEXC(uv) TEX(rgbaArr, uv)
+#else
+#define TEXC(uv) TEX(rgbaArr, vec3(uv, float(vInfo.y)))
+#endif
 
 // Qué puede aparecer en lo que dibuja este pipeline (constante de especialización): bits 0-10, las fuentes (1 << S_*);
 // 11, el tono; 12, la tarjeta; 13-15, una, dos o tres máscaras. Cada tramo de dibujo usa la variante con lo que tiene:
@@ -92,12 +97,34 @@ H1 cardCov() {
   return H1(clamp(0.5 - dist, 0.0, 1.0));
 }
 #endif
+// (decimoctava prueba) lo que se lee de un canal: con RG, del canal que toca de la textura de a dos páginas; con T2D, de
+// la textura 2D, en px
+#ifdef RG
+#ifdef T2D
+#define A8PG(c, L) (TEX(a8Arr, c).rg)
+#else
+#define A8PG(c, L) (TEX(a8Arr, vec3((c) / 2048.0, float(L))).rg)
+#endif
+H1 maskCovS(highp vec2 c, vec4 e, uint L, vec2 sel) {
+  H2 a = H2(clamp(e.xy, 0.0, 1.0) * clamp(e.zw, 0.0, 1.0));
+  return H1(dot(A8PG(c, L), sel)) * a.x * a.y;
+}
+#define maskCov(c, e, L, sel) maskCovS(c, e, L, sel)
+#else
+#define maskCov(c, e, L, sel) maskCov0(c, e, L)
+#endif
 // la máscara del contenedor en su caja de la página, cortada en el borde de la caja (maskEffect)
-H1 maskCov(highp vec2 c, vec4 e, uint L) {
+#ifndef RG
+H1 maskCov0(highp vec2 c, vec4 e, uint L) {
   if (L == NONE) return H1(0.0);
   H2 a = H2(clamp(e.xy, 0.0, 1.0) * clamp(e.zw, 0.0, 1.0));
+#ifdef T2D
+  return H1(TEX(a8Arr, c).r) * a.x * a.y;
+#else
   return H1(TEX(a8Arr, vec3(c / 2048.0, float(L))).r) * a.x * a.y;
+#endif
 }
+#endif
 #ifdef VFE
 // (VFE) las distancias a los bordes desde el rect de la caja
 vec4 edges(highp vec2 c, highp vec4 r) { return vec4(c - r.xy, r.zw - c); }
@@ -189,11 +216,17 @@ void main() {
 #ifdef CNT
     a8v = TEX(a8Arr, vec3(vUV, float(vInfo.y))).r;
     c = vC * a8v;
+#elif defined(RG) && defined(T2D)
+    c = vC * dot(TEX(a8Arr, vUV).rg, vSel);
+#elif defined(RG)
+    c = vC * dot(TEX(a8Arr, vec3(vUV, float(vInfo.y))).rg, vSel);
+#elif defined(T2D)
+    c = vC * TEX(a8Arr, vUV).r;
 #else
     c = vC * float(H1(TEX(a8Arr, vec3(vUV, float(vInfo.y))).r));
 #endif
   } else if (isS(S_RGBA, src) || isS(S_ASTC, src)) {
-    vec4 t = !hasS(S_ASTC) || (!EXACT && src == S_RGBA) || (EXACT && hasS(S_RGBA)) ? (TEX(rgbaArr, vec3(vUV, float(vInfo.y)))) : (TEX(astcArr, vec3(vUV, float(vInfo.y))));
+    vec4 t = !hasS(S_ASTC) || (!EXACT && src == S_RGBA) || (EXACT && hasS(S_RGBA)) ? (TEXC(vUV)) : (TEX(astcArr, vec3(vUV, float(vInfo.y))));
     if (has(FT_HUE) && (EXACT || (vInfo.x & V_HUE) != 0u) && t.a > 0.0) {
       // (vf16: esta cuenta sigue en 32; solo la pagan las cajas con tono)
       vec3 u = t.rgb / t.a;
@@ -255,17 +288,17 @@ void main() {
 #if MASK >= 1
   uint nm = (vInfo.x >> 8) & 3u;
 #ifdef CNT
-  if (has(FT_M1) && (EXACT || nm > 0u)) { covM *= maskCov(vM0, E0, vMS.x); calcM = true; }
+  if (has(FT_M1) && (EXACT || nm > 0u)) { covM *= maskCov(vM0, E0, vMS.x, vSelM0); calcM = true; }
 #if MASK >= 3
-  if (has(FT_M2) && (EXACT || nm > 1u)) covM *= maskCov(vM12.xy, E1, vMS.y);
-  if (has(FT_M3) && (EXACT || nm > 2u)) covM *= maskCov(vM12.zw, E2, vMS.z);
+  if (has(FT_M2) && (EXACT || nm > 1u)) covM *= maskCov(vM12.xy, E1, vMS.y, vSelM12.xy);
+  if (has(FT_M3) && (EXACT || nm > 2u)) covM *= maskCov(vM12.zw, E2, vMS.z, vSelM12.zw);
 #endif
   cov *= covM;
 #else
-  if (has(FT_M1) && (EXACT || nm > 0u)) cov *= maskCov(vM0, E0, vMS.x);
+  if (has(FT_M1) && (EXACT || nm > 0u)) cov *= maskCov(vM0, E0, vMS.x, vSelM0);
 #if MASK >= 3
-  if (has(FT_M2) && (EXACT || nm > 1u)) cov *= maskCov(vM12.xy, E1, vMS.y);
-  if (has(FT_M3) && (EXACT || nm > 2u)) cov *= maskCov(vM12.zw, E2, vMS.z);
+  if (has(FT_M2) && (EXACT || nm > 1u)) cov *= maskCov(vM12.xy, E1, vMS.y, vSelM12.xy);
+  if (has(FT_M3) && (EXACT || nm > 2u)) cov *= maskCov(vM12.zw, E2, vMS.z, vSelM12.zw);
 #endif
 #endif
 #endif
@@ -279,14 +312,14 @@ void main() {
     uint nk = vKL.z >> 4u;
     float al = vKA.z;
     // (con el recorte de la de arriba que esta no tiene: el contenedor del grupo, que recorta a lo de adentro)
-    float t = knockCov(vK.xy, vKE1, vKL.x, vKL.z & 3u) * vKA.x * cov * (vKML.x != NONE ? maskCov(vKM.xy, vKME1, vKML.x) : 1.0);
+    float t = knockCov(vK.xy, vKE1, vKL.x, vKL.z & 3u) * vKA.x * cov * (vKML.x != NONE ? maskCov(vKM.xy, vKME1, vKML.x, 0) : 1.0);
     float den = 1.0 - al * t;
     float g2 = (1.0 - t) <= 1e-6 ? 0.0 : (1.0 - t) / max(den, 1e-6);
     float g = 1.0;
     if (nk == 1u) {
       g = g2;
     } else if (nk >= 2u) {
-      float bb = knockCov(vK.zw, vKE2, vKL.y, (vKL.z >> 2u) & 3u) * vKA.y * cov * (vKML.y != NONE ? maskCov(vKM.zw, vKME2, vKML.y) : 1.0);
+      float bb = knockCov(vK.zw, vKE2, vKL.y, (vKL.z >> 2u) & 3u) * vKA.y * cov * (vKML.y != NONE ? maskCov(vKM.zw, vKME2, vKML.y, 0) : 1.0);
       float n1 = (1.0 - t) * (1.0 - bb);
       float d1 = (1.0 - al * g2 * bb) * den;
       g = n1 <= 1e-6 ? 0.0 : n1 / max(d1, 1e-6);

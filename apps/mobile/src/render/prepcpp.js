@@ -130,7 +130,7 @@ export function cppEnv(list, view) {
     read: readPrep,
     drop: (key, pend) => Skia.Feed.prepDrop(key, !!pend),
     // boxes: las de Builder3 ({ k, size, flat })
-    batch: (w, key, part, boxes, strip, mesh, chk) => {
+    batch: (w, key, part, boxes, strip, mesh, chk, draft) => {
       let n = 0;
       for (const b of boxes) n += 5 + b.flat.length;
       const f = new Float64Array(n);
@@ -140,7 +140,7 @@ export function cppEnv(list, view) {
         f.set(b.flat, o + 5);
         o += 5 + b.flat.length;
       }
-      const lot = Skia.Feed.prepLot(key, part, strip, mesh, chk, f);
+      const lot = Skia.Feed.prepLot(key, part, strip, mesh, chk, f, !!draft);
       return onW(w, boxes.length, batchW, lot).then((r) => { w.workMs = (w.workMs || 0) + r[1]; return takeLot(lot, r, chk); });
     },
   };

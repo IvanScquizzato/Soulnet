@@ -217,7 +217,7 @@ export async function check14({ feeds, azar, px, view, fonts, note, log }) {
             const M = Skia.Feed.meshCmp(surf, !!sp.a8, z.w, z.h, sp.lw, sp.lh, view.dpr);
             const T = R.mallas;
             T.n++;
-            const g = M && checkMesh({ px: new Uint8Array(M.px), m: M.m && new Float64Array(M.m), r250: M.r250 && new Float64Array(M.r250), r1000: M.r1000 && new Float64Array(M.r1000), r4000: M.r4000 && new Float64Array(M.r4000), c: M.c && new Float64Array(M.c), opaco: M.opaco || 0 }, z.w, z.h, sp.a8 ? 1 : 4, sp.lw * view.dpr, sp.lh * view.dpr);
+            const g = M && checkMesh({ px: new Uint8Array(M.px), m: M.m && new Float64Array(M.m), r250: M.r250 && new Float64Array(M.r250), f: M.f && new Float64Array(M.f), r1000: M.r1000 && new Float64Array(M.r1000), r4000: M.r4000 && new Float64Array(M.r4000), c: M.c && new Float64Array(M.c), opaco: M.opaco || 0 }, z.w, z.h, sp.a8 ? 1 : 4, sp.lw * view.dpr, sp.lh * view.dpr);
             if (!g || g.bad.length) { T.bad++; if (T.list.length < 10) T.list.push({ i, k, f: sp.d.f, w: z.w, h: z.h, bad: g ? g.bad : ['sin datos'] }); }
             if (g) { T.lados += g.lados; g.red.forEach((x, q) => { T.red[q] += x; }); T.core += g.core; T.rect += g.rect; if (M.bad) T.rechazadas++; }
           }

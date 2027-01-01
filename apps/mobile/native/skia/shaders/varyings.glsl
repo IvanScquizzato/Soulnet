@@ -82,3 +82,13 @@ layout(location = 23) IO MP vec4 vKME1;
 layout(location = 24) IO MP vec4 vKME2;
 layout(location = 25) flat IO uvec2 vKML;
 #endif
+// (decimoctava prueba, RG) el canal que lee la caja de un canal y el de cada máscara
+#ifdef RG
+layout(location = 26) flat IO vec2 vSel;
+#if MASK >= 1
+layout(location = 27) flat IO vec2 vSelM0;
+#endif
+#if MASK >= 3
+layout(location = 28) flat IO vec4 vSelM12;
+#endif
+#endif

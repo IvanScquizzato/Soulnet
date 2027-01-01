@@ -276,6 +276,17 @@ void main() {
     ms[nm] = sprLayer(s);
     nm++;
   }
+#ifdef RG
+  vSelM0 = canal(ms[0]);
+#if MASK >= 3
+  vSelM12 = vec4(canal(ms[1]), canal(ms[2]));
+#endif
+#endif
+#ifdef T2D
+  for (uint k = 0u; k < uint(MASK); k++) if (ms[k] != NONE) mm[k] = (mm[k] + pagA8(ms[k])) * IA8;
+#elif defined(RG)
+  for (uint k = 0u; k < uint(MASK); k++) if (ms[k] != NONE) ms[k] >>= 1;
+#endif
   vM0 = mm[0];
   vMS = ms;
 #ifdef VFE
@@ -360,6 +371,15 @@ void main() {
   }
 #endif
   vColor = TO4(col);
+#ifdef RG
+  vSel = src == S_A8 ? canal(layer) : vec2(1.0, 0.0);
+#endif
+#ifdef T2D
+  if (src == S_A8) uv = (uv * 2048.0 + pagA8(layer)) * IA8;
+  if (src == S_RGBA) uv = (uv * 2048.0 + pagRgba(layer)) * IRGBA;
+#elif defined(RG)
+  if (src == S_A8) layer >>= 1;
+#endif
   vUV = uv;
   vInfo = uvec2(src | (hue ? V_HUE : 0u) | (card ? V_CARD : 0u) | (nm << 8) | (hueIdx << 12), layer);
   vec2 px = pos * pc.k + pc.off;

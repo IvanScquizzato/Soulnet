@@ -50,6 +50,15 @@ void main() {
     hue = true;
   }
   vInfo = uvec2(src | (hue ? V_HUE : 0u), inInfo.y);
+#ifdef RG
+  vSel = src == S_A8 ? canal(inInfo.y) : vec2(1.0, 0.0);
+#endif
+#ifdef T2D
+  if (src == S_A8) vUV = (inUV * 2048.0 + pagA8(inInfo.y)) * IA8;
+  if (src == S_RGBA) vUV = (inUV * 2048.0 + pagRgba(inInfo.y)) * IRGBA;
+#elif defined(RG)
+  if (src == S_A8) vInfo.y = inInfo.y >> 1;
+#endif
   vX = inX;
   vP = inP;
   vec2 px = (pc.mode & 32u) != 0u ? inPos : inPos * pc.k + pc.off;

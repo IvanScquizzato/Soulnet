@@ -68,7 +68,7 @@ const put = (l) => {
 let DBG = ''; // diagnóstico: 'nofondo', 'noposts'
 const CAP_MB = 160; // la memoria del atlas
 const RES = [16, 6]; // las páginas de cada clase, reservadas al empezar: 16 de un canal (64 MB) y 6 a color (96 MB)
-let HZ = 60; // frecuencia pedida a la pantalla (?hz=): los cuadros perdidos se cuentan con su período
+let HZ = 120; // frecuencia pedida a la pantalla (?hz=): los cuadros perdidos se cuentan con su período
 // ---------- las opciones ----------
 // (decimocuarta prueba) El renderer propio es el único: el cuadro lo dibuja siempre SpikeVk.h (Vulkan), en su hilo, con el
 // atlas en mosaicos (arm3.js) y las cajas terminadas en C++. FIJAS es lo que ya no se puede apagar.
@@ -80,8 +80,18 @@ const FIJAS = ['cpp', 'inc', 'thread', 'mclip', 'vk', 'low', 'mesh', 'cull', 'oc
 // pantalla o de su contenedor; armlote: las cajas en lotes; vplaca: la placa del color de la tarjeta mientras no hay
 // borrador; vmesh250: las mallas sin los lados que ahorran menos de 250 px (vmesh3); vfondoc: el Fondo recortado debajo de
 // la tarjeta; vpasos y vquieto: lo que se transforma en el Fondo, con pasos ya desenfocados y sin rehacer lo que no cambió
-// (SpikeVk17.h); merge: lo quieto, y lo que se mueve igual, que va seguido y encimado, en una sola caja; prepguarda, prepantes y prepcpp: guardar lo preparado, adelantarlo y prepararlo en C++ (SpikePrep.h).
-const ADOPTADAS = ['vhue', 'vlow', 'vcardc', 'vsmall', 'vlaymesh', 'vwarm', 'vlowm', 'vscr', 'vin', 'armlote', 'vplaca', 'vlfit', 'vmesh250', 'vfondoc', 'vpasos', 'vquieto', 'merge', 'prepguarda', 'prepantes', 'prepcpp'];
+// (SpikeVk17.h); vlmov: vlhalf solo al deslizar rápido, y demlanz: un período más de margen, solo en los lanzamientos
+// (SpikeDesliza.h); merge: lo quieto, y lo que se mueve igual, que va seguido y encimado, en una sola caja; prepguarda, prepantes y prepcpp: guardar lo preparado, adelantarlo y prepararlo en C++ (SpikePrep.h).
+const ADOPTADAS = ['vhue', 'vlow', 'vcardc', 'vsmall', 'vlaymesh', 'vwarm', 'vlowm', 'vscr', 'vin', 'armlote', 'vplaca', 'vlfit', 'vmesh250', 'vfondoc', 'vpasos', 'vquieto', 'merge', 'prepguarda', 'prepantes', 'prepcpp', 'vlmov', 'demlanz'];
+// Y lo que quedó de la decimoctava prueba, un bit por cambio (SpikeVk18.h; los nombres, con python tools/t18/bits.py = <número>):
+// los vértices terminados en el hilo de render y el atlas en una sola textura por clase; las capas y lo desenfocado, solo donde
+// tienen algo y donde se superponen; las mallas finas; lo que va con máscara, recortado a la máscara; la tarjeta en los
+// vértices; lo de adentro de un elemento del Fondo, recortado en la CPU; el desenfoque de los pasos en la CPU; y el hilo de
+// render en los núcleos grandes. Va con los programas mínimos (fp.vert y fp.frag). Y publicar cada caja por la misma cola que sus
+// píxeles, en orden, y no calcular de nuevo los nodos quietos: las dos se habían apagado sin querer en la decimocuarta prueba,
+// al sacar thread e inc de lo que se le pasa a setLayout.
+const X18 = 4029904595143168;
+const J18 = 'fp';
 // Lo del renderer propio y del armado que no se adoptó (queda apagado; cada una está en docs/tecnologia.md): vlhalf es para
 // 120 Hz; las demás se descartaron o quedaron para después.
 const APAGADAS = [
@@ -92,7 +102,11 @@ const APAGADAS = [
 // y vuelta antes de las capturas), vdesvref (el desvanecido de referencia: el post en una textura, copiado con su opacidad), prepya (todos los posts preparados antes de empezar), placatodo (la placa de cada post
 // aunque esté armado), lugares (las capas de página corridas), nopace y pace3 (el scroll parejo) y atlas (las páginas en PNG)
 const T_STILL = 100; // (s; still con reloj=1: la hora de las animaciones en el primer lugar)
-const DE_PRUEBA = ['vcost', 'vdyn90', 'vmem0', 'armchk', 'churn', 'prepya', 'placatodo', 'lugares', 'nopace', 'pace3', 'vdesvref'];
+// (las feeds para mirar; las demás son de las verificaciones, con figuras exageradas: mientras corre una, un cartel lo avisa)
+const REALES = ['samples', 'mezclada', 'extrema', 'varios', 'exhibicion'];
+// directo: publicar las cajas en el acto y no por la cola del hilo de render, como quedó sin querer en las pruebas 14 a 17 (por un
+// cuadro, una caja se podía ver con los píxeles de otra); es solo para comparar con esa base
+const DE_PRUEBA = ['vcost', 'vdyn90', 'vmem0', 'armchk', 'churn', 'prepya', 'placatodo', 'lugares', 'nopace', 'pace3', 'vdesvref', 'directo'];
 // (los nombres de antes que ahora van siempre: se aceptan para que valgan las listas del corredor; vnada: sin nada más)
 const DE_ANTES = ['base4', 'thr', 'chunk', 'draft', 'stage', 'norot', 'vnada', ...FIJAS];
 // (decimocuarta prueba) prepcpp cubre las opciones de la base: arm3 con lotes, sin las cajas partidas por zona
@@ -111,7 +125,11 @@ function setOpts(s) {
   OPTS.vritmo = l.includes('vritmo') ? 1 : num(/^vritmo(\d+)$/, 0);
   // (decimosexta prueba) vmesh3 (el umbral, 1000 px) o vmesh250, vmesh1000 y vmesh4000
   OPTS.vmesh3 = l.includes('vmesh3') ? 1000 : num(/^vmesh(250|1000|4000)$/, 0);
-  const no = l.filter((x) => ![...ADOPTADAS, ...APAGADAS, ...DE_PRUEBA, ...DE_ANTES, 'atlas'].includes(x) && !/^(ub|vflat|cap)\d+$/.test(x) && !/^vritmo(90|80|60)?$/.test(x) && !/^vmesh(3|250|1000|4000)$/.test(x));
+  // (decimoctava prueba) los cambios de la prueba, un bit cada uno (SpikeVk18.h): x18-<bits>. Sin opciones, los que quedaron
+  OPTS.x18 = num(/^x18-(\d+)$/, s ? 0 : X18);
+  // (y el juego de shaders de afuera con el que va: j18-<nombre>)
+  OPTS.j18 = (l.map((x) => /^j18-(\w+)$/.exec(x)).find(Boolean) || ['', s ? '' : J18])[1];
+  const no = l.filter((x) => ![...ADOPTADAS, ...APAGADAS, ...DE_PRUEBA, ...DE_ANTES, 'atlas'].includes(x) && !/^(ub|vflat|cap)\d+$/.test(x) && !/^x18-\d+$/.test(x) && !/^j18-\w+$/.test(x) && !/^vritmo(90|80|60)?$/.test(x) && !/^vmesh(3|250|1000|4000)$/.test(x));
   if (no.length) log({ ev: 'error', where: 'opciones', msg: `ya no existen: ${no.join(', ')}` });
 }
 setOpts('');
@@ -405,8 +423,9 @@ function Feed({ id, fonts, ctl, frozen, startAt }) {
       vlowm: !!OPTS.vlowm, vsclear: !!OPTS.vsclear, vscr: !!OPTS.vscr,
       resA8: RES[0], resRgba: RES[1], vin: !!OPTS.vin,
       vdyn: OPTS.vdynfs ? 2 : OPTS.vdyn ? 1 : 0, vdynFix: OPTS.vdyn90 ? 0.9 : 0,
-      nopace: !!OPTS.nopace, pace3: !!OPTS.pace3, vplaca: !!OPTS.vplaca, vlfit: !!OPTS.vlfit, vlhalf: !!OPTS.vlhalf, vf16: !!OPTS.vf16, vritmo: OPTS.vritmo, vrapido: !!OPTS.vrapido, vadpf: !!OPTS.vadpf, vmesh3: OPTS.vmesh3, vnucleo: !!OPTS.vnucleo, vfondoc: !!OPTS.vfondoc, vdesv: !!OPTS.vdesv, vpasos: !!OPTS.vpasos, vquieto: !!OPTS.vquieto, vdesvRef: !!OPTS.vdesvref, placaAll: !!OPTS.placatodo,
-      ub: OPTS.ub, hz: HZ,
+      nopace: !!OPTS.nopace, pace3: !!OPTS.pace3, vplaca: !!OPTS.vplaca, vlfit: !!OPTS.vlfit, vlhalf: !!OPTS.vlhalf, vlmov: !!OPTS.vlmov, demlanz: !!OPTS.demlanz, vf16: !!OPTS.vf16, vritmo: OPTS.vritmo, vrapido: !!OPTS.vrapido, vadpf: !!OPTS.vadpf, vmesh3: OPTS.vmesh3, vnucleo: !!OPTS.vnucleo, vfondoc: !!OPTS.vfondoc, vdesv: !!OPTS.vdesv, vpasos: !!OPTS.vpasos, vquieto: !!OPTS.vquieto, vdesvRef: !!OPTS.vdesvref, placaAll: !!OPTS.placatodo,
+      // (thread: lo que se publica va por la misma cola que sus píxeles, en orden)
+      thread: !OPTS.directo, ub: OPTS.ub, hz: HZ, x18: OPTS.x18, j18: OPTS.j18,
     }, OPTS.vplaca || OPTS.placatodo ? plates(posts) : new Float32Array(0));
     return () => {
       Skia.Feed.reset();
@@ -719,6 +738,9 @@ export default function App() {
         // 3 s de arrastres antes de medir: el celular sale de reposo (sube la frecuencia de CPU y GPU) en unos 2 s
         // (un error al resumir se anota y la corrida sigue: quien mide no se queda esperando)
         const safeStop = (tag) => { try { return ctl.current.stop(tag); } catch (e) { log({ ev: 'error', where: 'stop', msg: String(e && e.message), stack: String(e && e.stack).slice(0, 400) }); return { error: String(e && e.message) }; } };
+        // (la memoria y los hilos los toma la PC antes y después de cada gesto, nunca durante: la app le hace lugar. Con smp=0 no
+        // se toman, y la corrida no tiene estas esperas. En nuevos y vistos, solo después: esperar antes cambiaría lo que mide)
+        const muestra = async (k) => { if (q.smp === '0') return; log({ ev: 'phase', phase: 'muestra', k, feed: f, mode: v }); await wait(3000); };
         // (decimocuarta prueba, nv=1) "nuevos y vistos": 1 s desde que el primer post está completo, lanzamientos seguidos
         // hasta el final y vuelta igual. Los dedos los pone un proceso que ya está corriendo en el celular (Inject nv) y
         // que mira nv.txt: 1, bajar; 2, subir; 0, quieto; 9, terminar. Cada mitad se mide aparte
@@ -745,6 +767,7 @@ export default function App() {
             const gms = Date.now() - t1;
             await wait(700); // eslint-disable-line no-await-in-loop
             nv[k] = { ...safeStop(tag), gms, llego: dir === 1 ? yNow() >= M - 1 : yNow() <= 1 };
+            await muestra(k === 'nuevos' ? 'scroll' : 'fling'); // eslint-disable-line no-await-in-loop
             await wait(1500); // eslint-disable-line no-await-in-loop
           }
           say(9);
@@ -796,6 +819,7 @@ export default function App() {
         // (decimoséptima prueba) graba=ruta: el recorrido de esta corrida, desde los arrastres de antes de medir; recorre=ruta
         // (vrecorre): la lista quieta y el renderer reproduce ese recorrido solo
         if (q.recorre) { ctl.current.lock(true); await wait(400); }
+        await muestra('scroll');
         log({ ev: 'phase', phase: 'warm', feed: f, mode: v, bajar: 1 });
         if (q.graba) Skia.Feed.pathRec();
         if (q.recorre) log({ ev: 'info', what: 'recorre', n: ctl.current.play(q.recorre) });
@@ -807,10 +831,13 @@ export default function App() {
         if (q.graba) log({ ev: 'info', what: 'graba', n: Skia.Feed.pathSave(q.graba) });
         if (q.recorre) { ctl.current.play(null); ctl.current.lock(false); }
         if (quietos && scroll) scroll.still = quietos;
+        await muestra('scroll');
+        await muestra('fling');
         log({ ev: 'phase', phase: 'fling', feed: f, mode: v });
         ctl.current.start(false);
         await wait(fl * 1000);
         const fling = safeStop('fling');
+        await muestra('fling');
         // (duodécima prueba) subir y bajar en el mismo lugar: ud=ms,ms,... (lo que dura lo de cada lugar). En cada uno se
         // espera a que esté todo armado, se mide aparte y los deslizamientos los hace la PC (tools/t3/bench3.mjs)
         const ud = [];
@@ -1052,23 +1079,74 @@ export default function App() {
     setBusy(false);
   }, [fonts, imageCheck]);
 
+  // (decimoctava prueba) el banco (soulnetspike3://banco): en cada lugar de una feed, con todo armado y quieto, los pedidos de
+  // q.pide (separados por |) a Skia.Feed.bench18, con la hora y el scroll del lugar; queda en q.out. Con la misma feed y las
+  // mismas opciones que la vez anterior no se arma de nuevo (el atlas queda igual).
+  const bancoKey = useRef('');
+  const banco = useCallback(async (q) => {
+    const f = q.feed || 'extrema';
+    const base = q.base || ADOPTADAS.join(',');
+    const key = `${f} ${base} ${q.hz || 120} ${q.dbg || ''}`;
+    setBusy(true);
+    setShot(null);
+    if (bancoKey.current !== key) {
+      setId('vacia');
+      await wait(1500);
+      DBG = q.dbg || '';
+      HZ = +(q.hz || 120);
+      setOpts(base);
+      setId(f);
+      await wait(4000);
+      bancoKey.current = key;
+    }
+    setNote(`banco ${f}`);
+    const KS = (q.ks || 'p3').split(',');
+    const out = { id: q.id, feed: f, base, lugares: [] };
+    for (let p = 0; p < KS.length; p++) {
+      const y = posAt(/^[\d.]+$/.test(KS[p]) ? +KS[p] : KS[p], ctl.current);
+      ctl.current.scrollTo(y);
+      const tr = Date.now();
+      await wait(1000); // eslint-disable-line no-await-in-loop
+      let st = ctl.current.settled();
+      while (!st.ok && Date.now() - tr < 45000) { await wait(200); st = ctl.current.settled(); } // eslint-disable-line no-await-in-loop
+      await wait(500); // eslint-disable-line no-await-in-loop
+      const r = [];
+      for (const x of (q.pide || 'que=banco;v=base').split('|')) {
+        Skia.Feed.bench18(`${x.replaceAll('@', KS[p].replace(/\W/g, '_'))};t=${7.3 + 1.7 * p};y=${y}`);
+        let a = '';
+        const t1 = Date.now();
+        while (!a && Date.now() - t1 < 120000) { await wait(60); a = Skia.Feed.bench18Result(); } // eslint-disable-line no-await-in-loop
+        try { a = JSON.parse(a); } catch (e) { a = { ok: false, err: 'sin respuesta: ' + String(a).slice(0, 200) }; }
+        r.push(a);
+      }
+      out.lugares.push({ at: KS[p], y, settled: st, r });
+    }
+    out.fin = true;
+    Skia.Feed.saveText(q.out, JSON.stringify(out));
+    log({ ev: 'banco', id: q.id, lugares: out.lugares.length, ok: out.lugares.every((l) => l.r.every((x) => x.ok)) });
+    setNote('listo');
+    setBusy(false);
+  }, []);
+
   useEffect(() => { log({ ev: 'model', ...modelCheck() }); }, []);
   useEffect(() => {
     if (!fonts) return undefined;
     const go = (url) => {
       const c = parseUrl(url);
       if (!c) return;
+      if (c.cmd === 'banco') { banco(c.q).catch((e) => log({ ev: 'error', where: 'banco', msg: String((e && e.stack) || e).slice(0, 500) })); return; }
+      bancoKey.current = '';
       if (c.cmd === 'run') run(c.q);
       // (un error en la verificación se anota y la termina: antes quedaba callada hasta que el corredor la cortaba)
       if (c.cmd === 'check') runCheck(c.q).catch((e) => log({ ev: 'check', what: 'error', ok: false, msg: String((e && e.stack) || e).slice(0, 500) }) || log({ ev: 'done' }));
       // ver: abre una feed con sus opciones, sin medir, para deslizarla a mano (soulnetspike3://ver?feed=…&opt=…)
-      if (c.cmd === 'ver') { DBG = c.q.dbg || ''; setOpts(c.q.opt); HZ = +(c.q.hz || 60); setNote(c.q.nom || `${c.q.opt || '-'} · ${HZ} Hz`); setShot(null); setId('vacia'); setTimeout(() => setId(c.q.feed || 'mezclada'), 300); }
+      if (c.cmd === 'ver') { DBG = c.q.dbg || ''; setOpts(c.q.opt); HZ = +(c.q.hz || 120); setNote(c.q.nom || `${c.q.opt || '-'} · ${HZ} Hz`); setShot(null); setId('vacia'); setTimeout(() => setId(c.q.feed || 'mezclada'), 300); }
       if (c.cmd === 'shot') { DBG = c.q.dbg || ''; setOpts(c.q.opt); HZ = +(c.q.hz || 60); setId(c.q.feed || 'samples'); setShot({ i: +(c.q.i || 0) }); }
     };
     Linking.getInitialURL().then(go);
     const sub = Linking.addEventListener('url', (e) => go(e.url));
     return () => sub.remove();
-  }, [fonts, run, runCheck]);
+  }, [fonts, run, runCheck, banco]);
 
   if (!fonts) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
   // (con el hilo propio la feed se dibuja en una SurfaceView detrás de esta vista: tiene que ser transparente)
@@ -1076,6 +1154,9 @@ export default function App() {
   return (
     <View style={{ flex: 1, backgroundColor: bg }}>
       {id !== 'vacia' && <Feed key={id + (shot ? 's' + shot.i : '')} id={id} fonts={fonts} ctl={ctl} frozen={!!shot} startAt={shot ? shot.i : null} />}
+      {busy && !shot && !REALES.includes(id) && (
+        <View style={st.aviso} pointerEvents="none"><Text style={[st.t, { textAlign: 'center' }]}>Prueba automática: esta feed es rara a propósito</Text></View>
+      )}
       {!shot && (
         <View style={st.bar}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 8 }}>
@@ -1093,6 +1174,7 @@ export default function App() {
 }
 
 const st = StyleSheet.create({
+  aviso: { position: 'absolute', left: 16, right: 16, top: 48, padding: 10, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.85)' },
   bar: { position: 'absolute', left: 0, right: 0, bottom: 24, paddingVertical: 6, backgroundColor: 'rgba(0,0,0,0.55)' },
   chip: { minHeight: 44, paddingHorizontal: 12, borderRadius: 22, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.15)' },
   on: { backgroundColor: '#3a55e8' },
